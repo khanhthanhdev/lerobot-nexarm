@@ -73,11 +73,10 @@ NEXARM_HOST = "192.168.4.1"
 NEXARM_PORT = 8080
 
 PICK_PLACE_SEQUENCE = [
-    (250.0,   0.0,  20.0, -90.0, 0.0, -50.0, 1500),
-    (250.0,   0.0,  20.0, -90.0, 0.0,   0.0,  400),
-    (200.0,   0.0, 200.0,   0.0, 0.0,   0.0, 1500),
+    (250.0, 0.0, 20.0, -90.0, 0.0, -50.0, 1500),
+    (250.0, 0.0, 20.0, -90.0, 0.0, 0.0, 400),
+    (200.0, 0.0, 200.0, 0.0, 0.0, 0.0, 1500),
 ]
-
 ```
 
 2. Before establishing a connection, the program calls `get_active_ssid()`, `get_visible_ssids()`, and `can_connect_nexarm()` to verify the current network environment.
@@ -92,7 +91,6 @@ def connect_nexarm_wifi(ssid=WIFI_SSID, password=WIFI_PASSWORD, wait_seconds=8):
     if can_connect_nexarm():
         print("[WiFi] NexArm TCP service already reachable, skip reconnect")
         return
-
 ```
 
 3. If the Raspberry Pi is not yet connected to the NexArm hotspot, the program scans and connects to the specified Wi-Fi network via `nmcli`. Instead of initiating an immediate connection, the system rescans the hotspot list to confirm that `NexArm` is visible before executing `nmcli dev wifi connect`.
@@ -116,7 +114,6 @@ for attempt in range(1, 4):
         capture_output=True,
         text=True,
     )
-
 ```
 
 4. The `NexArmWiFiClient` class within **nexarm_wifi_sdk.py** handles protocol packet packaging and network communication. The `build_frame()` function encapsulates data in the sequence of frame header, ID, length, command word, payload, and checksum. The `send_frame()` function then transmits the complete frame data to the robotic arm via `sock.sendall()`.
@@ -128,12 +125,12 @@ def build_frame(cls, packet_id, cmd, payload=b""):
     checksum = cls._checksum(packet_id, length, cmd, payload)
     return FRAME_HEADER + bytes([packet_id, length, cmd]) + payload + bytes([checksum])
 
+
 def send_frame(self, packet_id, cmd, payload=b""):
     sock = self._ensure_connected()
     frame = self.build_frame(packet_id, cmd, payload)
     sock.sendall(frame)
     return frame
-
 ```
 
 5. To control the robotic arm, `set_pose()` multiplies the `pitch` value by 10 to convert it into an integer. The function then packs `x`, `y`, `z`, `roll`, `claw`, and the execution duration together in little-endian format to generate a `CMD_COORDINATE_SET` command.
@@ -150,7 +147,6 @@ def set_pose(self, x, y, z, pitch, roll, claw, duration_ms):
         + self._u16(duration_ms)
     )
     self.request(SYSTEM_ID, NexArmCommand.CMD_COORDINATE_SET, payload, expect_reply=False)
-
 ```
 
 6. The `main()` function first completes the hotspot connection and then creates a `NexArmWiFiClient` object. It sequentially reads the firmware version, triggers a buzzer notification, and dispatches the action sequence. After completing each set of movements, the program calls `get_current_coords()` to actively read and print the current coordinates.
@@ -169,7 +165,6 @@ def main():
             arm.set_pose(x, y, z, pitch, roll, claw, duration_ms)
             time.sleep(duration_ms / 1000.0)
         print_current_coords(arm, index)
-
 ```
 
 ## 6.2 Raspberry Pi Serial Control of the Robotic Arm
@@ -202,11 +197,10 @@ Refer to the [6.1.3 Program Download](#p6-1-3) steps to download the NexArm prog
 
 ```python
 PICK_PLACE_SEQUENCE = [
-    (250.0,   0.0,  20.0, -90.0, 0.0, -50.0, 1500),
-    (250.0,   0.0,  20.0, -90.0, 0.0,   0.0,  400),
-    (200.0,   0.0, 200.0,   0.0, 0.0,   0.0, 1500),
+    (250.0, 0.0, 20.0, -90.0, 0.0, -50.0, 1500),
+    (250.0, 0.0, 20.0, -90.0, 0.0, 0.0, 400),
+    (200.0, 0.0, 200.0, 0.0, 0.0, 0.0, 1500),
 ]
-
 ```
 
 2. The `NexArmClient` class records the serial port, baud rate, and timeout parameters during initialization. The `open()` function establishes the physical serial connection with the robotic arm using `serial.Serial`.
@@ -230,7 +224,6 @@ class NexArmClient:
             timeout=self.timeout,
             write_timeout=self.write_timeout,
         )
-
 ```
 
 3. Prior to transmitting data, the program calculates the verification value using `_checksum()` and aggregates the complete protocol frame via `build_frame()`.
@@ -241,12 +234,12 @@ def _checksum(packet_id, length, cmd, payload):
     total = packet_id + length + cmd + sum(payload)
     return (~total) & 0xFF
 
+
 @classmethod
 def build_frame(cls, packet_id, cmd, payload=b""):
     length = len(payload) + 2
     checksum = cls._checksum(packet_id, length, cmd, payload)
     return FRAME_HEADER + bytes([packet_id, length, cmd]) + payload + bytes([checksum])
-
 ```
 
 4. Serial data reception is managed by the `read_packet` function, which employs a state machine to locate the frame header byte by byte, read the length, parse the command and payload, and ultimately verify the checksum.
@@ -262,7 +255,6 @@ while time.monotonic() < deadline:
         if byte == 0xFF:
             state = 1
         continue
-
 ```
 
 5. Robotic arm coordinate control is executed via `set_pose()`. This function sequentially packs `pitch`, `x`, `y`, `z`, `roll`, `claw`, and `duration_ms` according to protocol requirements and transmits them to the lower control board as a `CMD_COORDINATE_SET` command.
@@ -279,7 +271,6 @@ def set_pose(self, x, y, z, pitch, roll, claw, duration_ms):
         + self._u16(duration_ms)
     )
     self.request(SYSTEM_ID, NexArmCommand.CMD_COORDINATE_SET, payload, expect_reply=False)
-
 ```
 
 6. During the movement demonstration, the program first checks the firmware version, triggers a single buzzer notification, and then sequentially executes all coordinates in the action array. Once all actions conclude, `print_current_coords()` invokes `get_current_coords()` to read the actual current coordinates of the robotic arm and outputs the end-effector posture alongside the six servo positions.
@@ -295,7 +286,6 @@ with NexArmClient("/dev/ttyUSB0") as arm:
         arm.set_pose(x, y, z, pitch, roll, claw, duration_ms)
         time.sleep(duration_ms / 1000.0)
     print_current_coords(arm, index)
-
 ```
 
 ## 6.3 Jetson Network Control of the Robotic Arm
@@ -362,11 +352,10 @@ Upload the **WiFi_Control** folder from the [02 Source Code](https://drive.googl
 
 ```python
 PICK_PLACE_SEQUENCE = [
-    (250.0,   0.0,  20.0, -90.0, 0.0, -50.0, 1500),
-    (250.0,   0.0,  20.0, -90.0, 0.0,   0.0,  400),
-    (200.0,   0.0, 200.0,   0.0, 0.0,   0.0, 1500),
+    (250.0, 0.0, 20.0, -90.0, 0.0, -50.0, 1500),
+    (250.0, 0.0, 20.0, -90.0, 0.0, 0.0, 400),
+    (200.0, 0.0, 200.0, 0.0, 0.0, 0.0, 1500),
 ]
-
 ```
 
 2. The network preparation phase is managed uniformly by `connect_nexarm_wifi()`. The function first checks whether a connection to the target hotspot already exists and verifies if the NexArm TCP service is reachable. A rescan and hotspot reconnection via `nmcli` are triggered only when both checks fail.
@@ -380,7 +369,6 @@ if active_ssid == ssid:
 if can_connect_nexarm():
     print("[WiFi] NexArm TCP service already reachable, skip reconnect")
     return
-
 ```
 
 3. The `NexArmWiFiClient` class consolidates TCP socket communication and protocol parsing within a single class. The `connect()` method creates the socket and connects to the hotspot address of the robotic arm, while `send_frame()` handles transmitting the encapsulated protocol frame.
@@ -393,12 +381,12 @@ def connect(self):
     self.sock.settimeout(self.timeout)
     self.sock.connect((self.host, self.port))
 
+
 def send_frame(self, packet_id, cmd, payload=b""):
     sock = self._ensure_connected()
     frame = self.build_frame(packet_id, cmd, payload)
     sock.sendall(frame)
     return frame
-
 ```
 
 4. During Wi-Fi data reception, the program does not assume each `recv()` call captures an exact single frame. Instead, received data is aggregated into `recv_buffer`, and the `_try_parse_packet_from_buffer()` method unpacks the buffer based on the frame header, length, and checksum.
@@ -412,7 +400,6 @@ def read_packet(self, timeout=None):
 
         data = sock.recv(256)
         self.recv_buffer.extend(data)
-
 ```
 
 5. Reading the current coordinates of the robotic arm is handled by `get_current_coords()`. Upon receiving a return packet, the function first parses `x`, `y`, and `z`, and then extracts `pitch`, `roll`, `claw`, and the six servo positions based on the payload length.
@@ -427,7 +414,6 @@ def get_current_coords(self, timeout=1.0):
         expected_ids=(0x5A, SYSTEM_ID),
         timeout=timeout,
     )
-
 ```
 
 6. The `main()` function first completes the Wi-Fi connection, creates a `NexArmWiFiClient` object, and then executes the firmware version check, buzzer notification, action array iteration, and current coordinate query.
@@ -445,7 +431,6 @@ def main():
             x, y, z, pitch, roll, claw, duration_ms = pose
             arm.set_pose(x, y, z, pitch, roll, claw, duration_ms)
             time.sleep(duration_ms / 1000.0)
-
 ```
 
 ## 6.4 Jetson Serial Control of the Robotic Arm
@@ -478,11 +463,10 @@ Refer to the [6.1.3 Program Download](#p6-1-3) steps to download the NexArm prog
 
 ```python
 PICK_PLACE_SEQUENCE = [
-    (250.0,   0.0,  20.0, -90.0, 0.0, -50.0, 1500),
-    (250.0,   0.0,  20.0, -90.0, 0.0,   0.0,  400),
-    (200.0,   0.0, 200.0,   0.0, 0.0,   0.0, 1500),
+    (250.0, 0.0, 20.0, -90.0, 0.0, -50.0, 1500),
+    (250.0, 0.0, 20.0, -90.0, 0.0, 0.0, 400),
+    (200.0, 0.0, 200.0, 0.0, 0.0, 0.0, 1500),
 ]
-
 ```
 
 2. The `NexArmClient` class opens the serial port between the main controller and the robotic arm via `serial.Serial(...)` and reuses this single communication link throughout the control workflow.
@@ -500,7 +484,6 @@ def open(self):
         timeout=self.timeout,
         write_timeout=self.write_timeout,
     )
-
 ```
 
 3. Protocol transmission is handled through the coordination of `build_frame()` and `send_frame()`. The `build_frame()` function generates a standard communication frame based on the command word and payload, and `send_frame()` writes the full frame to the serial port and executes an immediate `flush()`.
@@ -512,7 +495,6 @@ def send_frame(self, packet_id, cmd, payload=b""):
     ser.write(frame)
     ser.flush()
     return frame
-
 ```
 
 4. Reading reply data is managed by `read_packet()`. The function reads data byte by byte using a state machine and validates the checksum upon receiving a complete frame. A ValueError is raised immediately if verification fails.
@@ -522,12 +504,7 @@ if state == 6:
     checksum = byte
     expected = self._checksum(packet_id, length, cmd, bytes(payload))
     if checksum != expected:
-        raise ValueError(
-            "Checksum mismatch: got 0x{0:02X}, expected 0x{1:02X}".format(
-                checksum, expected
-            )
-        )
-
+        raise ValueError("Checksum mismatch: got 0x{0:02X}, expected 0x{1:02X}".format(checksum, expected))
 ```
 
 5. The SDK provides further encapsulation for upper-level control interfaces. For instance, `get_firmware_version()` reads the three-byte firmware version, `set_buzzer()` controls the buzzer, `get_current_coords()` retrieves the current position, and `set_pose()` handles transmitting coordinate control commands.
@@ -542,7 +519,6 @@ def get_firmware_version(self, timeout=0.5):
         expected_ids=(SYSTEM_ID, 0x5A),
         timeout=timeout,
     )
-
 ```
 
 6. In the main program, the Jetson side first reads the firmware version, triggers a buzzer notification, and iterates through the action array to control robotic arm movements. Once all actions finish, `print_current_coords()` is called to retrieve and print the actual current coordinates of the robotic arm.
@@ -559,5 +535,4 @@ def main():
             arm.set_pose(x, y, z, pitch, roll, claw, duration_ms)
             time.sleep(duration_ms / 1000.0)
         print_current_coords(arm, index)
-
 ```
