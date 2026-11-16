@@ -152,6 +152,7 @@ class JobManager:
         self._lock = threading.Lock()
         self._jobs: dict[str, Job] = {}
         self._steps_logged: dict[str, int] = {}
+        self._closing = False
         self._load()
 
     # -- persistence ---------------------------------------------------------------------------
@@ -161,13 +162,19 @@ class JobManager:
     def _save(self, job: Job) -> None:
         d = self._job_dir(job.id)
         d.mkdir(parents=True, exist_ok=True)
-        (d / "job.json").write_text(job.model_dump_json(indent=2), encoding="utf-8")
+        tmp = d / "job.json.tmp"
+        tmp.write_text(job.model_dump_json(indent=2), encoding="utf-8")
+        tmp.replace(d / "job.json")  # atomic: a kill mid-write never leaves a truncated job.json
 
     def _load(self) -> None:
         if not self._dir.is_dir():
             return
         for f in self._dir.glob("*/job.json"):
-            job = Job.model_validate_json(f.read_text(encoding="utf-8"))
+            try:
+                job = Job.model_validate_json(f.read_text(encoding="utf-8"))
+            except (ValueError, OSError) as exc:
+                logger.error("skipping unreadable job file %s: %s", f, exc)
+                continue
             if job.state in ACTIVE_STATES:
                 job.state, job.error = JobState.failed, "engine stopped while the job was active"
                 job.finished_at = time.time()
@@ -255,12 +262,18 @@ class JobManager:
         return self.get(job_id)
 
     def shutdown(self) -> None:
+        # Stopping a running job ends it, and its exit would otherwise start the next queued job, orphaned
+        # as the engine exits. Queued jobs stay queued (and are failed on the next start, like any other).
+        with self._lock:
+            self._closing = True
         for runner in self._runners.values():
             runner.shutdown()
 
     # -- scheduling and runner callbacks -------------------------------------------------------
     def _schedule(self) -> None:
         with self._lock:
+            if self._closing:
+                return
             starting = []
             for runner_name in self._runners:
                 if any(j.state == JobState.running and j.runner == runner_name for j in self._jobs.values()):

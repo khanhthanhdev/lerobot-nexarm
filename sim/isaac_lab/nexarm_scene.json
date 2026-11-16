@@ -9,7 +9,7 @@
       0.0,
       -9.81
     ],
-    "control_hz": 30
+    "control_hz": 20
   },
   "table": {
     "top_z": 0.0,

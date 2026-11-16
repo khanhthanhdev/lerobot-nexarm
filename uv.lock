@@ -4333,6 +4333,7 @@ version = "0.1.0"
 source = { editable = "packages/nexarm_service" }
 dependencies = [
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "lerobot", extra = ["dataset"] },
     { name = "lerobot-robot-nexarm" },
     { name = "lerobot-teleoperator-nexarm" },
@@ -4343,6 +4344,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115.0,<1.0.0" },
+    { name = "httpx", specifier = ">=0.27,<1.0" },
     { name = "lerobot", extras = ["dataset"], git = "https://github.com/huggingface/lerobot?rev=d3793b7e36522321c1c455f0dc4826db3793dceb" },
     { name = "lerobot-robot-nexarm", editable = "packages/lerobot_robot_nexarm" },
     { name = "lerobot-teleoperator-nexarm", editable = "packages/lerobot_teleoperator_nexarm" },

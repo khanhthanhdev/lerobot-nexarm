@@ -8,8 +8,8 @@ To train on the 3-camera root built by the collection launcher (local only, see 
 
 ```bash
 uv run python examples/nexarm/train_stack_bowls_act.py \
-  --repo-id thanhkt/nexarm_stack_bowls_top \
-  --dataset-root ~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_top
+  --repo-id thanhkt/nexarm_stack_bowls_top_20fps \
+  --dataset-root ~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_top_20fps
 ```
 
 A policy trained on the legacy 2-camera dataset needs `--no-top-cam` at rollout (`rollout.py` exits on a camera mismatch); a policy trained on the 3-camera root needs the top camera.
@@ -32,7 +32,7 @@ uv run python examples/nexarm/train_stack_bowls_act.py \
 
 `--pretrained` also accepts a Hugging Face ACT model ID. The checkpoint must have matching camera names/shapes and six-dimensional state/actions; ensure its joint order and physical units match this dataset. Checkpoint architecture, including action chunk size, is preserved. LeRobot replaces the normalization statistics with those from the stack-bowl dataset and starts a new optimizer. A complete LeRobot checkpoint includes the saved pre/post processors.
 
-The YAML starts with batch size 2 and eight gradient accumulation steps (effective batch 16) for an 8 GB GPU. Memory use depends on checkpoint architecture; lower batch size if necessary. Fresh ACT uses 100-action chunks (3.33 seconds at 30 FPS). The trainer holds out the last 10% of episodes per task for loss evaluation, evaluates up to 256 samples every 5,000 steps, and saves resumable checkpoints every 5,000 steps. Dataset normalization statistics are provided by the dataset, rather than recomputed on the training split. Held-out loss does not measure physical stacking success.
+The YAML starts with batch size 2 and eight gradient accumulation steps (effective batch 16) for an 8 GB GPU. Memory use depends on checkpoint architecture; lower batch size if necessary. Fresh ACT uses 100-action chunks (5 s at 20 fps; 3.3 s on the 30 fps legacy dataset). The trainer holds out the last 10% of episodes per task for loss evaluation, evaluates up to 256 samples every 5,000 steps, and saves resumable checkpoints every 5,000 steps. Dataset normalization statistics are provided by the dataset, rather than recomputed on the training split. Held-out loss does not measure physical stacking success.
 
 ```bash
 # Short training smoke test; writes a separate checkpoint.
@@ -50,7 +50,7 @@ uv run lerobot-train \
   --resume=true
 ```
 
-Use `--repo-id owner/dataset` to select another real NexArm dataset with the same joint and camera contract. `--check-data` with a local root requires the episode data and videos to already exist locally.
+Use `--repo-id owner/dataset` to select another real NexArm dataset with the same joint and camera contract. The simulation dataset to use is `--repo-id thanhkt/nexarm_stack_bowls_sim_mapped` (3 cameras, 20 fps, standard joint mapping; see [Sim training](../../docs/guides/sim-training.md#the-published-simulation-dataset)); do not train on older sim data made without the standard mapping or at 30 fps. `--check-data` with a local root requires the episode data and videos to already exist locally.
 
 Use `--dataset-root /absolute/path/to/dataset` for an existing local copy, or `--revision COMMIT_SHA` to reproduce a particular Hub version. Relative output paths are resolved from your current directory. Hub data is cached under `HF_LEROBOT_HOME/prepared/<repo_id>/COMMIT_SHA` to avoid reusing stale recordings. Video files contain multiple episodes, so even `--check-data` can download hundreds of megabytes. Model publishing and W&B are disabled by default.
 

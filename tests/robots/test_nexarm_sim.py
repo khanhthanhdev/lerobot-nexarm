@@ -428,6 +428,36 @@ def test_domain_randomization_covers_every_task_object() -> None:
         backend.close()
 
 
+def test_domain_randomized_masses_update_the_derived_constants() -> None:
+    """Scaled masses reach the constants MuJoCo derives from them; the MJCF's view statistics stay."""
+    backend = NexArmMujocoBackend(
+        model_path=MODEL_PATH.with_name("bowl_stack_scene.xml"),
+        fps=30,
+        camera_width=64,
+        camera_height=48,
+        camera_names=(),
+        enable_domain_randomization=True,
+    )
+    try:
+        model = backend.model
+        body = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "bowl_red")
+        nominal_invweight = model.body_invweight0[body].copy()
+        center, extent = model.stat.center.copy(), float(model.stat.extent)
+
+        backend.reset(rng=np.random.default_rng(5))
+        assert model.body_subtreemass[body] == pytest.approx(model.body_mass[body])
+        assert model.body_subtreemass[0] == pytest.approx(model.body_mass.sum())
+        assert not np.allclose(model.body_invweight0[body], nominal_invweight)
+        np.testing.assert_array_equal(model.stat.center, center)
+        assert model.stat.extent == extent
+
+        backend.reset_domain()
+        assert model.body_subtreemass[body] == pytest.approx(model.body_mass[body])
+        np.testing.assert_allclose(model.body_invweight0[body], nominal_invweight)
+    finally:
+        backend.close()
+
+
 def test_domain_randomization_randomizes_cube() -> None:
     backend = NexArmMujocoBackend(
         model_path=MODEL_PATH,

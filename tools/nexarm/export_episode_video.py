@@ -127,15 +127,15 @@ def export_episode(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo-id", default="local/nexarm_stack_bowls")
-    parser.add_argument("--root", type=Path, default=Path("outputs/datasets/nexarm_stack_bowls"))
+    parser.add_argument("--repo-id", default="local/nexarm_stack_bowls_mapped")
+    parser.add_argument("--root", type=Path, default=Path("outputs/datasets/nexarm_stack_bowls_mapped"))
     parser.add_argument(
         "--episodes", type=int, nargs="+", default=[0], help="Episode indices to export (e.g. 0 1 2)"
     )
     parser.add_argument("--camera", default="all", help="Camera name ('all', 'front', 'wrist', 'top')")
     parser.add_argument("--output", type=Path, default=None, help="Specific output video file path")
     parser.add_argument("--output-dir", type=Path, default=Path("outputs/demo_videos"))
-    parser.add_argument("--fps", type=int, default=30)
+    parser.add_argument("--fps", type=int, default=None, help="Playback rate (default: the dataset fps)")
     args = parser.parse_args()
 
     print(f"[INFO] Loading dataset from {args.root}...")
@@ -150,7 +150,7 @@ def main():
             out_file = args.output
         else:
             out_file = args.output_dir / f"episode_{ep:06d}.mp4"
-        export_episode(dataset, ep, out_file, camera=args.camera, fps=args.fps)
+        export_episode(dataset, ep, out_file, camera=args.camera, fps=args.fps or dataset.fps)
 
 
 if __name__ == "__main__":

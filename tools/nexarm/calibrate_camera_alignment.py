@@ -23,7 +23,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from lerobot_robot_nexarm.camera_config import camera_source
+from lerobot_robot_nexarm.camera_config import CAMERA_FPS, camera_source
+from lerobot_robot_nexarm.motors.mujoco_mapping import DEFAULT_JOINT_MAPPING_PATH, load_joint_mapping
 from lerobot_robot_nexarm.nexarm_sim.mujoco_backend import NexArmMujocoBackend, resolve_model_path
 
 
@@ -42,7 +43,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model", type=Path, default=Path("sim/description/mjcf/scene.xml"))
     parser.add_argument("--width", type=int, default=640)
     parser.add_argument("--height", type=int, default=480)
-    parser.add_argument("--fps", type=int, default=30)
+    parser.add_argument(
+        "--fps", type=int, default=CAMERA_FPS, help="Camera capture rate (default: %(default)s)"
+    )
     parser.add_argument(
         "--mock", action="store_true", help="Use a simulated mock feed instead of physical webcam"
     )
@@ -79,6 +82,8 @@ def main() -> int:
         camera_width=args.width,
         camera_height=args.height,
         camera_names=(args.camera_name,),
+        # The standard mapping, so the sim arm at Home matches the real arm at Home.
+        joint_mapping=load_joint_mapping(DEFAULT_JOINT_MAPPING_PATH),
     )
     backend.reset(settle_steps=10)
 

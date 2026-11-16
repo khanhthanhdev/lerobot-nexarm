@@ -19,6 +19,7 @@ from typing import Any
 
 from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS
 from nexarm_service.arm_worker import JOINT_PUBLISH_EVERY, FollowerGuard, joint_update_payload
+from nexarm_service.dataset_store import valid_repo_id
 from nexarm_service.events import EventHub
 from nexarm_service.hardware_factory import follower_config, leader_config
 from nexarm_service.models import ModelStore
@@ -66,8 +67,8 @@ class RolloutApi:
         teleop = None
         if kind == "eval":
             repo_id = params.get("repo_id", "")
-            if not repo_id.split("/", 1)[-1].startswith("eval_"):
-                raise ValueError("eval sessions record into a dataset whose name starts with 'eval_'")
+            if not valid_repo_id(repo_id) or not repo_id.split("/", 1)[-1].startswith("eval_"):
+                raise ValueError("eval sessions record into a dataset named owner/eval_<name>")
             if (datasets_root / repo_id).exists():
                 raise ValueError(f"{repo_id} already exists; pick a new eval dataset name")
             dataset = DatasetRecordConfig(
@@ -85,7 +86,7 @@ class RolloutApi:
             from lerobot.rollout.configs import DAggerStrategyConfig
 
             repo_id = params.get("repo_id", "")
-            if "/" not in repo_id or repo_id.split("/", 1)[-1].startswith("eval_"):
+            if not valid_repo_id(repo_id) or repo_id.split("/", 1)[-1].startswith("eval_"):
                 raise ValueError("coaching records corrections into a dataset named owner/name (not eval_*)")
             if (datasets_root / repo_id).exists():
                 raise ValueError(f"{repo_id} already exists; pick a new dataset name")

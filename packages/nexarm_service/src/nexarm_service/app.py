@@ -137,9 +137,9 @@ class _State:
             SessionKind.teleoperation: self._teleop,
             SessionKind.recording: self._recording,
             SessionKind.replay: self._replay,
-            SessionKind.rollout: lambda profile, params: self._rollout("rollout", profile, params),
-            SessionKind.eval: lambda profile, params: self._rollout("eval", profile, params),
-            SessionKind.coaching: lambda profile, params: self._rollout("coaching", profile, params),
+            SessionKind.rollout: lambda profile, params, _id: self._rollout("rollout", profile, params),
+            SessionKind.eval: lambda profile, params, _id: self._rollout("eval", profile, params),
+            SessionKind.coaching: lambda profile, params, _id: self._rollout("coaching", profile, params),
             SessionKind.hosting: self._hosting,
             SessionKind.remote_teleoperation: self._operator,
         }
@@ -166,14 +166,14 @@ class _State:
             raise ValueError(f"no profile named {name!r}")
         return profile
 
-    def _teleop(self, profile_name: str, params: dict[str, Any]) -> Worker:
+    def _teleop(self, profile_name: str, params: dict[str, Any], session_id: str) -> Worker:
         return TeleopWorker(
             self._profile(profile_name), self.hardware, self.events, fps=int(params.get("fps", DEFAULT_FPS))
         )
 
-    def _recording(self, profile_name: str, params: dict[str, Any]) -> Worker:
+    def _recording(self, profile_name: str, params: dict[str, Any], session_id: str) -> Worker:
         return RecordingWorker(
-            self._profile(profile_name), self.hardware, self.events, self.datasets_root, params
+            self._profile(profile_name), self.hardware, self.events, self.datasets_root, params, session_id
         )
 
     def _rollout(self, kind: str, profile_name: str, params: dict[str, Any]) -> Worker:
@@ -187,13 +187,13 @@ class _State:
         )
         return CoachingWorker(*args) if kind == "coaching" else RolloutWorker(kind, *args)
 
-    def _hosting(self, profile_name: str, params: dict[str, Any]) -> Worker:
+    def _hosting(self, profile_name: str, params: dict[str, Any], session_id: str) -> Worker:
         return HostingWorker(self._profile(profile_name), self.hardware, self.events, params)
 
-    def _operator(self, profile_name: str, params: dict[str, Any]) -> Worker:
+    def _operator(self, profile_name: str, params: dict[str, Any], session_id: str) -> Worker:
         return RemoteOperatorWorker(self._profile(profile_name), self.hardware, self.events, params)
 
-    def _replay(self, profile_name: str, params: dict[str, Any]) -> Worker:
+    def _replay(self, profile_name: str, params: dict[str, Any], session_id: str) -> Worker:
         return ReplayWorker(
             self._profile(profile_name), self.hardware, self.events, self.dataset_store, params
         )

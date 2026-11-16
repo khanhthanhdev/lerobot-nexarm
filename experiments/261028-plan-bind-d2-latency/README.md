@@ -83,6 +83,7 @@ Bind is trained on oracle plans (the coarse fit of the demonstration plus noise 
 ```bash
 uv run hf download thanhkt/plan-bind-d1 --include "train_planbind/checkpoints/060000/*" --local-dir outputs/d1
 uv run hf download thanhkt/nexarm-stack-bowls-sim-red-blue-black-500 --repo-type dataset \
+  --revision c00251086c5a7483a1455fa9055f7db3dc1910fb \
   --local-dir outputs/datasets/nexarm_stack_bowls_red_blue_black_500
 uv run python examples/nexarm/generate_stack_bowls_dataset.py --repo-id local/nexarm_stack_bowls_eval_20 \
   --root outputs/datasets/nexarm_stack_bowls_eval_20 --episodes 20 --order red,blue,black --split eval --gpus 0
@@ -100,12 +101,12 @@ Results: pending.
 
 Full tables (every cell with 95% intervals, stage rates) are in `results.md` of the run, also in the Hub repo `thanhkt/plan-bind-d2`. 50 episodes per cell, one training seed (D1's checkpoints), so differences under about 15 points are within noise.
 
-- **Inference time per call (batch 1, RTX 5050):** `bsp10` 170 ms (6 frames at 30 fps), `onestep` 22 ms (1 frame), `planbind` 39 ms (2 frames; bind alone 22 ms). On 4 CPU threads: 590, 126 and 162 ms (19, 4 and 5 frames). Denoising is 164 of `bsp10`'s 170 ms; fp16 autocast was slower at batch 1.
+- **Inference time per call (batch 1, RTX 5050), p50:** `bsp10` 170 ms, `onestep` 22 ms, `planbind` 39 ms (bind alone 22 ms); the p95s (170, 22 and 39 ms) round up to 6, 1 and 2 frames at 30 fps. On 4 CPU threads, p50 590, 126 and 162 ms; the p95s (629, 130 and 165 ms) round up to 19, 4 and 5 frames (`bench/cuda.json`, `bench/cpu.json` of the run). Denoising is 164 of `bsp10`'s 170 ms; fp16 autocast was slower at batch 1.
 - **Each policy at its own measured latency (success %):** GPU `planbind` 94, `bsp10` 52, `onestep` 32. CPU `planbind` 100 (5 frames), `onestep` 32 (4), `bsp10` 22 (19).
 - **Update rate without latency:** `onestep` stays at 58 to 70 with a call every 4, 8 or 12 frames, so call rate alone does not explain its better scores at long latency in D1; the cause is not established. `planbind` is 92 to 100 at every rate.
 - **Commit modes:** latency-aware commit helps `onestep` at 0 ms (66 against 36 naive) and barely changes `planbind` (92 against 88).
 - **Replan threshold:** 0.5 cost `planbind` 30 points at 200 ms; 1.0 changed nothing.
-- **`bsp10` through the spline runtime:** 80 at 0 ms (classic queue 100), 52 at 200 ms, 36 at 300 ms, 22 at 633 ms.
+- **`bsp10` through the spline runtime:** 80 at 0 ms (classic queue 100), 52 at 200 ms, 36 at 300 ms, 22 at 633 ms (19 frames, its CPU latency). These numbers were produced before a fix of 2026-11-11 and depend on the eval batch size (`EVAL_BATCH`, 10 by default): the runtime cut every env's decoded spline at the shortest spline in the batch, so the other envs held an action where their own spline was still valid. The runtime now decodes each env on its own; the cells have not been rerun.
 - **Bottom bowl moved when the middle bowl is lifted (3 cm):** `planbind` falls from 92 to 74 at 0 ms and from 100 to 84 at 200 ms; `onestep` by 10 to 16 and `bsp10` by 4 to 18. No policy is robust to the shift; Plan-Bind stays ahead of the others in absolute terms at 200 ms.
 
 ## Not in this experiment

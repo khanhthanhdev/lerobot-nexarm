@@ -1,5 +1,5 @@
-# Plan-Bind D4: the one-step control on LIBERO. Push-T runs at 10 fps, so the fine knots are every 2 frames
-# (0.2 s; uniform cubic fits of the demonstrations miss by a median 3 px, p95 11 px) over a 32-frame window.
+# Plan-Bind D4: the one-step control on LIBERO. LIBERO runs at 10 fps; the fine knots are every 2 frames (0.2 s)
+# over a 32-frame window, D3's Push-T grid, not yet checked against LIBERO's actions (see the README).
 # run_all.sh passes the output dir, seed, steps, batch size and workers on the command line.
 dataset:
   repo_id: lerobot/libero

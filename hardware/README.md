@@ -15,7 +15,20 @@ This directory provides mechanical guidelines, 3D printing recommendations, and 
 
 ## 1. 3D-Printable Brackets & Cable Management
 
-NexArm uses daisy-chained 3-pin serial bus cables connecting six HX-30HM servos. During high-speed rollouts and continuous teleoperation, cable twisting and connector chafing represent a common failure mode.
+NexArm uses daisy-chained 3-pin serial bus cables connecting six HX-series bus servos (4096 ticks/turn). During high-speed rollouts and continuous teleoperation, cable twisting and connector chafing represent a common failure mode.
+
+### Servo per joint
+
+The follower mixes three HX models. This table is the reference for the other docs; the simulation models the same split (servo classes `hx65hm`, `hx30hm` and `hx12h` in `sim/description/mjcf/nexarm.xml`).
+
+| Servo ID | Joint           | Servo   | Stall torque (sim) |
+| -------: | :-------------- | :------ | -----------------: |
+|        1 | `shoulder_pan`  | HX-30HM |           2.94 N·m |
+|        2 | `shoulder_lift` | HX-65HM |           6.37 N·m |
+|        3 | `elbow_flex`    | HX-30HM |           2.94 N·m |
+|        4 | `wrist_flex`    | HX-30HM |           2.94 N·m |
+|        5 | `wrist_roll`    | HX-12H  |           1.18 N·m |
+|        6 | `gripper`       | HX-12H  |           1.18 N·m |
 
 ### Recommended 3D-Printed Parts:
 
@@ -34,26 +47,26 @@ In imitation learning (ACT, Diffusion Policy, SmolVLA), the relative extrinsic p
 
 ### Supported Sensors & Coordinate Targets:
 
-1. **Intel RealSense D405**:
-   - **Recommended Sensor**: Sub-millimeter RGB-D precision at close range (7 cm – 50 cm).
-   - **Mount Location**: Secured directly to Link 5 wrist roll collar.
-   - **Optical Center Offset**: `pos="0.539 0.015 0.295"` (matches MuJoCo wrist camera frame).
+The `wrist` camera is a USB (UVC) webcam streaming 640×480 RGB, opened through OpenCV like the `front` camera (`--wrist-cam`, see [Hardware quickstart](../docs/getting-started/hardware.md)). Depth is not used.
 
-2. **Standard 32×32 mm UVC Webcams**:
-   - **Lens**: 90°–100° wide FOV, low distortion.
-   - **Weight**: < 25 grams (preserves payload capacity of wrist joints 4 & 5).
+- **Sensor**: a small UVC webcam, e.g. a 32×32 mm module.
+- **Mount Location**: on the printed `cam_mount` bracket on the Link 5 wrist roll collar, looking at the jaws.
+- **Optical Center Offset**: `pos="0.53937 -0.205316 0.379929"` (the `wrist` camera in `sim/description/mjcf/nexarm.xml`).
+- **Lens**: the simulated camera is a 120° diagonal wide-angle lens: `fovy="92.2"` at 640×480, about 108° horizontal (the derivation is next to the camera in `nexarm.xml`). Pick a webcam close to that, with low distortion; MuJoCo renders an ideal pinhole, so a fisheye lens will not match.
+- **Field of view is not measured yet**: `fovy="92.2"` is a nominal value, not taken from the real webcam. To measure it, calibrate the webcam at 640×480 with a printed checkerboard (OpenCV `calibrateCamera` or any camera-calibration app) to get `fy`, convert it with `uv run python tools/nexarm/realsense_fovy.py --height 480 --fy <fy>` (its offline mode needs no RealSense), set the printed `fovy` on the `wrist` camera, and check the overlay as in [Calibration, Step 7](../docs/guides/calibration.md#step-7-align-the-cameras).
+- **Weight**: < 25 grams (preserves payload capacity of wrist joints 4 & 5). The sim's `cam_mount` mass (0.1 kg) is an estimate pending weighing.
 
 ---
 
 ## 3. Operational Envelope & Thermal Protection Guidelines
 
-Empirical testing on high-torque serial bus servos (HX-30HM) demonstrates that holding static poses under load causes rapid coil temperature buildup.
+Empirical testing on high-torque serial bus servos (the HX-series servos [listed above](#servo-per-joint)) demonstrates that holding static poses under load causes rapid coil temperature buildup.
 
 ### Recommended Operating Constraints:
 
 1. **Maximum Workspace Reach**:
-   - Total kinematic reach: ~450 mm.
-   - **Recommended working radius**: $\le 70\%$ of reach (**$< 320\text{ mm}$**).
+   - Total kinematic reach: ~500 mm from the shoulder-lift axis (joint 2), arm stretched. In `sim/description/mjcf/nexarm.xml` the joint axes give 0.228 m (shoulder to elbow) + 0.145 m (elbow to wrist flex) + 0.123 m (wrist flex to `pinch_site`) = 0.496 m, and the jaw tips reach about 0.505 m.
+   - **Recommended (comfortable) working radius**: $\le 70\%$ of reach (**~350 mm**).
    - Operating at 100% reach places maximum cantilever load on Joint 2 (shoulder lift), dramatically increasing motor current.
 
 2. **Maximum Safe Payload**:

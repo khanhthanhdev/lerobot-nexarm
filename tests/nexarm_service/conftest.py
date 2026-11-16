@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-pytest.importorskip("fastapi", reason="install lerobot[service]")
+pytest.importorskip("fastapi", reason="install with uv sync --extra service")
 
 from nexarm_service import local_runner  # noqa: E402
 from nexarm_service.app import create_app  # noqa: E402

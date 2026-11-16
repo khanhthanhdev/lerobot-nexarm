@@ -38,9 +38,7 @@ URDF = Path("description/urdf/nexarm.urdf")
 XACRO = Path("description/urdf/nexarm.urdf.xacro")
 STACK_SCENE = Path("description/mjcf/bowl_stack_scene.xml")
 CAMERA_RESOLUTION = (640, 480)  # The real follower records every camera at 640x480.
-
-if str(REPO_ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT / "src"))
+CONTROL_HZ = 20  # DEFAULT_FPS in lerobot_robot_nexarm.motors.nexarm, the MuJoCo env default too.
 
 
 # --- small rigid-transform helpers (4x4 homogeneous matrices) ---
@@ -453,7 +451,7 @@ def build_scene(
         "generated_by": "sim/isaac_lab/build_isaac_assets.py",
         "source": STACK_SCENE.as_posix(),
         "frame": "Positions are metres in the environment frame: the table top is z = 0, as in the MJCF world.",
-        "physics": {"gravity": _round(model.opt.gravity), "control_hz": 30},
+        "physics": {"gravity": _round(model.opt.gravity), "control_hz": CONTROL_HZ},
         "table": {
             "top_z": 0.0,
             "friction": float(model.geom_friction[floor, 0]),

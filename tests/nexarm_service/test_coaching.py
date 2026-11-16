@@ -262,6 +262,21 @@ def test_drop_last_discards_the_correction_in_progress_and_gives_the_slot_back(c
     assert wait_for(lambda: coach.status()["phase"] == "paused")
 
 
+def test_drop_last_refused_during_a_handover_changes_nothing(coach):
+    coach.control("takeover")
+    assert wait_for(lambda: coach.status()["phase"] == "correcting")
+    worker = coach.app.state.sessions.current_worker()
+    target = coach.api.strategy.config.num_episodes
+    assert worker._chain.acquire(timeout=5)  # another handover is still running
+    try:
+        resp = coach.control("drop_last")
+        assert resp.status_code == 422 and "in progress" in resp.json()["detail"]
+        assert worker._discard_next is False
+        assert coach.api.strategy.config.num_episodes == target
+    finally:
+        worker._chain.release()
+
+
 def test_reset_holds_the_follower_at_rest_until_the_next_handover(coach):
     coach.control("hold")
     assert wait_for(lambda: coach.status()["phase"] == "paused")

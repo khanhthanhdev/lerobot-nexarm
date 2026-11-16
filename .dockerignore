@@ -16,11 +16,11 @@
 .git
 tmp
 wandb
-data
 outputs
 .vscode
-rl
 media
+.amp
+TurboVLA
 
 # Local virtualenvs (the image provides its own)
 .venv
@@ -30,12 +30,8 @@ venv
 # Logging
 logs
 
-# HPC
-nautilus/*.yaml
+# Keys
 *.key
-
-# Slurm
-sbatch*.sh
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
@@ -89,11 +85,6 @@ coverage.xml
 .hypothesis/
 .pytest_cache/
 
-# Ignore .cache except calibration
-.cache/*
-!.cache/calibration/
-!.cache/calibration/**
-
 # Translations
 *.mo
 *.pot
@@ -110,9 +101,6 @@ instance/
 
 # Scrapy stuff:
 .scrapy
-
-# Sphinx documentation
-docs/_build/
 
 # PyBuilder
 target/
@@ -154,8 +142,9 @@ celerybeat.pid
 # mkdocs documentation
 /site
 
-# mypy
+# mypy, ruff
 .mypy_cache/
+.ruff_cache/
 .dmypy.json
 dmypy.json
 

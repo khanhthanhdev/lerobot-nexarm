@@ -14,7 +14,7 @@
 
 """Local HTTP/WebSocket engine that the NexArm desktop app drives.
 
-Install with ``pip install 'lerobot[service]'`` and start with ``lerobot-nexarm-service``.
+Install with ``uv sync --locked --extra service`` and start with ``lerobot-nexarm-service``.
 """
 
 # Bumped on any breaking change to the HTTP/WS contract in docs/service/openapi.json.

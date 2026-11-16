@@ -189,6 +189,11 @@ def merge_collection_session(session: LeRobotDataset, root_repo_id: str, root_di
                 raise ValueError(
                     f"Cannot merge {session.repo_id} into {root_repo_id}: " + "; ".join(problems)
                 )
+        # The backup of the root before the last merge is replaced at the end anyway; drop it before staging so
+        # the disk holds at most two copies of the root (root and staging, then root and its backup), not three.
+        # The recovery above has already restored the root if it was missing.
+        if root.exists() and backup.exists():
+            shutil.rmtree(backup)
 
         with tempfile.TemporaryDirectory(prefix=".nexarm-merge-", dir=root.parent) as directory:
             staging = Path(directory)
@@ -213,8 +218,6 @@ def merge_collection_session(session: LeRobotDataset, root_repo_id: str, root_di
             )
             card.save(merged.root / "README.md")
             if root.exists():
-                if backup.exists():
-                    shutil.rmtree(backup)
                 root.rename(backup)
             try:
                 merged.root.rename(root)

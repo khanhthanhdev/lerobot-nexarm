@@ -9,24 +9,27 @@
 #SBATCH --output=logs/turbovla_%j.out
 #SBATCH --error=logs/turbovla_%j.err
 
+# Submit from the repo root, after creating the log folder: Slurm opens --output and --error before the
+# script runs, so the job fails at once without it.
+#   mkdir -p logs && sbatch scripts/nexarm/train_turbovla.slurm
+
+set -euo pipefail
+
 # Load system CUDA if required by cluster modules:
 # module load cuda/12.4
 
-echo "Job $SLURM_JOB_ID started on $(hostname) with $SLURM_GPUS_ON_NODE GPUs"
+echo "Job ${SLURM_JOB_ID} started on $(hostname) with ${SLURM_GPUS_ON_NODE:-?} GPUs"
 
 export OMP_NUM_THREADS=8
 export PYTHONUNBUFFERED=1
 
-mkdir -p logs
-
 uv run accelerate launch \
     --multi_gpu \
     --num_processes=4 \
-    --main_process_port=$(expr 10000 + $(echo -n $SLURM_JOB_ID | tail -c 4)) \
+    --main_process_port="$((10000 + 10#$(echo -n "$SLURM_JOB_ID" | tail -c 4)))" \
     -m lerobot.scripts.lerobot_train \
     --policy.type=turbovla \
-    --dataset.repo_id=local/nexarm_stack_bowls \
-    --dataset.root=outputs/datasets/nexarm_stack_bowls \
+    --dataset.repo_id=thanhkt/nexarm_stack_bowls_sim_mapped \
     --policy.device=cuda \
     --policy.push_to_hub=false \
     --policy.chunk_size=16 \

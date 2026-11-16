@@ -56,10 +56,9 @@ The vendor leader firmware restarts its frame parser on every USB read, so a com
 Use `--dry-run` or `--save-snapshot`:
 
 - In `teleoperate_cartesian.py`: add `--dry-run`
-- In `vision_grasp.py`: add `--dry-run`
 - In `calibrate_camera_alignment.py`: add `--save-snapshot outputs/alignment.png`
 
-## Record loop running slower (5.0 Hz) than target FPS (30 Hz)
+## Record loop running slower (5.0 Hz) than target FPS (20 Hz)
 
 1. **Follower serial firmware desync (5.0 Hz telemetry)**:
    - When the physical follower arm is in default/standalone mode (not in LeRobot bridge mode), its AT32 coprocessor broadcasts telemetry packets (`CMD_GET_CUR_COORDS = 11`) at exactly **5.0 Hz (every 200 ms)**.
@@ -100,7 +99,7 @@ uv run lerobot-record \
 
 ## Low inference FPS on CPU
 
-ACT uses action chunking (`chunk_size=100`) so CPU inference is normally 20–30 Hz. If slower:
+ACT uses action chunking (`chunk_size=100`), so CPU inference normally reaches the 20 Hz control rate. If slower:
 
 - Verify no background processes saturate CPU cores.
-- Dual-camera capture adds ~45 ms per frame — this is normal.
+- Camera capture and decoding also take CPU time per step; use `--front-fourcc MJPG` and `--display_data=false` to lower it.

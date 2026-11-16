@@ -8,7 +8,7 @@
 # usage:
 #   scripts/nexarm-gpu-bootstrap.sh                      # install from the checkout this script is in
 #   scripts/nexarm-gpu-bootstrap.sh --repo URL [--ref BRANCH_OR_TAG]
-#   NEXARM_EXTRAS="service training act" scripts/nexarm-gpu-bootstrap.sh
+#   NEXARM_EXTRAS="service training turbovla" scripts/nexarm-gpu-bootstrap.sh
 set -euo pipefail
 
 HOME_DIR="${NEXARM_HOME_DIR:-$HOME/.nexarm}"
@@ -23,7 +23,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --repo) REPO="${2:?--repo needs a URL}"; shift 2 ;;
     --ref) REF="${2:?--ref needs a branch or tag}"; shift 2 ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -61,12 +61,13 @@ else
   [ -f "$SRC/pyproject.toml" ] || { echo "Run this from a lerobot-nexarm checkout or pass --repo URL." >&2; exit 1; }
   mkdir -p "$ENGINE_DIR"
   # Copy the working tree (no git history, caches or virtualenvs) so the install is self-contained.
-  tar -C "$SRC" --exclude=.git --exclude=.venv --exclude=__pycache__ --exclude=outputs -cf - . | tar -C "$ENGINE_DIR" -xf -
+  tar -C "$SRC" --exclude=.git --exclude=.venv --exclude=__pycache__ --exclude=outputs --exclude=./TurboVLA \
+    --exclude=.mypy_cache --exclude=.ruff_cache --exclude=.pytest_cache --exclude=./.amp -cf - . | tar -C "$ENGINE_DIR" -xf -
 fi
 
 EXTRA_FLAGS=""
 for e in $EXTRAS; do EXTRA_FLAGS="$EXTRA_FLAGS --extra $e"; done
-( cd "$ENGINE_DIR" && uv sync $EXTRA_FLAGS )
+( cd "$ENGINE_DIR" && uv sync --locked $EXTRA_FLAGS )
 
 say "start-engine.sh"
 cat > "$HOME_DIR/start-engine.sh" <<EOF

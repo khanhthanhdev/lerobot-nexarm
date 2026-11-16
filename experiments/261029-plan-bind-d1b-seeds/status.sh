@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prints where a D3 run stands: GPUs, finished stages, each trained policy's checkpoints, eval cells done,
+# Prints where a D1b run stands: GPUs, finished stages, each trained policy's checkpoints, eval cells done,
 # and the last line of every worker's log. Run it in a second terminal; `watch -n 30 ...` keeps it fresh.
 #   experiments/261029-plan-bind-d1b-seeds/status.sh [full|smoke]
 EXP_DIR="$(cd "$(dirname "$0")" && pwd)"

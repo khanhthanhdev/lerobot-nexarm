@@ -21,7 +21,7 @@ from examples.nexarm.generate_sim_dataset import (
     generate_episode,
     main as generator_main,
 )
-from lerobot_robot_nexarm.motors.mujoco_mapping import JOINT_MAPPING_VERSION
+from lerobot_robot_nexarm.motors.mujoco_mapping import DEFAULT_JOINT_MAPPING_VERSION
 from lerobot_robot_nexarm.nexarm_sim import NexArmPickPlaceTask, NexArmSim, NexArmSimConfig
 from lerobot_robot_nexarm.nexarm_sim.mujoco_backend import SIM_DYNAMICS_MODEL
 from tests.opengl import require_opengl
@@ -191,6 +191,6 @@ def test_generator_without_cameras_writes_follower_dataset(
     resume_args = ["--repo-id", "local/test_nexarm_sim_gen", "--root", str(root), "--episodes", "1"]
     assert generator_main([*resume_args, "--no-video", "--model", str(MODEL_PATH), "--resume"]) == 0
     report = json.loads((root / "generation_report.json").read_text())
-    assert report["joint_mapping"] == JOINT_MAPPING_VERSION
+    assert report["joint_mapping"] == DEFAULT_JOINT_MAPPING_VERSION
     assert report["validation"]["episodes"] == 2
     assert len(set(report["accepted_seeds"])) == 2

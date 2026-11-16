@@ -19,9 +19,14 @@ firmware/
 │   ├── k230_mcp/                K230 MCP demonstration
 │   └── ros2/                    Vendor ROS 2 node and serial SDK
 └── reference/
-    ├── at32/                    Vendor workspace metadata for missing AT32 sources
-    └── leader_variants/         Alternate leader sketches supplied as text files
+    └── leader_variants/         Minimal LeRobot-only leader sketch supplied as text
 ```
+
+`reference/leader_variants/Nex_Arm_LeRobot.txt` is a single-file leader that only
+answers the LeRobot USB commands (CMD 96/97/98, and CMD 68 with an OK reply).
+It is the later of the two vendor text copies: the earlier one lacked CMD 68 and
+the CMD 98 reply and was removed as superseded. Flash `esp32/leader/Nex_Arm/`
+for the full leader.
 
 ## Firmware targets
 
@@ -35,7 +40,7 @@ installed automatically by the ESP32 firmware at startup.
 ### Leader ESP32
 
 Open `esp32/leader/Nex_Arm/Nex_Arm.ino` as the Arduino sketch. It communicates
-directly with the six HX-30HM servos and supports ESP-NOW synchronization and
+directly with the six HX-series bus servos and supports ESP-NOW synchronization and
 the LeRobot serial commands used to read joint positions.
 
 ### Prebuilt images

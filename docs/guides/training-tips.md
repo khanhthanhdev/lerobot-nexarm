@@ -46,7 +46,7 @@ Same grasp, approach vector, and timing. Coherent strategies are much easier to 
 | Episodes         | **50** to start, scale to 100–300 after first training                                                                                                                                                                                                                                                       |
 | Episode length   | 20–45 s (shorter is fine for grasp/place)                                                                                                                                                                                                                                                                    |
 | Reset time       | No limit (`--dataset.reset_time_s=inf`, see [the pipeline guide](pipeline.md#1c-any-task-recordpy-and-lerobot-record)); press **→** when the scene is reset                                                                                                                                                  |
-| FPS              | 30                                                                                                                                                                                                                                                                                                           |
+| FPS              | 20 (the rig default; cameras capture at 30)                                                                                                                                                                                                                                                                  |
 | Cameras          | **3 cameras by default**: fixed front + wrist + top (RealSense, auto-detected; `--top-cam <serial>` if several). 2 (front + wrist, `--no-top-cam`) also works; keep the same set for training and rollout. Multi-view often outperforms single-view. A single fixed camera also works to keep things simple. |
 | Task description | Short, specific, action-phrased sentence                                                                                                                                                                                                                                                                     |
 
@@ -66,9 +66,9 @@ Match the policy to the user's **GPU memory** and **time budget**. Numbers below
 
 ### 2.1 Profiling snapshot (indicative)
 
-All policies typically train for **5–10 epochs** (see section 3).
+How many epochs to train: section 3 (a few to fine-tune a pretrained VLA, about 10–50 from scratch).
 
-> **Human-facing version:** the [Compute Hardware Guide](https://huggingface.co/docs/lerobot/hardware_guide) reuses the table below and adds a cloud-GPU tier guide and a Hugging Face Jobs pointer.
+> **Human-facing version:** the [Compute HW Guide for LeRobot Training](https://huggingface.co/docs/lerobot/hardware_guide) reuses the table below and adds a cloud-GPU tier guide and a Hugging Face Jobs pointer.
 
 | Policy      | Batch | Update (ms) | Peak GPU mem (GB) | Best for                                                                                                |
 | ----------- | ----: | ----------: | ----------------: | ------------------------------------------------------------------------------------------------------- |
@@ -91,7 +91,7 @@ All policies typically train for **5–10 epochs** (see section 3).
 - **12–16 GB VRAM (4070/4080, A4000):** → `smolvla` with defaults, or `act`/`diffusion` with larger batch. `pi0`/`pi05`/`wall_x`/`xvla` feasible only with small batch + gradient accumulation.
 - **24+ GB VRAM (3090/4090/A5000):** → any policy. Prefer `smolvla` (unfrozen) for multi-task; `act` for single-task grasp-and-place (still often the best ROI). Could experiment with `pi0` or `pi05` or `xvla`
 - **80 GB (A100/H100):** → any, with healthy batch. `pi05`, `xvla`, `wall_x` become comfortable.
-- **CPU only:** → don't train here. Use Google Colab (see [`docs/source/notebooks.mdx`](https://huggingface.co/docs/lerobot/notebooks)) or a rented GPU.
+- **CPU only:** → don't train here. Use Google Colab (see [LeRobot Notebooks](https://huggingface.co/docs/lerobot/notebooks)) or a rented GPU.
 
 ### 2.3 Policy Compatibility Matrix on NexArm
 
@@ -110,29 +110,29 @@ All policies typically train for **5–10 epochs** (see section 3).
 
 ## 3. How long should I train?
 
-Robotics imitation learning usually converges in a **few epochs over the dataset**, not hundreds of thousands of raw steps. Think **epochs first**, then translate to steps.
+Think **epochs first**, then translate to steps. How many epochs depends on whether the policy starts from pretrained weights.
 
 ### 3.1 Rule of thumb
 
-- **Typical total: 5–10 epochs.** Start at 5, eval, then decide if more helps.
-- Very small datasets (< 30 episodes) may want slightly more epochs — but first, **collect more data**.
-- VLAs with a pretrained vision backbone typically need **fewer** epochs than training from scratch.
+- **Fine-tuning a pretrained VLA** (SmolVLA, π0 / π0.5 from their base checkpoints): a **few epochs**, typically 5–10. Start at 5, eval, then decide if more helps.
+- **Training from scratch** (ACT, Diffusion, B-spline Policy, TurboVLA): typically **10–50 epochs** for a first run, Diffusion toward the top, and up to about 70 for a long run. The starting points in section 3.3 are in this range (ACT's 30k–80k steps at batch 8–16 on 50 episodes of 30 s are about 8–43 epochs at 20 fps), and the repository's `--batch_size=32 --steps=100000` ACT command is about 68 epochs of the 46,765-frame `thanhkt/nexarm_stack_bowls`.
+- Very small datasets (< 30 episodes) may want more epochs — but first, **collect more data**.
 
 ### 3.2 Steps ↔ epochs conversion
 
 ```
-total_frames     = sum of frames over all episodes      # e.g. 50 eps × 30 fps × 30 s ≈ 45,000
+total_frames     = sum of frames over all episodes      # e.g. 50 eps × 20 fps × 30 s = 30,000
 steps_per_epoch  = ceil(total_frames / (batch_size × num_gpus))
 total_steps      = epochs × steps_per_epoch
 ```
 
 Examples for `--batch_size=8`:
 
-| Dataset size            |  Frames | Steps / epoch | 5 epochs | 10 epochs |
-| ----------------------- | ------: | ------------: | -------: | --------: |
-| 50 eps × 30 s @ 30 fps  |  45,000 |        ~5,625 |      28k |       56k |
-| 100 eps × 30 s @ 30 fps |  90,000 |       ~11,250 |      56k |      113k |
-| 300 eps × 30 s @ 30 fps | 270,000 |       ~33,750 |     169k |      338k |
+| Dataset size            |  Frames | Steps / epoch | 5 epochs (fine-tune) | 20 epochs | 50 epochs |
+| ----------------------- | ------: | ------------: | -------------------: | --------: | --------: |
+| 50 eps × 30 s @ 20 fps  |  30,000 |         3,750 |                  19k |       75k |      188k |
+| 100 eps × 30 s @ 20 fps |  60,000 |         7,500 |                  38k |      150k |      375k |
+| 300 eps × 30 s @ 20 fps | 180,000 |        22,500 |                 113k |      450k |      1.1M |
 
 Pass the resulting total with `--steps=<N>`; eval at intermediate checkpoints (`outputs/train/.../checkpoints/`).
 
@@ -185,7 +185,7 @@ lerobot-train ... --policy.type=smolvla \
 ### 3.7 Signals to stop / keep going
 
 - Train loss plateaus → stop, save a Hub checkpoint.
-- Train loss still dropping and you're under 10 epochs → keep going.
+- Train loss still dropping and you're below the range in section 3.1 → keep going.
 
 ---
 
@@ -195,13 +195,13 @@ Two flavors of evaluation:
 
 ### 4.1 Real-robot eval (NexArm)
 
-Run the trained policy on the robot with a `sentry` rollout, which saves the run as an eval dataset. Convention: prefix the dataset with `eval_` (`lerobot-record` rejects `eval_` names; it is for data collection only).
+Run the trained policy on the robot with a `sentry` rollout, which saves the run as a dataset. `lerobot-rollout` only accepts dataset names that start with `rollout_`.
 
 ```bash
 uv run python examples/nexarm/rollout.py \
   --follower-port /dev/ttyUSB1 \
   --policy-path outputs/train/act_nexarm/checkpoints/last/pretrained_model \
-  --strategy sentry --repo-id ${HF_USER}/eval_nexarm_cube_pick \
+  --strategy sentry --repo-id ${HF_USER}/rollout_nexarm_cube_pick \
   --task "<same task description used during training>" --duration 120
 ```
 
@@ -223,9 +223,9 @@ lerobot-eval \
 ```
 
 - Use `--policy.path=outputs/train/.../checkpoints/<step>/pretrained_model` for local checkpoints.
-- `--eval.n_episodes` should be ≥ 50 for a stable success-rate estimate.
-- Upstream envs live in the installed `lerobot.envs` package; the NexArm env is `--env.type=nexarm` (`packages/lerobot_env_nexarm/`). See [`docs/source/libero.mdx`](https://huggingface.co/docs/lerobot/libero), [`metaworld.mdx`](https://huggingface.co/docs/lerobot/metaworld), [`robocasa.mdx`](https://huggingface.co/docs/lerobot/robocasa), [`vlabench.mdx`](https://huggingface.co/docs/lerobot/vlabench) for specific benchmarks.
-- To add a new benchmark, see [`docs/source/adding_benchmarks.mdx`](https://huggingface.co/docs/lerobot/adding_benchmarks) and [`envhub.mdx`](https://huggingface.co/docs/lerobot/envhub).
+- `--eval.n_episodes` should be ≥ 50 for a stable success-rate estimate; how wide the uncertainty is at 10, 20 and 50 trials: [Rollout, Measure the success rate](rollout.md#measure-the-success-rate-on-the-real-arm).
+- Upstream envs live in the installed `lerobot.envs` package; the NexArm env is `--env.type=nexarm` (`packages/lerobot_env_nexarm/`). See [LIBERO](https://huggingface.co/docs/lerobot/libero), [Meta-World](https://huggingface.co/docs/lerobot/metaworld), [RoboCasa365](https://huggingface.co/docs/lerobot/robocasa) and [VLABench](https://huggingface.co/docs/lerobot/vlabench) for specific benchmarks.
+- To add a new benchmark, see [Adding a New Benchmark](https://huggingface.co/docs/lerobot/adding_benchmarks) and [Loading Environments from the Hub](https://huggingface.co/docs/lerobot/envhub).
 
 ### 4.2b Dockerfiles for benchmark eval
 

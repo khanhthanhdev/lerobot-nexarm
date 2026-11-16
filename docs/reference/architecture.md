@@ -32,7 +32,7 @@ packages/                            # LeRobot plugins, each under <package>/src
 ├── lerobot_teleoperator_nexarm/     # Leader arm driver (torque disable, joint mirroring)
 ├── lerobot_env_nexarm/              # Gymnasium environments (NexArmPickPlace-v0, NexArmStackBowls-v0), sim benchmark
 └── nexarm_service/                  # Desktop-app engine (lerobot-nexarm-service)
-policies/                            # lerobot_policy_turbovla, lerobot_policy_bspline
+policies/                            # lerobot_policy_turbovla, lerobot_policy_dem, lerobot_policy_bspline
 examples/nexarm/                     # Ready-to-run tutorials and launchers
 tools/nexarm/                        # Calibration, probes, dataset audits, merges, uploads, videos
 sim/                                 # MuJoCo MJCF, URDF, Isaac Lab configs, meshes, exporters
@@ -44,12 +44,12 @@ firmware/, hardware/                 # Vendor controller firmware and protocol d
 
 ## Hardware
 
-| Component        | Description                                                                                             |
-| ---------------- | ------------------------------------------------------------------------------------------------------- |
-| **Leader arm**   | ESP32 board driving 6 × HX-30HM servos. Operator freely moves this arm during teleoperation.            |
-| **Follower arm** | ESP32 + AT32F421 co-processor driving 6 × HX-30HM servos. Mirrors the leader or executes policy output. |
-| **Servos**       | HX-30HM serial bus servos — 12-bit resolution (0–4095), 1 Mbps, high torque.                            |
-| **Cameras**      | `front` and `wrist` USB cameras plus an Intel RealSense D435i `top` camera (RGB), all 640×480 @ 30 FPS. |
+| Component        | Description                                                                                                                                                                                                            |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Leader arm**   | ESP32 board driving six HX-series serial bus servos. Operator freely moves this arm during teleoperation.                                                                                                              |
+| **Follower arm** | ESP32 + AT32F421 co-processor driving six HX-series serial bus servos. Mirrors the leader or executes policy output.                                                                                                   |
+| **Servos**       | HX-series serial bus servos, 12-bit resolution (0–4095), 1 Mbps: HX-30HM on joints 1, 3 and 4, HX-65HM on the shoulder lift, HX-12H on wrist roll and gripper ([per joint](../../hardware/README.md#servo-per-joint)). |
+| **Cameras**      | `front` and `wrist` USB cameras plus an Intel RealSense D435i `top` camera (RGB), all 640×480 @ 30 FPS.                                                                                                                |
 
 The follower enters LeRobot bridge mode (CMD 68) when connected. The leader runs with torque disabled (CMD 98) so the operator moves it freely.
 
@@ -61,13 +61,13 @@ NexArm uses a custom CommProtocol over USB serial:
 Frame: [0xFF][0xFF][ID][LEN][CMD][ARGS...][CHECKSUM]
 ```
 
-| CMD | Function                                                         | Direction            |
-| --- | ---------------------------------------------------------------- | -------------------- |
-| 56  | Set motion speed and acceleration (`motion_speed`, `motion_acc`) | Host → Follower      |
-| 68  | Enter/exit LeRobot bridge mode (follower only)                   | Host → Follower      |
-| 96  | Read 6 servo positions (12-byte reply)                           | Host → Device → Host |
-| 97  | Write 6 servo positions (12 bytes, no reply)                     | Host → Device        |
-| 98  | Enable/disable torque                                            | Host → Device        |
+| CMD | Function                                                                                          | Direction            |
+| --- | ------------------------------------------------------------------------------------------------- | -------------------- |
+| 56  | Set `motion_speed` / `motion_acc`; CMD 97 position writes ignore them, so they do not limit speed | Host → Follower      |
+| 68  | Enter/exit LeRobot bridge mode (follower only)                                                    | Host → Follower      |
+| 96  | Read 6 servo positions (12-byte reply)                                                            | Host → Device → Host |
+| 97  | Write 6 servo positions (12 bytes, no reply)                                                      | Host → Device        |
+| 98  | Enable/disable torque                                                                             | Host → Device        |
 
 The vendor protocol documents are in [`firmware/`](../../firmware/README.md).
 
@@ -86,11 +86,11 @@ Shared constants live in `packages/lerobot_robot_nexarm/src/lerobot_robot_nexarm
 | 5     | `wrist_roll`    | Wrist rotation                                    |
 | 6     | `gripper`       | Raw range [1195, 2833]: 1195 open, 2833 closed    |
 
-Arm joints use the servo constant `rad = (raw - 2048) * 2π / 4096` (4096 ticks per revolution), in hardware and in the MuJoCo simulation. Datasets store raw servo units for state and action.
+Arm joints use the servo constant `rad = (raw - 2048) * 2π / 4096` (4096 ticks per revolution), in hardware and in the MuJoCo simulation. The simulation adds the standard joint mapping `sim/calibration/joint_mapping.json` by default, a per-joint sign and zero offset measured on the real follower ([Calibration, Step 0](../guides/calibration.md#step-0-before-you-start)). Datasets store raw servo units for state and action.
 
 ### Ports, cameras and datasets
 
 - Leader `/dev/ttyUSB0`, follower `/dev/ttyUSB1` on Linux.
 - Cameras are named `front`, `wrist` and `top`; dataset keys are `observation.images.<name>`. The RealSense `top` camera is on by default; `--no-top-cam` disables it. A policy must run with exactly the cameras it was trained on.
 - `lerobot-record`, `record.py` and `record_collection.py` append `_YYYYMMDD_HHMMSS` to `repo_id`.
-- Simulation datasets use `robot_type="nexarm_follower"`, the same as real datasets, and record the joint mapping in `generation_report.json`.
+- Simulation datasets use `robot_type="nexarm_follower"`, the same as real datasets, and record the joint mapping in `generation_report.json`. The simulation dataset to train on is `thanhkt/nexarm_stack_bowls_sim_mapped` (20 fps, standard joint mapping).

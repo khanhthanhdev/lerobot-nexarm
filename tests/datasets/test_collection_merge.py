@@ -63,6 +63,32 @@ def test_merge_retry_resume_and_previous_root_backup(tmp_path):
     assert merge.merge_collection_session(resumed, "test/root", root_dir) == 0
 
 
+def test_merge_drops_the_old_backup_before_staging(monkeypatch, tmp_path):
+    """While a merge stages the new root, the backup of the one before is already gone (two copies, not three)."""
+    root_dir = tmp_path / "root"
+    backup = root_dir.with_name("root.previous")
+    make_dataset("test/root", root_dir, 1)
+    merge.merge_collection_session(make_dataset("test/session_1", tmp_path / "s1", 1), "test/root", root_dir)
+    assert backup.exists()
+    merge_datasets = merge.merge_datasets
+    backups_seen = []
+
+    def checked_merge(*args, **kwargs):
+        backups_seen.append(backup.exists())
+        return merge_datasets(*args, **kwargs)
+
+    monkeypatch.setattr(merge, "merge_datasets", checked_merge)
+    assert (
+        merge.merge_collection_session(
+            make_dataset("test/session_2", tmp_path / "s2", 1), "test/root", root_dir
+        )
+        == 1
+    )
+    assert backups_seen == [False]
+    assert LeRobotDataset("test/root", root=root_dir).num_episodes == 3
+    assert LeRobotDataset("test/root", root=backup).num_episodes == 2
+
+
 def test_failed_install_rolls_back_existing_root(monkeypatch, tmp_path):
     root_dir = tmp_path / "root"
     make_dataset("test/root", root_dir, 2)

@@ -128,6 +128,20 @@ def test_queue_runs_one_job_at_a_time_in_order(tmp_path):
     assert runner.started == [first.id, second.id]
 
 
+def test_shutdown_ends_the_running_job_without_starting_the_queued_one(tmp_path):
+    class StoppingRunner(ScriptedRunner):
+        def shutdown(self):  # like the real runners: stopping a job reports its exit
+            for sink in list(self.sinks.values()):
+                sink.exit("cancelled")
+
+    manager, runner = make_manager(tmp_path, StoppingRunner())
+    first, second = manager.submit(request()), manager.submit(request())
+    manager.shutdown()
+    assert manager.get(first.id).state == JobState.cancelled
+    assert manager.get(second.id).state == JobState.queued
+    assert runner.started == [first.id]  # nothing was launched to outlive the engine
+
+
 def test_progress_counts_log_windows_and_persists_history(tmp_path):
     manager, runner = make_manager(tmp_path)
     job = manager.submit(request())
@@ -152,6 +166,14 @@ def test_a_job_active_at_restart_is_marked_failed(tmp_path):
     reloaded, _ = make_manager(tmp_path)
     again = reloaded.get(job.id)
     assert again.state == JobState.failed and "engine stopped" in again.error
+
+
+def test_a_truncated_job_file_does_not_stop_the_engine_from_starting(tmp_path):
+    manager, _ = make_manager(tmp_path)
+    kept, broken = manager.submit(request()), manager.submit(request())
+    next(tmp_path.rglob(f"{broken.id}/job.json")).write_text('{"id": "')
+    reloaded, _ = make_manager(tmp_path)
+    assert reloaded.get(kept.id).id == kept.id
 
 
 def test_cancel_queued_and_running(tmp_path):

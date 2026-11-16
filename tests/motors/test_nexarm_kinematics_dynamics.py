@@ -227,3 +227,30 @@ def test_kinematics_and_backend_agree_on_every_joint(kd: NexArmKinematicsDynamic
         assert kd.raw_to_control("gripper", GRIPPER_OPEN_POS) == pytest.approx(gripper_high)
     finally:
         backend.close()
+
+
+def test_kinematics_honours_the_joint_mapping(kd: NexArmKinematicsDynamics) -> None:
+    """With the sim's joint mapping, raw ticks give the same joint angles as in the simulation."""
+    from lerobot_robot_nexarm.nexarm_sim.mujoco_backend import NexArmMujocoBackend
+
+    mapped = NexArmKinematicsDynamics(kd.model_path, joint_mapping=PROBE_MAPPING)
+    backend = NexArmMujocoBackend(
+        model_path=kd.model_path,
+        fps=30,
+        camera_width=64,
+        camera_height=48,
+        camera_names=(),
+        joint_mapping=PROBE_MAPPING,
+    )
+    try:
+        for name in JOINT_NAMES:
+            for raw in (1000.0, GRIPPER_OPEN_POS, POSITION_CENTER, GRIPPER_CLOSED_POS):
+                assert mapped.raw_to_control(name, raw) == pytest.approx(backend.raw_to_control(name, raw))
+                assert mapped.control_to_raw(name, mapped.raw_to_control(name, raw)) == pytest.approx(
+                    backend.control_to_raw(name, backend.raw_to_control(name, raw))
+                )
+        assert mapped.raw_to_control("shoulder_lift", POSITION_CENTER) != pytest.approx(
+            kd.raw_to_control("shoulder_lift", POSITION_CENTER)
+        )
+    finally:
+        backend.close()

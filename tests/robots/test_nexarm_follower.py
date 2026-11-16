@@ -59,6 +59,31 @@ def test_connect_configures_bridge_motion_and_torque(follower) -> None:
     bus.set_torque.assert_called_once_with(True)
 
 
+def test_camera_failure_at_connect_releases_the_bus(tmp_path) -> None:
+    """A camera that fails to connect must not leave the bus open in LeRobot mode with disconnect() refusing."""
+    bus = make_bus()
+    good, bad = MagicMock(name="front", is_connected=False), MagicMock(name="wrist", is_connected=False)
+    good.connect.side_effect = lambda: setattr(good, "is_connected", True)
+    bad.connect.side_effect = OSError("camera not found")
+    with (
+        patch("lerobot_robot_nexarm.nexarm_follower.nexarm_follower.NexArmMotorsBus", return_value=bus),
+        patch(
+            "lerobot_robot_nexarm.nexarm_follower.nexarm_follower.make_cameras_from_configs",
+            return_value={"front": good, "wrist": bad},
+        ),
+        patch("lerobot_robot_nexarm.nexarm_follower.nexarm_follower.time.sleep"),
+    ):
+        robot = NexArmFollower(NexArmFollowerConfig(port="/dev/null", id="test", calibration_dir=tmp_path))
+        with pytest.raises(OSError, match="camera not found"):
+            connect(robot)
+
+    bus.exit_lerobot_mode.assert_called_once()
+    bus.disconnect.assert_called_once()
+    assert not bus.is_connected
+    good.disconnect.assert_called_once()
+    bus.set_torque.assert_not_called()
+
+
 def test_connection_state_guards(follower) -> None:
     robot, _ = follower
     action = {f"{name}.pos": 2048.0 for name in JOINT_NAMES}

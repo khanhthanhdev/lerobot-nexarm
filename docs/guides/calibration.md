@@ -13,7 +13,7 @@ The loop has three parts:
 | What                                                                                    | Tool                                                   | Result                          |
 | --------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------- |
 | Servo zero positions; leader/follower agreement at Home                                 | Vendor desktop app, `calibrate_arms.py`                | Zeros stored in the servos      |
-| Per-joint sign and zero offset between the real servos and the sim joints               | `probe_joint_mapping.py`, `overlay_recorded_frames.py` | Joint mapping JSON              |
+| Per-joint sign and zero offset between the real servos and the sim joints               | `probe_joint_mapping.py`, `overlay_recorded_frames.py` | Joint mapping JSON (shipped)    |
 | Action latency and per-joint servo time constant (and `kp` with `--fit-kp`), and spread | `calibrate_sim.py`                                     | `SimCalibration` JSON           |
 | Camera pose and field of view                                                           | `calibrate_camera_alignment.py`, `realsense_fovy.py`   | Edits you make to the scene XML |
 | Arm mount height, cube and bowl sizes and masses, table and target zone                 | Measure by hand                                        | Edits you make to the scene XML |
@@ -28,10 +28,10 @@ The short version, in order. Each line links to the step that explains it and ho
 # Step 0: real arms at the vendor Home pose (needs --extra service)
 uv run python tools/nexarm/calibrate_arms.py --leader-port /dev/ttyUSB0 --follower-port /dev/ttyUSB1
 
-# Step 0: joint mapping (follower power-cycled, desktop app closed), then check it on a recorded episode
+# Step 0: check the standard joint mapping on a recorded episode
+MUJOCO_GL=egl uv run python tools/nexarm/overlay_recorded_frames.py --repo-id <real_repo_id> --episode 0
+# Step 0, only for another arm or after re-assembly: re-measure it (desktop app closed)
 uv run python tools/nexarm/probe_joint_mapping.py --port /dev/ttyUSB1
-MUJOCO_GL=egl uv run python tools/nexarm/overlay_recorded_frames.py --repo-id <real_repo_id> --episode 0 \
-    --mapping outputs/nexarm/joint_mapping_probe.json
 
 # Step 1: record 20 free-motion episodes
 uv run python examples/nexarm/record.py --leader-port /dev/ttyUSB0 --follower-port /dev/ttyUSB1 \
@@ -43,14 +43,12 @@ uv run python tools/nexarm/servo_step_test.py --port /dev/ttyUSB1 --joint elbow_
 
 # Step 3: fit latency and dynamics
 MUJOCO_GL=egl uv run python tools/nexarm/calibrate_sim.py --repo-id <sysid_repo_id> \
-    --joint-mapping outputs/nexarm/joint_mapping_probe.json \
     --out outputs/calibration/nexarm_sim_calibration.json
 
 # Step 5: generate calibrated sim data
 MUJOCO_GL=egl uv run python examples/nexarm/generate_stack_bowls_dataset.py \
     --repo-id local/nexarm_stack_bowls_cal --root outputs/datasets/nexarm_stack_bowls_cal --episodes 200 \
-    --calibration outputs/calibration/nexarm_sim_calibration.json \
-    --joint-mapping outputs/nexarm/joint_mapping_probe.json
+    --calibration outputs/calibration/nexarm_sim_calibration.json
 
 # Step 7: cameras (field of view first, then pose in the live overlay)
 uv run python tools/nexarm/realsense_fovy.py --width 640 --height 480
@@ -63,17 +61,18 @@ uv run python examples/nexarm/rollout.py --follower-port /dev/ttyUSB1 --front-ca
     --policy-path <checkpoint> --task "<training prompt>"
 ```
 
-Leave out `--joint-mapping` when the probe reports the identity mapping (every sign `+1`, every offset within a few degrees).
+Every sim tool uses the standard joint mapping `sim/calibration/joint_mapping.json` by default, so the commands need no `--joint-mapping`. Only with a mapping you re-measured for another arm do you pass your file ([Step 0](#step-0-before-you-start)). Recording, the generators, the sim and rollout all run at 20 fps by default, so the commands need no `--fps`; a checkpoint trained on older 30 fps data needs `--fps 30` at rollout ([Control rate](rollout.md#control-rate)).
 
 ## Calibration files and where they are used
 
-| File                                              | Made by                  | Pass it to                                                                                                                                                                                           | Refused when                                                 |
-| ------------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `outputs/nexarm/joint_mapping_probe.json`         | `probe_joint_mapping.py` | `--joint-mapping` (`calibrate_sim.py`, both generators); `--env.joint_mapping_path` (gym env, `lerobot-eval`); `--robot.joint_mapping_path` / `joint_mapping_path` (`nexarm_sim`, `NexArmSimConfig`) | Data or calibrations were made under another mapping version |
-| `outputs/calibration/nexarm_sim_calibration.json` | `calibrate_sim.py`       | `--calibration` (both generators, `lerobot-nexarm-sim-benchmark`); `--env.calibration_path` (gym env); `calibration_path` (`NexArmSimConfig`)                                                        | Another fps, joint mapping or servo model (`dynamics_model`) |
-| Scene XML in `sim/description/mjcf/`              | You, from Steps 7–8      | Used by every sim tool; regenerate sim data after a change                                                                                                                                           | —                                                            |
+| File                                              | Made by                                                    | Pass it to                                                                                                                                                                                           | Refused when                                                 |
+| ------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `sim/calibration/joint_mapping.json`              | `probe_joint_mapping.py` on the owner's follower (shipped) | Nothing: the default of `calibrate_sim.py`, both generators, the gym env (`lerobot-eval`), `nexarm_sim` and `NexArmSimConfig`                                                                        | Data or calibrations were made under another mapping version |
+| `outputs/nexarm/joint_mapping_probe.json`         | `probe_joint_mapping.py` (another arm only)                | `--joint-mapping` (`calibrate_sim.py`, both generators); `--env.joint_mapping_path` (gym env, `lerobot-eval`); `--robot.joint_mapping_path` / `joint_mapping_path` (`nexarm_sim`, `NexArmSimConfig`) | Data or calibrations were made under another mapping version |
+| `outputs/calibration/nexarm_sim_calibration.json` | `calibrate_sim.py`                                         | `--calibration` (both generators, `lerobot-nexarm-sim-benchmark`); `--env.calibration_path` (gym env); `calibration_path` (`NexArmSimConfig`)                                                        | Another fps, joint mapping or servo model (`dynamics_model`) |
+| Scene XML in `sim/description/mjcf/`              | You, from Steps 7–8                                        | Used by every sim tool; regenerate sim data after a change                                                                                                                                           | —                                                            |
 
-Copy a mapping and a calibration you keep to `sim/calibration/` and commit them together, since the calibration is fitted on top of the mapping. The repository ships neither: the default mapping is the identity, and the servo model `hx_servo_v2` already carries time constants fitted to `thanhkt/nexarm_stack_bowls` (Step 5). Explicit flags beat the calibration file, which beats the defaults: `--action-delay-steps` overrides the calibrated delay.
+Keep a mapping and the calibration fitted on it together, since the calibration is fitted on top of the mapping: the commands on this page write calibrations to `outputs/calibration/` (and a re-measured mapping to `outputs/nexarm/`). `outputs/` is not versioned; to share a calibration, copy it to `sim/calibration/` (which `.gitignore` leaves tracked) and commit it, together with its mapping if that is not the standard one. The repository ships the standard joint mapping, `sim/calibration/joint_mapping.json` (version `servo_4096_v2+probe-607a0f442b09`, measured on the owner's follower), and every sim tool uses it by default; the published sim dataset `thanhkt/nexarm_stack_bowls_sim_mapped` was generated with it. It ships no sim calibration: the servo model `hx_servo_v2` already carries time constants fitted to `thanhkt/nexarm_stack_bowls` (Step 5). Explicit flags beat the calibration file, which beats the defaults: `--action-delay-steps` overrides the calibrated delay.
 
 ## Order and time
 
@@ -105,43 +104,44 @@ uv run python tools/nexarm/calibrate_arms.py --leader-port /dev/ttyUSB0 --follow
 
 It prints both arms' raw readings and the leader-to-follower delta per joint, flags joints beyond `--tolerance` ticks, and writes identity calibration files, backing up any older software offsets. `lerobot-calibrate` writes the same identity files. Fix any offset it reports in the desktop app, not in software, and check that [teleoperation](../getting-started/hardware.md#leader-follower-teleoperation) tracks all six joints. The script needs `--extra service` in your `uv sync` line.
 
-**Fix the follower settings.** `motion_speed` and `motion_acc` in `examples/nexarm/record.yaml` change how the arm responds, so a calibration only holds for the values used when you recorded. Decide them now, use them for every recording and rollout, and re-run the calibration if you change them.
+**Follower settings.** `motion_speed` and `motion_acc` (`examples/nexarm/record.yaml`, sent with CMD 56 when the follower connects) do not change how the arm moves: the CMD 97 position writes that teleoperation, recording and rollout send reach the servos with zero acceleration and speed, so they do not cap the speed (see `write_motion_params` in `packages/lerobot_robot_nexarm/src/lerobot_robot_nexarm/motors/nexarm.py`). A calibration depends on the follower, its servos and the control rate, not on these values.
 
 **Check the simulation runs.** You can generate simulation data ([pipeline, section 1a](pipeline.md#1a-simulation-scripted-demonstrations)) and `MUJOCO_GL=egl` works on your machine.
 
-**Measure the joint mapping.** Check that the sim joint mapping matches your arm. The sim maps raw 2048 onto the exported CAD pose, which is the follower's Home pose (an L: upper-arm tube vertical, forearm and closed gripper horizontal). Servo signs and zero errors still vary per arm, and until they are measured the sim can pose real joint values slightly differently from the real arm.
+**Check the joint mapping.** The joint mapping turns raw servo values into sim joint angles, per joint `qpos = sign * (raw - 2048) * 2π / 4096 + offset_rad`. The repository ships the standard mapping, `sim/calibration/joint_mapping.json`, measured on the owner's follower with `probe_joint_mapping.py`, and every sim tool uses it by default: the sim robot, the gym env, both generators, `calibrate_sim.py` and `SimCalibration`. The published sim dataset `thanhkt/nexarm_stack_bowls_sim_mapped` was generated with it. Without a mapping, raw 2048 would land on the exported CAD pose; the mapping's offsets move that to where the measured arm actually is at raw 2048, and its signs turn the joints whose servos run opposite to the CAD axis (`elbow_flex` and `wrist_roll` on the owner's arm).
 
-1. Measure the per-joint sign and zero offset by posing the un-energised follower by hand. The probe uses a straight-up pose as its reference and reads where it is, so it works whatever shape Home has. Power-cycle the follower and close any app that holds its serial port (such as the Hiwonder desktop app) first:
+1. Check the standard mapping on a recorded episode of your arm. This needs OpenGL; use `MUJOCO_GL=egl` on headless Linux.
+
+   ```bash
+   uv run python tools/nexarm/overlay_recorded_frames.py --repo-id <real_repo_id> --episode 0
+   ```
+
+   The wrist-camera overlays should line up. Fitting dynamics with a wrong mapping gives meaningless numbers.
+
+2. Only for another arm, after re-assembly, or when the overlays do not line up: re-measure the per-joint sign and zero offset by posing the un-energised follower by hand. The probe uses a straight-up pose as its reference and reads where it is, so it works whatever shape Home has. Close any app that holds its serial port (such as the Hiwonder desktop app) first:
 
    ```bash
    uv run python tools/nexarm/probe_joint_mapping.py --port /dev/ttyUSB1
    ```
 
-2. Confirm the result on a recorded episode. This needs OpenGL; use `MUJOCO_GL=egl` on headless Linux.
-
-   ```bash
-   uv run python tools/nexarm/overlay_recorded_frames.py --repo-id <real_repo_id> --episode 0 --mapping outputs/nexarm/joint_mapping_probe.json
-   ```
-
-   The wrist-camera overlays should line up. Fitting dynamics with a wrong mapping gives meaningless numbers.
-
 In more detail:
 
-- **Before the probe.** Power-cycle the follower, connect it by USB, and quit the Hiwonder desktop app. Clear the space around the arm. The power-cycle matters: any LeRobot program (`lerobot-record`, a rollout, an earlier probe) leaves the follower in bridge mode, which only a restart ends, and in bridge mode the probe cannot turn the motors off.
+- **Before the probe.** Connect the follower by USB, quit the Hiwonder desktop app, and clear the space around the arm. Have a level ready, such as a phone level app. LeRobot programs leave the follower in bridge mode, where the probe cannot turn the motors off; the probe ends it first, but follower firmware older than 1.0.2 only leaves it on a restart, so power-cycle a follower running the vendor firmware.
 - **Turning the motors off.** The probe first sends the desktop app's "All off" command and asks whether the arm moves freely. If you answer `n`, it sends per-servo torque-off writes and asks again. Hold the arm before you press Enter: it drops as soon as the motors turn off.
-- **During the probe.** It asks you to pose the arm straight up (every link vertical, gripper pointing at the ceiling), then to turn each joint by about a quarter turn. After each turn it asks which way the gripper or link moved: `f` (front, toward the work area), `b` (back), `l` (the robot's left) or `r` (its right).
-- **Reading the output.** It prints one line per joint, such as `shoulder_pan sign +1 offset +0.40 deg`, and writes `outputs/nexarm/joint_mapping_probe.json`.
-  - Every sign `+1` and every offset within a few degrees means the identity mapping is right, and you can skip the rest of this item.
-  - A sign of `-1` means the sim turns that joint the wrong way.
-  - An offset above about 5° means the servo's zero differs from the CAD pose.
-  - A `WARNING` about the base pan being a quarter turn off, or about an offset outside the joint range, means you should repeat the probe more carefully before trusting it.
-- **Checking the result.** Run `overlay_recorded_frames.py` twice on the same episode: once without `--mapping` and once with it. Open the PNG images in `outputs/nexarm/overlay/`. Each shows real, sim and a 50% blend side by side. In the blend, the gripper jaws and the table edge should coincide. Use episodes that move a lot. On `thanhkt/nexarm_stack_bowls`, episode 19 is a good test: without a correct mapping its replay puts the gripper about 39 mm into the panel behind the arm.
-- **Applying a non-identity mapping.** Pass the file everywhere the sim reads real joint values:
+- **During the probe.** It asks you to pose the arm straight up (every link vertical, gripper pointing at the ceiling, arm squarely facing the work area), then to turn each joint and return to upright. After each turn it asks which way the gripper or link moved: `f` (front, toward the work area), `b` (back), `l` (the robot's left) or `r` (its right).
+  - The turns need not be exact: anything from about 45° to 135° works, because the probe uses only their direction.
+  - The upright pose sets every offset, so level each link with the level there and after every return. The probe uses the median of the six upright readings, which ignores up to two bad returns.
+- **Reading the output.** It prints one line per joint, such as `shoulder_pan sign +1 offset +0.40 deg upright spread 1.2 deg`, and writes `outputs/nexarm/joint_mapping_probe.json`; it does not touch the standard file.
+  - The same signs as `sim/calibration/joint_mapping.json` and offsets within a few degrees of it mean the standard mapping fits your arm: keep the default and discard your file.
+  - A different sign means that joint's servo turns the other way on your arm; an offset several degrees away means its zero differs. Use your file.
+  - A `WARNING` about an upright spread above 1.5° (the readings' median distance from their median), the base pan being a quarter turn off, or an offset outside the joint range means you should repeat the probe more carefully before trusting it.
+- **Checking the result.** Run `overlay_recorded_frames.py` twice on the same episode: once without `--mapping` (the standard mapping) and once with `--mapping outputs/nexarm/joint_mapping_probe.json`. Open the PNG images in `outputs/nexarm/overlay/`. Each shows real, sim and a 50% blend side by side. In the blend, the gripper jaws and the table edge should coincide. Use episodes that move a lot. On `thanhkt/nexarm_stack_bowls`, episode 19 is a good test: without a correct mapping its replay puts the gripper about 39 mm into the panel behind the arm.
+- **Applying your own mapping.** Pass the file everywhere the sim reads real joint values (copying it over `sim/calibration/joint_mapping.json` does not work: the defaults also check its version, `DEFAULT_JOINT_MAPPING_VERSION` in `mujoco_mapping.py`):
   - `--joint-mapping outputs/nexarm/joint_mapping_probe.json` to `calibrate_sim.py`, `generate_sim_dataset.py` and `generate_stack_bowls_dataset.py`;
   - `--env.joint_mapping_path` to the gym environment;
-  - `joint_mapping_path` in `NexArmSimConfig`.
+  - `--robot.joint_mapping_path` to `nexarm_sim`, or `joint_mapping_path` in `NexArmSimConfig`.
 
-  Calibrations and datasets record the mapping version and refuse to mix with another, so refit (Step 3) and regenerate after you apply it. Copy the file to `sim/calibration/` so it is versioned with the calibration fitted on top of it.
+  Calibrations and datasets record the mapping version and refuse to mix with another, so refit (Step 3) and regenerate after you apply it; data made with your mapping does not mix with `thanhkt/nexarm_stack_bowls_sim_mapped`, and policies trained on that dataset expect the standard mapping. Keep the file with the calibration fitted on top of it ([Calibration files](#calibration-files-and-where-they-are-used)).
 
 - **If a joint still moves the wrong way in the sim.** Correct the mapping as above; do not change the CAD joint axis to hide a mismatch between the controller and the sim. The mapping formula and the CAD zero are described in [`sim/README.md`](../../sim/README.md).
 
@@ -151,7 +151,7 @@ In more detail:
 
 The fit needs episodes where the arm moves freely and moves a lot. A recording of a pick-and-place task works poorly, because contact with the cube biases the fit and several joints barely move.
 
-Record 15–25 episodes with the same follower, leader, fps (30) and settings you use for real data collection. No object is needed. `record.py` still opens and records its cameras (front, wrist and, by default, the RealSense top camera; add `--no-top-cam` if you have none), but calibration reads only joint data.
+Record 15–25 episodes with the same follower, leader, fps (20, the recording default) and settings you use for real data collection. No object is needed. `record.py` still opens and records its cameras (front, wrist and, by default, the RealSense top camera; add `--no-top-cam` if you have none), but calibration reads only joint data.
 
 ```bash
 uv run python examples/nexarm/record.py \
@@ -184,7 +184,7 @@ Before each episode, start from the same rest pose. Between episodes, check that
 
 Tips:
 
-- Use at least 300 frames (10 s) per episode. The tool uses up to 600 frames by default.
+- Use at least 10 s (200 frames at 20 fps) per episode. The tool uses up to 600 frames (30 s) by default.
 - Include some small, fast reversals. They are the movements that reveal latency.
 - Record a different set of episodes if you later want an independent check.
 
@@ -212,11 +212,11 @@ The audit reports:
 - **episodes whose command-to-state lag differs from the rest.** These usually come from a session that logged differently; skip them with `--exclude-episodes` in `calibrate_sim.py`.
 - **gripper levels.** If releases stay above the stack-bowls grasp-assist release threshold, raise `assist_release_pos` on `NexArmStackBowlsTask` before replaying real demos in the sim.
 
-To measure servo speed and lag directly with real timestamps, run `tools/nexarm/servo_step_test.py --port /dev/ttyUSB1 --joint elbow_flex`. It compares `motion_speed` 2000 with 0.
+To measure servo speed and lag directly with real timestamps, run `tools/nexarm/servo_step_test.py --port /dev/ttyUSB1 --joint elbow_flex`. It compares `motion_speed` 2000 with 0, which shows that CMD 56 does not limit the position writes.
 
 Confirm that:
 
-- the fps is 30 (or the fps you will generate with),
+- the fps is 20 (the default of recording, the generators and the sim; a calibration loads only at the fps it was fitted at),
 - the action names are the six `*.pos` joints,
 - there are at least 10 episodes with 20 or more frames each.
 
@@ -272,7 +272,7 @@ The units are raw servo units, where one degree is about 11.4. Check each of the
 
 The gripper RMSE is large because it is not fitted. This is expected.
 
-If the fit is poor, the cause is almost always the data, not the tool: too few episodes, too little motion, or a different `motion_speed` than the one you use normally.
+If the fit is poor, the cause is almost always the data, not the tool: too few episodes, too little motion, or episodes recorded on another follower than the one you use normally.
 
 #### Optional: choose `kp`
 
@@ -295,7 +295,7 @@ Fit your own file (Step 3) when you have free-air recordings of your follower, a
 MUJOCO_GL=egl uv run python examples/nexarm/generate_sim_dataset.py \
     --repo-id local/nexarm_sim_pick_place \
     --root outputs/datasets/nexarm_sim_pick_place_cal \
-    --calibration sim/calibration/nexarm_sim_calibration_<name>.json \
+    --calibration outputs/calibration/nexarm_sim_calibration.json \
     --episodes 200 --workers 4 --gpus 0,1,2,3
 ```
 
@@ -309,7 +309,7 @@ The same calibration is available in:
 - the benchmark: `lerobot-nexarm-sim-benchmark --calibration PATH --action-delay-steps N --dr`,
 - the robot class: `calibration_path` in `NexArmSimConfig`.
 
-Calibrations fitted before the servo-constant joint mapping (`rad = (raw - 2048) * 2π / 4096`) are stale and are refused on load (they carry no matching `joint_mapping`): re-run Step 3, then regenerate any sim data made with them.
+Calibrations fitted under another joint mapping are stale and are refused on load (they carry no matching `joint_mapping`): those fitted before the servo-constant formula (`rad = (raw - 2048) * 2π / 4096`) and those fitted under the identity mapping before the standard mapping became the default. Re-run Step 3, then regenerate any sim data made with them.
 
 The fitted scales correct one sim servo model, so the file also records its `dynamics_model` (now `hx_servo_v2`, see "Servo model" in `sim/README.md`). A calibration without it, or fitted against another model (including `hx_servo_v1`), is refused on load: re-run Step 3, then regenerate any sim data made with it. The setpoint speed and acceleration caps and the armature are fixed priors of the model; the calibration does not fit them.
 
@@ -322,7 +322,7 @@ Do these checks before training:
 1. **Scripted success check.** A calibration that makes the sim arm track the real one better can still break the scripted grasps that generate the data. Run 20 seeds of each task with no retries, first with domain randomization off and then with it on (drop `--no-dr`):
 
    ```bash
-   CAL=sim/calibration/nexarm_sim_calibration_<name>.json
+   CAL=outputs/calibration/nexarm_sim_calibration.json
    for task in generate_sim_dataset generate_stack_bowls_dataset; do
      MUJOCO_GL=egl uv run python examples/nexarm/$task.py --calibration $CAL \
          --repo-id local/check_$task --root outputs/datasets/check_$task \
@@ -406,7 +406,7 @@ Then adjust the visual randomization range in `DomainRandomizationRanges` (`pack
 
 ### Step 9. Train on real and sim data
 
-1. Generate the training data with the calibration, the joint mapping (if not the identity) and domain randomization on (Step 5). Start with 200–300 episodes per task; more randomized episodes help sim-to-real more than more training steps. Generating on several GPUs: [Sim training](sim-training.md).
+1. Get the sim training data. For stack bowls, the published dataset `thanhkt/nexarm_stack_bowls_sim_mapped` (300 randomized episodes, standard joint mapping, no sim calibration; [Sim training](sim-training.md#the-published-simulation-dataset)) is the default. With your own calibration (Step 5), or a mapping re-measured for another arm, generate the data instead, with domain randomization on; the generators use the standard mapping by default. Start with 200–300 episodes per task; more randomized episodes help sim-to-real more than more training steps. Generating on several GPUs: [Sim training](sim-training.md).
 2. Train with real and simulated data mixed. `lerobot-train` takes one dataset, so merge the real and sim datasets first (they share `robot_type="nexarm_follower"`; they also need the same cameras and fps), and set the mix through the episode counts; start with real data at about 25–50% of the episodes:
 
    ```bash
@@ -414,21 +414,24 @@ Then adjust the visual randomization range in `DomainRandomizationRanges` (`pack
        --new_repo_id local/nexarm_real_sim_mix \
        --new_root outputs/datasets/nexarm_real_sim_mix \
        --operation.type merge \
-       --operation.repo_ids "['thanhkt/nexarm_stack_bowls_top', 'local/nexarm_stack_bowls']" \
-       --operation.roots "['$HOME/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_top', 'outputs/datasets/nexarm_stack_bowls']"
+       --operation.repo_ids "['thanhkt/nexarm_stack_bowls_top_20fps', 'thanhkt/nexarm_stack_bowls_sim_mapped']" \
+       --operation.roots "['$HOME/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_top_20fps', '$HOME/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_sim_mapped']"
    ```
+
+   Both are 20 fps with the front, wrist and top cameras and the red, blue, black prompt; LeRobot downloads the sim dataset into its root if it is not there yet. For data you generated, put its repo id and `--root` in place of the sim dataset.
 
    Then train on it as in [the pipeline guide, section 2](pipeline.md#2-training).
 
-3. Check the checkpoint in the calibrated simulation before it touches the arm. Pass the same calibration and mapping to the env:
+3. Check the checkpoint in the simulation before it touches the arm. The env uses the standard joint mapping by default, like the published dataset; pass the calibration the data was generated with, if any (none for the published dataset), and `--env.joint_mapping_path` only with your own mapping:
 
    ```bash
    MUJOCO_GL=egl uv run lerobot-eval --policy.path=<checkpoint> \
-       --env.type=nexarm --env.task=NexArmStackBowls-v0 --eval.n_episodes=20 \
+       --env.type=nexarm --env.task=NexArmStackBowls-v0 --env.stack_order=red,blue,black --eval.n_episodes=20 \
        --env.calibration_path=outputs/calibration/nexarm_sim_calibration.json \
-       --env.joint_mapping_path=outputs/nexarm/joint_mapping_probe.json \
        --output_dir=outputs/eval/sim_check
    ```
+
+   `--env.stack_order=red,blue,black` keeps the one order of the published and real datasets; drop it for a checkpoint trained on all six orders.
 
    A checkpoint that fails here will not succeed on the real arm. Simulated success rate does not predict the real one, only rules out a broken checkpoint.
 
@@ -436,7 +439,7 @@ Then adjust the visual randomization range in `DomainRandomizationRanges` (`pack
 
 Before the first run:
 
-- The follower uses the same `motion_speed` and `motion_acc` as when you recorded the calibration episodes (Step 0).
+- The follower is the one you recorded the calibration episodes with (Step 1).
 - The real cameras are where the sim cameras are: run `calibrate_camera_alignment.py` for each camera (Step 7) and check that the overlay still lines up. A bumped camera is the most common sim-to-real failure.
 - The real scene matches the sim (Step 8): bowl or cube positions inside the trained spawn area, the same lighting as far as possible.
 - The policy gets exactly the cameras it was trained on; `rollout.py` refuses a mismatch. Use `--no-top-cam` for a 2-camera checkpoint.
@@ -450,7 +453,7 @@ uv run python examples/nexarm/rollout.py --follower-port /dev/ttyUSB1 --front-ca
     --task "Stack the bowls with red on bottom, blue in middle, and black on top."
 ```
 
-To keep each trial as a dataset for later analysis, add `--strategy sentry --repo-id <user>/eval_nexarm`; every rollout option is in [Rolling out a trained policy](rollout.md).
+It runs at 20 fps; add `--fps 30` for a checkpoint trained on older 30 fps data ([Control rate](rollout.md#control-rate)). To keep each trial as a dataset for later analysis, add `--strategy sentry --repo-id <user>/rollout_nexarm`; every rollout option is in [Rolling out a trained policy](rollout.md).
 
 Evaluate on **real held-out trials** with a fixed protocol: the same number of trials (at least 10–20), the same set of start layouts written down in advance, and the same success criterion for every checkpoint. Then read how the trials fail and go back to the step that owns it:
 
@@ -467,21 +470,21 @@ Fix one cause at a time, regenerate the sim data, retrain, and rerun the same pr
 
 ## Troubleshooting
 
-| Symptom                                                 | Likely cause and fix                                                                                   |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `No usable episodes found`                              | Episodes have fewer than 20 frames, or the repo id or `--root` is wrong                                |
-| Delay fits to 0 and RMSE stays high                     | The real data has little fast motion. Add fast reversals (Step 1)                                      |
-| Delay fits to the maximum                               | Raise `--delay-range`, and check that the dataset fps equals the control rate                          |
-| Scales hit 0.25× or 4×                                  | Too little excitation for that joint. Record more sweeps of it                                         |
-| Good fit, but real rollouts still fail                  | The gap is probably visual or contact related. Do Steps 7 and 8 and keep real contact data in training |
-| Results change after changing `motion_speed`            | Expected. Record new episodes with the new setting and re-fit                                          |
-| A sim joint moves opposite to the real one              | Stop sim-to-real testing and measure the joint mapping (Step 0)                                        |
-| A calibration or dataset is refused on load             | It was made under another fps, joint mapping or servo model. Re-run Step 3 and regenerate the data     |
-| `calibrate_arms.py`: `No module named 'nexarm_service'` | Add `--extra service` to your `uv sync` line                                                           |
-| `probe_joint_mapping.py` cannot turn the motors off     | The follower is still in bridge mode from a LeRobot program. Power-cycle it and close the desktop app  |
+| Symptom                                                 | Likely cause and fix                                                                                                               |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `No usable episodes found`                              | Episodes have fewer than 20 frames, or the repo id or `--root` is wrong                                                            |
+| Delay fits to 0 and RMSE stays high                     | The real data has little fast motion. Add fast reversals (Step 1)                                                                  |
+| Delay fits to the maximum                               | Raise `--delay-range`, and check that the dataset fps equals the control rate                                                      |
+| Scales hit 0.25× or 4×                                  | Too little excitation for that joint. Record more sweeps of it                                                                     |
+| Good fit, but real rollouts still fail                  | The gap is probably visual or contact related. Do Steps 7 and 8 and keep real contact data in training                             |
+| Results change after changing `motion_speed`            | Not from the setting: position writes ignore it. Look for another change (follower, firmware, fps) and re-fit                      |
+| A sim joint moves opposite to the real one              | Stop sim-to-real testing and measure the joint mapping (Step 0)                                                                    |
+| A calibration or dataset is refused on load             | It was made under another fps, joint mapping or servo model. Re-run Step 3 and regenerate the data                                 |
+| `calibrate_arms.py`: `No module named 'nexarm_service'` | Add `--extra service` to your `uv sync` line                                                                                       |
+| `probe_joint_mapping.py` cannot turn the motors off     | The follower is in bridge mode from a LeRobot program and runs firmware older than 1.0.2. Power-cycle it and close the desktop app |
 
 ## Limits of this calibration
 
 - It fits latency and joint tracking from free-air motion. It does not measure grasp friction, cube mass or slip.
-- Per-joint scales are not independent. With weak data a higher damping can trade off against a lower gain, so judge the fit by the holdout RMSE, not by the individual numbers.
-- One calibration describes one arm with one set of follower settings.
+- Per-joint scales are not independent. With `--fit-kp` / `--fit-friction`, a higher damping can trade off against a lower gain when the data is weak, so judge the fit by the holdout RMSE, not by the individual numbers.
+- One calibration describes one arm at one fps.

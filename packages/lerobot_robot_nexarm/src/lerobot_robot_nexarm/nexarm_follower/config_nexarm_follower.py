@@ -30,13 +30,13 @@ class NexArmFollowerConfig(RobotConfig):
 
     disable_torque_on_disconnect: bool = True
 
-    # Motion parameters sent via CMD 56 after connect.
-    # acc: 0–254. 0 = max (no ramp), higher = softer ramp.
-    # motion_speed: 0–3400 raw units/s. 0 = no limit.
+    # Servo acceleration (0–254) and speed (0–3400 raw units/s) sent via CMD 56 after connect. The firmware
+    # stores them, but CMD 97 position writes ignore both (they reach the servos with zero acceleration and
+    # speed), so neither limits how fast the arm follows actions; see NexArmMotorsBus.write_motion_params.
     motion_acc: int = 100
     motion_speed: int = 2000
 
-    # Auto-relax idle timeout in seconds (0 to disable). Protects HX-30HM servos from overheating when idle.
+    # Auto-relax idle timeout in seconds (0 to disable). Protects the HX servos from overheating when idle.
     idle_timeout_s: float = 20.0
 
     # Safety guards for policy rollouts, in raw servo ticks (4096 per turn). All are off by default, so

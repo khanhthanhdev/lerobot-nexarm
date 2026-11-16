@@ -25,7 +25,7 @@ class NexArmLeaderConfig(TeleoperatorConfig):
     """Configuration for the NexArm leader (master) teleoperator.
 
     The leader connects to the master ESP32 via USB serial. The master
-    directly controls HX-30HM servos. In teleop mode, torque is disabled
+    directly controls the HX-series bus servos. In teleop mode, torque is disabled
     so the operator can freely drag the arm.
 
     Attributes:

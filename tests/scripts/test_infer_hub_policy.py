@@ -62,7 +62,24 @@ def test_downloaded_models_get_their_own_folders_and_are_reused_offline(monkeypa
 def test_real_target_runs_rollout_with_the_downloaded_policy():
     cmd = build("bspline", "--target", "real", "--follower-port", "COM19", "--no-top-cam")
     assert Path(cmd[1]).name == "rollout.py"
-    assert cmd[2:] == ["--policy-path", "policy", "--follower-port", "COM19", "--no-top-cam"]
+    assert cmd[2:] == ["--policy-path", "policy", "--fps=30", "--follower-port", "COM19", "--no-top-cam"]
+
+
+def test_presets_run_at_the_fps_of_their_training_data_unless_overridden():
+    # The published models were trained on 30 fps data; rollout and the env default to 20 fps.
+    assert "--env.fps=30" in build("planbind")
+    assert [a for a in build("planbind", "--env.fps=20") if a.startswith("--env.fps")] == ["--env.fps=20"]
+    assert "--fps=30" not in build("bspline", "--target", "real", "--fps", "20")
+
+
+def test_repo_id_is_the_rollout_dataset_and_model_repo_the_model():
+    argv = ["planbind", "--target", "real", "--model-repo", "owner/other", "--repo-id", "me/rollout_bowls"]
+    args, extra = infer_hub_policy.parse_args(argv)
+    assert infer_hub_policy.resolve(args).repo_id == "owner/other"
+    assert extra == ["--repo-id", "me/rollout_bowls"]  # recorded by rollout.py, not downloaded
+    assert infer_hub_policy.model_name(args, infer_hub_policy.resolve(args)).startswith(
+        "planbind--owner_other"
+    )
 
 
 def test_turbovla_on_the_real_arm_requires_its_prompt(monkeypatch):

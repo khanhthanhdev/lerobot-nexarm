@@ -2,16 +2,23 @@
 
 """Measure how the real follower's raw servo angles map onto the MuJoCo model's joints.
 
-The sim maps ``rad = (raw - 2048) * 2*pi / 4096`` onto each joint with no sign or offset, so raw 2048 lands on
-the exported CAD pose, which need not match the real arm's pose at 2048 (the vendor Home pose). This guided check
-records the real arm posed straight up by hand, which the sim can reproduce exactly, and after a quarter turn of
-each joint. It then derives a per-joint sign and zero offset that make the sim pose match the real one at any
-raw value:
+The identity mapping puts ``rad = (raw - 2048) * 2*pi / 4096`` on each joint with no sign or offset, so raw 2048
+lands on the exported CAD pose, which need not match the real arm's pose at 2048 (the vendor Home pose). The sim
+defaults to the standard mapping this probe measured, ``sim/calibration/joint_mapping.json``; replacing that file
+changes the mapping version, so update ``DEFAULT_JOINT_MAPPING_VERSION`` and regenerate the sim datasets and
+calibrations made with the old one. This guided check
+records the real arm posed straight up by hand, which the sim can reproduce exactly, and after a turn of each
+joint. It then derives a per-joint sign and zero offset that make the sim pose match the real one at any raw
+value:
 
     qpos = sign * (raw - 2048) * 2*pi / 4096 + offset_rad
 
+Each turn only gives the sign, so its size does not matter: anything from about 45 to 135 degrees works. The
+offsets come from the upright pose alone. You return to upright after every turn, and the probe takes the median
+of those six upright readings and warns when most of them disagree, so take care with the upright pose instead.
+
 The probe turns the follower's motors off first, the way the vendor desktop app does, so you can pose it by
-hand. Power-cycle the follower beforehand if a LeRobot program used it since it was switched on. Support the
+hand. Support the
 arm while you move it. Directions are named from the robot's point of view:
 
 - front: toward the work area;
@@ -42,19 +49,24 @@ FLEX_JOINTS = ("shoulder_lift", "elbow_flex", "wrist_flex")
 # The sim robot faces -y, so its left is +x.
 DIRECTIONS = {"front": (0.0, -1.0), "back": (0.0, 1.0), "left": (1.0, 0.0), "right": (-1.0, 0.0)}
 QUARTER_TURN_TICKS = TICKS_PER_REVOLUTION / 4
+# A joint whose upright readings typically sit further than this from their median was not posed repeatably.
+UPRIGHT_SPREAD_LIMIT_DEG = 1.5
 JAW_CENTER_OFFSET = np.array([0.0, 0.033, 0.0])  # jaw pad centre in gripper_frame, as in the bowl generator
 
 PROMPTS = {
     "upright": (
-        "Pose the arm straight up by hand: arm facing the work area, upper arm, forearm and gripper all "
-        "vertical, gripper pointing up. This is not the vendor Home pose."
+        "Pose the arm straight up by hand: arm squarely facing the work area, upper arm, forearm and gripper "
+        "all vertical, gripper pointing up, wrist camera squarely on one side. This is not the vendor Home "
+        "pose. This pose sets every offset, so hold a level or a phone level app against each link, and "
+        "keep the arm still while it reads."
     ),
-    "shoulder_lift": "From upright, tilt only the shoulder a quarter turn (upper arm horizontal), either way.",
-    "elbow_flex": "From upright, bend only the elbow a quarter turn (forearm horizontal), either way.",
-    "wrist_flex": "From upright, bend only the wrist a quarter turn (gripper horizontal), either way.",
-    "shoulder_pan": "From upright, turn only the base a quarter turn counter-clockwise, seen from above.",
-    "wrist_roll": "From upright, turn only the wrist a quarter turn counter-clockwise, seen from above.",
+    "shoulder_lift": "From upright, tilt only the shoulder, either way, roughly to horizontal (45-135 degrees).",
+    "elbow_flex": "From upright, bend only the elbow, either way, roughly to horizontal (45-135 degrees).",
+    "wrist_flex": "From upright, bend only the wrist, either way, roughly to horizontal (45-135 degrees).",
+    "shoulder_pan": "From upright, turn only the base counter-clockwise, seen from above, by roughly 90 degrees.",
+    "wrist_roll": "From upright, turn only the wrist counter-clockwise, seen from above, by roughly 90 degrees.",
 }
+RETURN_PROMPT = "Return the arm to upright, as exactly as the first time (level each link). Press Enter."
 # The link whose direction the user reports after each flex move.
 FLEX_LINK = {"shoulder_lift": "upper arm", "elbow_flex": "forearm", "wrist_flex": "gripper"}
 
@@ -104,7 +116,7 @@ class SimArm:
 
 
 def mapped_qpos(raw: Sequence[float], mapping: Mapping[str, Mapping[str, float]] | None) -> np.ndarray:
-    """Arm joint qpos for raw ticks; ``mapping`` is the probe's ``joints`` entry, or None for the current one."""
+    """Arm joint qpos for raw ticks; ``mapping`` is the probe's ``joints`` entry, or None for the identity."""
     radians = (np.asarray(raw[: len(ARM_JOINTS)], dtype=np.float64) - POSITION_CENTER) * 2 * np.pi
     radians /= TICKS_PER_REVOLUTION
     if mapping is None:
@@ -136,7 +148,7 @@ def solve_mapping(
     """Per-joint sign and zero offset from the probe readings.
 
     ``upright_raw`` is the reading with the arm posed straight up, ``moved_raw[joint]`` the reading after the
-    quarter turn of that joint, ``flex_directions[joint]`` where the moved link points, and ``camera_side``
+    turn of that joint (only its sign is used), ``flex_directions[joint]`` where the moved link points, and ``camera_side``
     where the wrist camera sits in the upright pose. The offset maps ``upright_raw`` onto the sim's upright
     qpos, so it holds whatever pose the arm takes at raw 2048.
     """
@@ -147,8 +159,8 @@ def solve_mapping(
     warnings: list[str] = []
     for index, name in enumerate(ARM_JOINTS):
         delta = float(moved_raw[name][index] - upright_raw[index])
-        if abs(delta) < QUARTER_TURN_TICKS / 4:
-            raise ValueError(f"{name} moved only {delta:+.0f} ticks; redo its quarter turn")
+        if abs(delta) < QUARTER_TURN_TICKS / 2:
+            raise ValueError(f"{name} moved only {delta:+.0f} ticks; redo its turn, by 45 degrees or more")
         axis = sim.axis(index)
         if name in FLEX_JOINTS:
             # A positive sim rotation about ``axis`` tilts a vertical link toward axis × z.
@@ -161,7 +173,7 @@ def solve_mapping(
             else:
                 raise ValueError(
                     f"{name} tilts {real_direction}, but the sim joint only tilts front/back here "
-                    f"({sim_direction}); the base pan is probably offset by a quarter turn"
+                    f"({sim_direction}); the base pan is probably offset by a quarter turn, redo its turn"
                 )
         else:
             # Counter-clockwise seen from above is a positive rotation about +z.
@@ -169,18 +181,12 @@ def solve_mapping(
         sign = int(np.sign(delta) * sim_sign)
         upright_rad = (upright_raw[index] - POSITION_CENTER) * 2 * np.pi / TICKS_PER_REVOLUTION
         offset = float(upright[index] - sign * upright_rad)
-        joints[name] = {"sign": sign, "offset_rad": offset, "quarter_turn_ticks": abs(delta)}
+        joints[name] = {"sign": sign, "offset_rad": offset, "turn_ticks": abs(delta)}
         low, high = sim.model.jnt_range[sim.joint_ids[index]]
         if not low <= offset <= high:
             warnings.append(
                 f"{name}: raw 2048 is at sim qpos {offset:+.2f} rad, outside the joint range "
                 f"[{low:+.2f}, {high:+.2f}]; re-centre the range on the new zero when applying this mapping"
-            )
-        ratio = abs(delta) / QUARTER_TURN_TICKS
-        if not 0.75 <= ratio <= 1.25:
-            warnings.append(
-                f"{name}: a quarter turn read {abs(delta):.0f} ticks, {ratio:.2f}x the expected "
-                f"{QUARTER_TURN_TICKS:.0f}; check the pose, or the servo scale differs"
             )
 
     # Pan and roll both turn about vertical when upright, so the wrist camera side fixes the roll zero.
@@ -204,6 +210,25 @@ def solve_mapping(
     }
 
 
+def combine_upright(readings: Sequence[Sequence[float]]) -> tuple[list[float], dict[str, float], list[str]]:
+    """Median of the upright readings, each arm joint's spread across them in degrees, and spread warnings.
+
+    The spread is the median distance of the readings from their median, so like the median itself it ignores
+    up to two badly posed returns out of six and grows only when most poses disagree.
+    """
+    ticks = np.asarray(readings, dtype=np.float64)
+    median = np.median(ticks, axis=0)
+    spread = np.median(np.abs(ticks - median), axis=0)[: len(ARM_JOINTS)] * 360 / TICKS_PER_REVOLUTION
+    spread_deg = dict(zip(ARM_JOINTS, map(float, spread), strict=True))
+    warnings = [
+        f"{name}: the upright readings typically sit {deg:.1f} deg from their median; its offset is only as "
+        "good as the upright pose, so repeat the probe with each link levelled"
+        for name, deg in spread_deg.items()
+        if deg > UPRIGHT_SPREAD_LIMIT_DEG
+    ]
+    return median.tolist(), spread_deg, warnings
+
+
 def read_average(bus, samples: int = 5) -> list[float]:
     readings = np.array([bus.read_positions() for _ in range(samples)], dtype=np.float64)
     return np.median(readings, axis=0).tolist()
@@ -225,9 +250,8 @@ def release_arm(bus, ask: Callable[[str], str] = input) -> str:
     AT32, whose own torque command does not free the arm.
     """
     ask(
-        "Power-cycle the follower first if a LeRobot program used it since it was switched on (bridge mode "
-        "only ends on a restart), and close the vendor desktop app. Support the arm with one hand: its "
-        "motors turn off when you press Enter."
+        "Close the vendor desktop app. Support the arm with one hand: its motors turn off when you press "
+        "Enter."
     )
     for label, release in (
         ("the all-servo torque-off (CMD 61)", bus.release_torque_all),
@@ -238,15 +262,15 @@ def release_arm(bus, ask: Callable[[str], str] = input) -> str:
             print(f"Released by {label}.")
             return label
     raise RuntimeError(
-        "The follower kept its motors on. Power-cycle it, close any other program on its serial port, and "
-        "run the probe again."
+        "The follower kept its motors on. Power-cycle it (follower firmware older than 1.0.2 leaves bridge "
+        "mode only on a restart), close any other program on its serial port, and run the probe again."
     )
 
 
-def run_probe(bus, ask: Callable[[str], str] = input) -> tuple[list[float], dict, dict, str]:
-    """Interactive readings: upright, then a quarter turn per joint, returning to upright in between."""
+def run_probe(bus, ask: Callable[[str], str] = input) -> tuple[list[list[float]], dict, dict, str]:
+    """Interactive readings: upright, then a turn per joint, returning to upright and reading it after each."""
     ask(PROMPTS["upright"] + " Press Enter.")
-    upright = read_average(bus)
+    upright = [read_average(bus)]
     camera_side = ask_direction("When upright, which side of the gripper is the wrist camera on?", ask)
     moved, directions = {}, {}
     for name in ("shoulder_pan", *FLEX_JOINTS, "wrist_roll"):
@@ -254,7 +278,8 @@ def run_probe(bus, ask: Callable[[str], str] = input) -> tuple[list[float], dict
         moved[name] = read_average(bus)
         if name in FLEX_JOINTS:
             directions[name] = ask_direction(f"Which way does the {FLEX_LINK[name]} point now?", ask)
-        ask("Return the arm to upright. Press Enter.")
+        ask(RETURN_PROMPT)
+        upright.append(read_average(bus))
     return upright, moved, directions, camera_side
 
 
@@ -275,19 +300,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     bus = NexArmMotorsBus(port=args.port, baudrate=args.baudrate)
     bus.connect()
     try:
+        bus.exit_lerobot_mode()  # follower firmware 1.0.2+ leaves bridge mode, so the torque-off can work
         release_arm(bus)
-        bus.enter_lerobot_mode()  # for the CMD 96 position reads; it ends only when the follower restarts
-        upright, moved, directions, camera_side = run_probe(bus)
+        bus.enter_lerobot_mode()  # for the CMD 96 position reads
+        upright_readings, moved, directions, camera_side = run_probe(bus)
+        bus.exit_lerobot_mode()
     finally:
         bus.disconnect()
+    upright, spread_deg, spread_warnings = combine_upright(upright_readings)
     result = solve_mapping(sim, upright, moved, directions, camera_side)
-    result["readings"] = {"upright": upright, "moved": moved, "flex_directions": directions}
+    result["warnings"] = spread_warnings + result["warnings"]
+    result["upright_spread_deg"] = spread_deg
+    result["readings"] = {"upright": upright_readings, "moved": moved, "flex_directions": directions}
 
     print(f"\n{result['formula']}")
     for name, joint in result["joints"].items():
         print(
             f"{name:<14} sign {joint['sign']:+d}  offset {np.rad2deg(joint['offset_rad']):+8.2f} deg  "
-            f"quarter turn {joint['quarter_turn_ticks']:.0f} ticks"
+            f"upright spread {spread_deg[name]:.1f} deg"
         )
     for warning in result["warnings"]:
         print(f"WARNING: {warning}")

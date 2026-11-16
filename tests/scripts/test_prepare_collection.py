@@ -160,7 +160,7 @@ def test_rollout_command_is_a_valid_lerobot_rollout_config(monkeypatch, tmp_path
         },
         str(tmp_path / stats_file),
     )
-    dataset_args = ["--repo-id", "local/nexarm_dagger"] if strategy == "dagger" else []
+    dataset_args = ["--repo-id", "local/rollout_nexarm_dagger"] if strategy == "dagger" else []
     args = rollout.parse_args(
         ["--policy-path", str(tmp_path), "--no-top-cam", "--leader-port", "COM18", "--follower-port", "COM19"]
         + ["--strategy", strategy, "--task", "Pick up the cube", *dataset_args]
@@ -195,5 +195,6 @@ def test_rollout_command_is_a_valid_lerobot_rollout_config(monkeypatch, tmp_path
         # DAgger hands control to the leader arm for corrections; LeRobot refuses it without one.
         assert (cfg.teleop.type, cfg.teleop.port) == ("nexarm_leader", "COM18")
         assert cfg.dataset.single_task == "Pick up the cube"
+        assert cfg.dataset.fps == cfg.fps  # LeRobot's dataset default is 30 whatever the loop rate
     else:
         assert cfg.teleop is None

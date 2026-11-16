@@ -51,6 +51,7 @@ def test_frame_round_trip_and_checksum() -> None:
     [
         b"\xff\xff\x01",
         b"\x00\x00\xff\x02\x60\x9e",
+        b"\xff\xff\xff\x00\x12\x34",  # length 0: its "checksum" is the length byte itself
         build_frame(SYSTEM_ID, CMD_READ_POS, bytes(12))[:-3],
     ],
 )
@@ -205,6 +206,15 @@ def test_write_motion_params_clamps_and_encodes() -> None:
     assert cmd == CMD_SET_MOTION_PARAMS
     assert args == bytes([254, 0x48, 0x0D])
     assert send.call_args.kwargs == {"expect_reply": False}
+
+
+@pytest.mark.parametrize("stray", [b"\xff", b"\x00\xff", b"\xff\xff"])
+def test_try_parse_skips_stray_0xff_before_a_frame(stray: bytes) -> None:
+    """Stray 0xFF bytes before a reply must not read as a 255-byte length and stall until the reply timeout."""
+    reply = bytes(range(JOINT_COUNT * 2))
+    buf = bytearray(stray + build_frame(SYSTEM_ID, CMD_READ_POS, reply))
+    assert NexArmMotorsBus("/dev/null")._try_parse(buf) == (CMD_READ_POS, reply)
+    assert buf == bytearray()
 
 
 def test_read_requires_connection() -> None:

@@ -4,7 +4,9 @@ from dataclasses import dataclass, field
 
 from lerobot.configs import FeatureType, PolicyFeature
 from lerobot.envs.configs import EnvConfig
-from lerobot.utils.constants import ACTION, OBS_ENV_STATE, OBS_IMAGE, OBS_IMAGES, OBS_STATE
+from lerobot.utils.constants import ACTION, OBS_ENV_STATE, OBS_IMAGES, OBS_STATE
+from lerobot_robot_nexarm.motors.mujoco_mapping import DEFAULT_JOINT_MAPPING_PATH
+from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS
 
 
 @EnvConfig.register_subclass("nexarm")
@@ -12,8 +14,10 @@ from lerobot.utils.constants import ACTION, OBS_ENV_STATE, OBS_IMAGE, OBS_IMAGES
 class NexArmEnv(EnvConfig):
     # NexArmPickPlace-v0 (cube into the target zone) or NexArmStackBowls-v0 (the real-robot task).
     task: str | None = "NexArmPickPlace-v0"
-    fps: int = 30
-    # None takes the task's own length: 400 steps for pick-place, 900 for stack-bowls.
+    # The real rig's control rate, so sim and real datasets and policies share one rate.
+    fps: int = DEFAULT_FPS
+    # Steps per episode. None takes the task's own duration: 13.3 s for pick-place and 30 s for stack-bowls
+    # (267 and 600 steps at 20 fps).
     episode_length: int | None = None
     obs_type: str = "pixels_agent_pos"
     control_mode: str = "raw"
@@ -21,10 +25,12 @@ class NexArmEnv(EnvConfig):
     observation_width: int = 640
     reward_type: str = "dense"
     render_mode: str = "rgb_array"
-    # SimCalibration JSON from tools/nexarm/calibrate_sim.py; its fps must equal ``fps``.
+    # SimCalibration JSON from tools/nexarm/calibrate_sim.py; it must have been fitted at ``fps`` (the action latency
+    # is counted in frames), so a calibration fitted at the former 30 fps default needs ``--env.fps=30`` or a refit.
     calibration_path: str | None = None
-    # Real-to-sim joint mapping JSON from tools/nexarm/probe_joint_mapping.py; None is the identity.
-    joint_mapping_path: str | None = None
+    # Real-to-sim joint mapping JSON from tools/nexarm/probe_joint_mapping.py. Defaults to the standard mapping
+    # measured on the real follower; None (--env.joint_mapping_path=null) is the identity.
+    joint_mapping_path: str | None = str(DEFAULT_JOINT_MAPPING_PATH)
     enable_domain_randomization: bool = False
     # None takes the calibrated latency (or 0); an explicit value overrides the calibration.
     action_delay_steps: int | None = None
@@ -55,9 +61,6 @@ class NexArmEnv(EnvConfig):
         default_factory=lambda: {
             ACTION: ACTION,
             "agent_pos": OBS_STATE,
-            "front": f"{OBS_IMAGE}.front",
-            "wrist": f"{OBS_IMAGE}.wrist",
-            "top": f"{OBS_IMAGE}.top",
             "pixels/front": f"{OBS_IMAGES}.front",
             "pixels/wrist": f"{OBS_IMAGES}.wrist",
             "pixels/top": f"{OBS_IMAGES}.top",
@@ -117,7 +120,8 @@ class NexArmEnv(EnvConfig):
             "init_qpos_noise_rad": self.init_qpos_noise_rad,
         }
         if self.episode_length is not None:
-            kwargs["max_episode_steps"] = self.episode_length
+            # Not max_episode_steps: gym.make keeps that for its TimeLimit wrapper, so the env would not see it.
+            kwargs["episode_length"] = self.episode_length
         for key in (
             "max_speed_ticks_s",
             "max_accel_ticks_s2",

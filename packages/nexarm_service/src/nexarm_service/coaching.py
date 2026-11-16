@@ -174,19 +174,32 @@ class CoachingWorker(RolloutWorker):
         chain = _PLANS[action].get(phase)
         if chain is None:
             raise ValueError(f"{action} is not possible while the policy is {phase}")
-        if action == "drop_last":
-            self._discard_next = True
-            # The library counts the discarded take toward its target, so give that slot back.
-            self._strategy.config.num_episodes += 1
-        if action in ("takeover", "handback", "resume"):
-            self._hold_action = None
-        self._run_chain(chain)
+
+        def prepare() -> None:
+            if action == "drop_last":
+                self._discard_next = True
+                # The library counts the discarded take toward its target, so give that slot back.
+                self._strategy.config.num_episodes += 1
+            if action in ("takeover", "handback", "resume"):
+                self._hold_action = None
+
+        self._run_chain(chain, before=prepare)
         return self.status()
 
-    def _run_chain(self, steps: list[tuple[str, str]], then: Any = None) -> None:
-        """Carry out phase transitions in order on a helper thread (a handover takes seconds)."""
+    def _run_chain(self, steps: list[tuple[str, str]], then: Any = None, before: Any = None) -> None:
+        """Carry out phase transitions in order on a helper thread (a handover takes seconds).
+
+        ``before`` runs only once the chain is claimed, ahead of the first transition: a control refused
+        because another handover is running leaves no trace.
+        """
         if not self._chain.acquire(blocking=False):
             raise ValueError("the previous handover is still in progress")
+        if before is not None:
+            try:
+                before()
+            except BaseException:
+                self._chain.release()
+                raise
 
         def run() -> None:
             try:

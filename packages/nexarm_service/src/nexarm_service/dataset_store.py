@@ -66,6 +66,12 @@ def valid_repo_id(repo_id: str) -> bool:
     return REPO_ID_RE.match(repo_id) is not None and ".." not in repo_id
 
 
+def _stat_key(files: list[Path]) -> tuple:
+    """Changes whenever one of ``files`` is rewritten, added or removed."""
+    stats = [(str(f), f.stat()) for f in files]
+    return tuple((name, st.st_mtime_ns, st.st_size) for name, st in stats)
+
+
 class DatasetStore:
     def __init__(self, root: Path, curation_dir: Path) -> None:
         self.root = root
@@ -73,6 +79,7 @@ class DatasetStore:
         self._containers: collections.OrderedDict[Path, Any] = collections.OrderedDict()
         self._decode_lock = threading.Lock()
         self._fingerprints: dict[str, tuple[tuple, str]] = {}
+        self._episode_tables: dict[str, tuple[tuple, list[dict[str, Any]]]] = {}
 
     # -- locating ------------------------------------------------------------------------------
     def path(self, repo_id: str) -> Path:
@@ -116,7 +123,7 @@ class DatasetStore:
         """Content fingerprint used to decide whether two copies of a dataset are the same data."""
         meta = self.path(repo_id) / "meta"
         files = [meta / "info.json", *sorted((meta / "episodes").glob("chunk-*/file-*.parquet"))]
-        key = tuple((str(f), f.stat().st_mtime_ns, f.stat().st_size) for f in files)
+        key = _stat_key(files)
         cached = self._fingerprints.get(repo_id)
         if cached is not None and cached[0] == key:
             return cached[1]
@@ -132,14 +139,21 @@ class DatasetStore:
 
     # -- episodes ------------------------------------------------------------------------------
     def _episode_table(self, repo_id: str) -> list[dict[str, Any]]:
+        """The episode metadata rows, re-read only when an episodes file changed (scrubbing asks per frame)."""
         files = sorted((self.path(repo_id) / "meta" / "episodes").glob("chunk-*/file-*.parquet"))
+        key = _stat_key(files)
+        cached = self._episode_tables.get(repo_id)
+        if cached is not None and cached[0] == key:
+            return cached[1]
         rows: list[dict[str, Any]] = []
         for f in files:
             table = pq.read_table(f)
             rows.extend(
                 table.select([c for c in table.column_names if not c.startswith("stats/")]).to_pylist()
             )
-        return sorted(rows, key=lambda r: r["episode_index"])
+        rows.sort(key=lambda r: r["episode_index"])
+        self._episode_tables[repo_id] = (key, rows)
+        return rows
 
     def episodes(self, repo_id: str) -> list[EpisodeSummary]:
         excluded = set(self.excluded(repo_id))
@@ -231,6 +245,12 @@ class DatasetStore:
     # -- curation (nothing is ever deleted) ----------------------------------------------------
     def _curation_file(self, repo_id: str) -> Path:
         return self._curation_dir / f"{repo_id.replace('/', '__')}.json"
+
+    def move_curation(self, repo_id: str, new_repo_id: str) -> None:
+        """Keep a renamed dataset's excluded episodes, and leave none behind for a later dataset of the old name."""
+        old = self._curation_file(repo_id)
+        if old.is_file():
+            old.replace(self._curation_file(new_repo_id))
 
     def excluded(self, repo_id: str) -> list[int]:
         f = self._curation_file(repo_id)

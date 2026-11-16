@@ -18,6 +18,7 @@ Each folder's README holds the status, the commands and the results; update this
 | [261028-plan-bind-d3-pusht](261028-plan-bind-d3-pusht/README.md)                             | Plan-Bind D3: does the lead hold on Push-T's human demonstrations?      | Run: the stack-bowls lead does not carry over                |
 | [261029-plan-bind-d1b-seeds](261029-plan-bind-d1b-seeds/README.md)                           | Plan-Bind D1b: D1 repeated with 3 seeds and a position-bearing control  | Run                                                          |
 | [261105-plan-bind-libero](261105-plan-bind-libero/README.md)                                 | Plan-Bind D4: the same comparison on the four LIBERO suites             | Running (smoke run first)                                    |
+| [261115-planbind-latency-bowl-shift](261115-planbind-latency-bowl-shift/README.md) | Phase 0: does latency hurt Plan-Bind when the bottom bowl moves? | Run: no, L=6 within 6 points of L=0 at every shift |
 
 ## Convention
 

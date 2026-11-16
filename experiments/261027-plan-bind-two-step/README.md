@@ -1,6 +1,6 @@
 # 261027-plan-bind-two-step
 
-**Status: run once (RTX 3090, 2026-10-27).** Plan-Bind beat the one-step control in all eight latency and commit cells, by 16 to 56 points. Results are below. The checkpoints, eval cells and `results.md` are in the private Hub repo `thanhkt/plan-bind-d1`, and the dataset is in `thanhkt/nexarm-stack-bowls-sim-red-blue-black-500`.
+**Status: run once (RTX 3090, 2026-10-27).** Plan-Bind beat the one-step control in all eight latency and commit cells, by 16 to 56 points. Results are below. The checkpoints, eval cells and `results.md` are in the private Hub repo `thanhkt/plan-bind-d1`, and the dataset is in `thanhkt/nexarm-stack-bowls-sim-red-blue-black-500` at revision `c00251086c5a7483a1455fa9055f7db3dc1910fb` (500 episodes, 213,611 frames). The run generated the dataset and trained on its local copy, then uploaded it; that revision is the complete upload (the commit before it holds part of the files), and its frame count matches the checkpoints' normalizer statistics.
 
 ## Question (RQ1)
 

@@ -2,7 +2,7 @@
 
 The commands for running the real rig, in the order you use them: install, find the ports, find the cameras, set your settings, teleoperate, collect data, check and upload it, train, roll out, and calibrate for sim-to-real. Run every command from the repository root through `uv run`. Each section links to the page that owns the topic and explains it in full; update that page, not this one, when behaviour changes.
 
-Defaults used below: leader `/dev/ttyUSB0`, follower `/dev/ttyUSB1`, `front` camera `0`, `wrist` camera `1`, RealSense `top` camera auto-detected, 640x480 at 30 FPS. On Windows replace the ports with your `COM` ports (for example `COM18` / `COM19`) and write each command on one line, or end lines with a backtick in PowerShell instead of `\`.
+Defaults used below: leader `/dev/ttyUSB0`, follower `/dev/ttyUSB1`, `front` camera `0`, `wrist` camera `1`, RealSense `top` camera auto-detected, cameras at 640x480 capturing at 30 FPS, control loop and datasets at 20 fps. On Windows replace the ports with your `COM` ports (for example `COM18` / `COM19`) and write each command on one line, or end lines with a backtick in PowerShell instead of `\`.
 
 ## 1. Install (once per machine)
 
@@ -117,7 +117,7 @@ Zero offsets are fixed in the servos with the vendor desktop app, not in softwar
 uv run python examples/nexarm/teleoperate.py --leader-port /dev/ttyUSB0 --follower-port /dev/ttyUSB1 --front-cam 0 --wrist-cam 1
 ```
 
-Move the leader by hand; the follower must track all six joints. `Ctrl+C` stops. Add `--rerun-save-path outputs/rerun/teleop.rrd` to save a replayable recording. Keyboard Cartesian control without a leader: `uv run python examples/nexarm/teleoperate_cartesian.py --robot real --port /dev/ttyUSB1`. Details: [Hardware quickstart](getting-started/hardware.md#leader-follower-teleoperation).
+Move the leader by hand; the follower must track all six joints. `Ctrl+C` stops. Add `--rerun-save-path outputs/rerun/teleop.rrd` to save a replayable recording. Keyboard Cartesian control without a leader: `uv run python examples/nexarm/teleoperate_cartesian.py --robot real --follower-port /dev/ttyUSB1`. Details: [Hardware quickstart](getting-started/hardware.md#leader-follower-teleoperation).
 
 ## 6. Collect data
 
@@ -169,7 +169,11 @@ uv run lerobot-replay --robot.type=nexarm_follower --robot.port=/dev/ttyUSB1 --d
 uv run python tools/nexarm/export_episode_video.py --repo-id <repo_id> --root ~/.cache/huggingface/lerobot/<repo_id> --episodes 0
 uv run python tools/nexarm/audit_real_dataset.py --repo-id <repo_id>
 uv run python tools/nexarm/upload_dataset.py --repo-id "${HF_USER}/<dataset_name>"
+uv run python tools/nexarm/merge_hub_datasets.py --source-repo-ids <repo_id_1> <repo_id_2> \
+    --output-repo-id "${HF_USER}/<dataset_name>"
 ```
+
+`merge_hub_datasets.py` merges datasets already on the Hub (for example the timestamped sessions of one task) and uploads the result as a new repo; it keeps the source repos unless you pass `--delete-sources` (deleted only after the merged upload), builds in a temporary folder unless you pass `--output-dir`, and with `--local-dataset-root` uploads an already merged local root instead. `--private` makes the new repo private.
 
 ## 8. Train
 
@@ -179,9 +183,14 @@ uv run lerobot-train --dataset.repo_id=<repo_id> --policy.type=act --policy.devi
     --policy.push_to_hub=false --output_dir=outputs/train/nexarm_act --batch_size=32 --steps=100000
 
 # ACT on the merged stack-bowls root
-uv run python examples/nexarm/train_stack_bowls_act.py --repo-id thanhkt/nexarm_stack_bowls_top \
-    --dataset-root ~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_top
+uv run python examples/nexarm/train_stack_bowls_act.py --repo-id thanhkt/nexarm_stack_bowls_top_20fps \
+    --dataset-root ~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_top_20fps
+
+# ACT on the published sim dataset (downloaded from the Hub on first use)
+uv run python examples/nexarm/train_stack_bowls_act.py --repo-id thanhkt/nexarm_stack_bowls_sim_mapped
 ```
+
+The simulation dataset to train on is `thanhkt/nexarm_stack_bowls_sim_mapped` (public: 300 stack-bowls episodes at 20 fps, front, wrist and top cameras, one bowl order red, blue, black, standard joint mapping). Pass it without a root (`--dataset.repo_id=thanhkt/nexarm_stack_bowls_sim_mapped` for `lerobot-train`); LeRobot downloads it to `~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_sim_mapped`. Do not train on older sim datasets made without the standard joint mapping or at 30 fps. Details and generating your own: [Sim training](guides/sim-training.md#the-published-simulation-dataset).
 
 TurboVLA, other policies, training length and multi-GPU: [Pipeline, 2](guides/pipeline.md#2-training), [Training tips](guides/training-tips.md), [TurboVLA](guides/turbovla.md), [Sim training](guides/sim-training.md), [Server training](guides/server-training.md).
 
@@ -192,21 +201,20 @@ TurboVLA, other policies, training length and multi-GPU: [Pipeline, 2](guides/pi
 uv run python examples/nexarm/rollout.py --follower-port /dev/ttyUSB1 --front-cam 0 --wrist-cam 1 \
     --policy-path outputs/train/nexarm_act/checkpoints/last/pretrained_model
 
-# Simulation
+# Simulation (--env.stack_order for a policy trained on one bowl order, such as the published sim dataset)
 MUJOCO_GL=egl uv run lerobot-eval --policy.path=<checkpoint> \
-    --env.type=nexarm --env.task=NexArmStackBowls-v0 --eval.n_episodes=20
+    --env.type=nexarm --env.task=NexArmStackBowls-v0 --env.stack_order=red,blue,black --eval.n_episodes=20
 ```
 
-The published TurboVLA, B-spline and Plan-Bind stack-bowls models run by name: `./scripts/nexarm/rollout_stack_bowls.sh planbind` on the rig ([Stack-bowls rollout](guides/stack-bowls-rollout.md)).
+The published TurboVLA, B-spline and Plan-Bind stack-bowls models run by name: `./scripts/nexarm/rollout_stack_bowls.sh planbind --fps 30` on the rig ([Stack-bowls rollout](guides/stack-bowls-rollout.md)). They predate the standard joint mapping and the 20 fps sim dataset ([Rollout, Models already on the Hub](guides/rollout.md#models-already-on-the-hub-turbovla-b-spline-policy-plan-bind)).
 
-Give the policy exactly the cameras it was trained on (`--no-top-cam` for 2-camera checkpoints) and the same task prompt. Keep a hand near the power the first time you run a new checkpoint. Record rollouts as evaluation datasets with `--strategy sentry --repo-id "${HF_USER}/eval_<name>"`. Strategies, `lerobot-rollout` options, DAgger, measuring the success rate and troubleshooting: [Rolling out a trained policy](guides/rollout.md).
+Give the policy exactly the cameras it was trained on (`--no-top-cam` for 2-camera checkpoints) and the same task prompt. Keep a hand near the power the first time you run a new checkpoint. Record rollouts as evaluation datasets with `--strategy sentry --repo-id "${HF_USER}/rollout_<name>"` (`lerobot-rollout` only accepts names starting with `rollout_`). Rollout runs at 20 fps; a checkpoint trained on older 30 fps data, such as the published stack-bowls models, needs `--fps 30` ([Control rate](guides/rollout.md#control-rate)). Strategies, `lerobot-rollout` options, DAgger, measuring the success rate and troubleshooting: [Rolling out a trained policy](guides/rollout.md).
 
 ## 10. Calibrate for sim-to-real
 
-Before a policy trained on simulated data runs on the real arm, fit the simulation to your arm. In order:
+Before a policy trained on simulated data runs on the real arm, fit the simulation to your arm. The sim uses the standard joint mapping `sim/calibration/joint_mapping.json` by default; re-measure it only for another arm or after re-assembly (`uv run python tools/nexarm/probe_joint_mapping.py --port /dev/ttyUSB1`). In order:
 
 ```bash
-uv run python tools/nexarm/probe_joint_mapping.py --port /dev/ttyUSB1                       # joint signs and zeros
 uv run python examples/nexarm/record.py --leader-port /dev/ttyUSB0 --follower-port /dev/ttyUSB1 \
     --repo-id <user>/nexarm_sysid --num-episodes 20 --episode-time 20                       # free-motion episodes
 MUJOCO_GL=egl uv run python tools/nexarm/calibrate_sim.py --repo-id <sysid_repo_id> \
@@ -214,7 +222,7 @@ MUJOCO_GL=egl uv run python tools/nexarm/calibrate_sim.py --repo-id <sysid_repo_
 uv run python tools/nexarm/calibrate_camera_alignment.py --camera-name front --cam-index 0  # repeat for wrist, top
 ```
 
-Then generate sim data with `--calibration` (and `--joint-mapping` if the probe was not the identity). Every step, how to read each result, the files and the flags that take them, and the pre-flight checks for the first real run are in [Calibration: real to sim to real](guides/calibration.md).
+Then generate sim data with `--calibration` (and `--joint-mapping` only with a mapping you re-measured). Every step, how to read each result, the files and the flags that take them, and the pre-flight checks for the first real run are in [Calibration: real to sim to real](guides/calibration.md).
 
 ## When something fails
 

@@ -4,9 +4,10 @@ usage: uv run python experiments/261028-plan-bind-d3-pusht/summarize.py <eval di
 
 A cell is named ``<policy>_L<latency frames>[_<commit>][_every<frames>]_s<training seed>[_step<checkpoint>]``
 and holds the ``eval_info.json`` of ``lerobot-eval``. A cell without a commit mode runs the policy's own
-action queue (diffusion, classic bsp10). Scores are the B-spline Policy paper's Push-T metrics: the mean over
-episodes of the episode's best target coverage (``avg_max_reward``), and the share of episodes whose best
-coverage reaches 0.9. ``Env success`` is the env's own threshold (coverage 0.95).
+action queue (diffusion, classic bsp10). Scores follow the B-spline Policy paper's Push-T metrics, on gym-pusht's
+reward, which is the normalised coverage ``min(coverage / 0.95, 1)`` (gym-pusht 0.1.8, ``PushTEnv.step``): the
+mean over episodes of the episode's best reward (``avg_max_reward``), and the share of episodes whose best
+reward reaches 0.9, that is coverage >= 0.855. ``Env success`` is the env's own threshold (coverage > 0.95).
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ def load_cells(eval_dir: Path) -> list[dict]:
                 "step": int(match["step"]) if match["step"] else None,
                 "episodes": len(max_rewards),
                 "score": 100 * statistics.fmean(max_rewards),
-                "success90": 100 * sum(r >= 0.9 for r in max_rewards) / len(max_rewards),
+                "reward90": 100 * sum(r >= 0.9 for r in max_rewards) / len(max_rewards),
                 "env_success": info["overall"]["pc_success"],
             }
         )
@@ -97,7 +98,8 @@ def main() -> None:
     seeds = sorted({c["seed"] for c in cells})
     print(
         f"Source: `{eval_dir}`. Training seeds {', '.join(map(str, seeds))}; values are the mean over seeds, "
-        "per-seed values in brackets. Score: mean best coverage in percent.\n"
+        "per-seed values in brackets. Score: mean best normalised coverage (reward, coverage / 0.95 capped at 1) "
+        "in percent. Reward >= 0.9 means coverage >= 0.855.\n"
     )
 
     print("## Main comparison (latency 0, last checkpoint)\n")
@@ -108,13 +110,13 @@ def main() -> None:
             [
                 p,
                 mean(found),
-                mean(found, "success90"),
+                mean(found, "reward90"),
                 mean(found, "env_success"),
                 PAPER.get(p, "-"),
                 str(found[0]["episodes"]) if found else "-",
             ]
         )
-    table(["Policy", "Score", "Coverage >= 0.9 (%)", "Env success (%)", "Paper score", "Episodes"], rows)
+    table(["Policy", "Score", "Reward >= 0.9 (%)", "Env success (%)", "Paper score", "Episodes"], rows)
 
     sweep = [c for c in cells if c["step"] is not None]
     if sweep:
@@ -171,7 +173,7 @@ def main() -> None:
                 "last" if c["step"] is None else str(c["step"]),
                 str(c["episodes"]),
                 f"{c['score']:.1f}",
-                f"{c['success90']:.1f}",
+                f"{c['reward90']:.1f}",
                 f"{c['env_success']:.1f}",
             ]
         )
@@ -185,7 +187,7 @@ def main() -> None:
             "Checkpoint",
             "Episodes",
             "Score",
-            ">= 0.9",
+            "Reward >= 0.9",
             "Env success",
         ],
         rows,

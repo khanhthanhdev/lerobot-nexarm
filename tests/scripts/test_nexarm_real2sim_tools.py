@@ -176,14 +176,31 @@ def test_solve_mapping_rejects_sideways_tilts_and_tiny_moves(sim_arm):
     moved["elbow_flex"] = list(home)
     with pytest.raises(ValueError, match="redo"):
         probe.solve_mapping(sim_arm, home, moved, directions, "front")
+    moved["elbow_flex"][2] += 455  # 40 degrees; the prompts ask for 45 or more
+    with pytest.raises(ValueError, match="redo"):
+        probe.solve_mapping(sim_arm, home, moved, directions, "front")
+    moved["elbow_flex"][2] += 57  # 45 degrees
+    probe.solve_mapping(sim_arm, home, moved, directions, "front")
 
 
 def test_run_probe_reads_each_pose():
     bus = RateLimitedBus([2048] * 6, rate=0)
     answers = iter(["", "f"] + ["", ""] + ["", "f", ""] * 3 + ["", ""])
     upright, moved, directions, camera_side = probe.run_probe(bus, ask=lambda _: next(answers))
-    assert upright == [2048.0] * 6 and camera_side == "front"
+    assert upright == [[2048.0] * 6] * 6 and camera_side == "front"  # the first pose and every return
     assert set(moved) == set(probe.ARM_JOINTS) and set(directions) == set(probe.FLEX_JOINTS)
+
+
+def test_combine_upright_ignores_bad_returns_and_warns_when_most_poses_disagree():
+    # Elbow: two of six returns 8.8 deg off. Wrist flex: every pose lands somewhere else, 3.5 deg apart.
+    # The gripper (last value) is ignored.
+    readings = [[2048.0, 2000.0, 3072.0, 1900.0 + 40 * i, 2048.0, 1195.0 + 300 * i] for i in range(6)]
+    readings[1][2] = readings[4][2] = 3172.0
+    upright, spread, warnings = probe.combine_upright(readings)
+    assert upright[:3] == [2048.0, 2000.0, 3072.0]
+    assert spread["elbow_flex"] == 0
+    assert spread["wrist_flex"] == pytest.approx(60 * 360 / 4096)
+    assert len(warnings) == 1 and warnings[0].startswith("wrist_flex")
 
 
 def test_release_arm_tries_the_desktop_app_methods_in_turn():

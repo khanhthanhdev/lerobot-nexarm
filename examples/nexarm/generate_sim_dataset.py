@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 from lerobot.utils.constants import ACTION, OBS_STR
 from lerobot.utils.feature_utils import build_dataset_frame, hw_to_dataset_features
 from lerobot_robot_nexarm.motors.mujoco_mapping import reachable_raw_range
-from lerobot_robot_nexarm.motors.nexarm import GRIPPER_CLOSED_POS, GRIPPER_OPEN_POS, JOINT_NAMES
+from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS, GRIPPER_CLOSED_POS, GRIPPER_OPEN_POS, JOINT_NAMES
 from lerobot_robot_nexarm.nexarm_sim import NexArmPickPlaceTask, NexArmSim, NexArmSimConfig
 from lerobot_robot_nexarm.nexarm_sim.mujoco_backend import (
     HOME_POSITIONS,
@@ -380,7 +380,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--repo-id", default="local/nexarm_sim_pick_place")
     parser.add_argument("--root", type=Path, default=Path("outputs/datasets/nexarm_sim_pick_place"))
     parser.add_argument("--episodes", type=int, default=20, help="Number of accepted episodes to write")
-    parser.add_argument("--fps", type=int, default=30)
+    parser.add_argument(
+        "--fps", type=int, default=DEFAULT_FPS, help="Control and dataset rate (default: %(default)s)"
+    )
     parser.add_argument("--camera-width", type=int, default=640)
     parser.add_argument("--camera-height", type=int, default=480)
     parser.add_argument("--model", type=Path, default=Path("sim/description/mjcf/scene.xml"))

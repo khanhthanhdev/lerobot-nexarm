@@ -7,8 +7,9 @@ and renders the same camera. It then writes real | sim | 50% blend side by side 
 rides on the arm, so its view depends only on the joint mapping and the camera mount, not on where an external
 camera stands. If the wrist overlays line up, the mapping is right.
 
-Pass ``--mapping`` with the JSON written by ``probe_joint_mapping.py`` to test a measured mapping before it
-is applied to the sim. Rendering needs OpenGL (on headless Linux set ``MUJOCO_GL=egl``).
+It applies the standard mapping the sim uses (``sim/calibration/joint_mapping.json``); pass ``--mapping`` with
+another JSON written by ``probe_joint_mapping.py`` to test a new measurement before it replaces the standard one.
+Rendering needs OpenGL (on headless Linux set ``MUJOCO_GL=egl``).
 
 Example:
     uv run python tools/nexarm/overlay_recorded_frames.py --repo-id thanhkt/nexarm_stack_bowls \
@@ -18,14 +19,18 @@ Example:
 from __future__ import annotations
 
 import argparse
-import json
 from collections.abc import Sequence
 from pathlib import Path
 
 import mujoco
 import numpy as np
 
-from lerobot_robot_nexarm.motors.mujoco_mapping import MUJOCO_JOINTS, raw_to_joint_position
+from lerobot_robot_nexarm.motors.mujoco_mapping import (
+    DEFAULT_JOINT_MAPPING_PATH,
+    MUJOCO_JOINTS,
+    load_joint_mapping,
+    raw_to_joint_position,
+)
 from lerobot_robot_nexarm.motors.nexarm import JOINT_NAMES
 from lerobot_robot_nexarm.nexarm_sim.mujoco_backend import resolve_model_path
 
@@ -64,7 +69,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--episode", type=int, required=True)
     parser.add_argument("--camera", default="wrist", help="Dataset camera and sim camera with the same name")
     parser.add_argument("--frames", type=int, default=6, help="Evenly spaced frames to overlay")
-    parser.add_argument("--mapping", type=Path, default=None, help="probe_joint_mapping.py output to apply")
+    parser.add_argument(
+        "--mapping",
+        type=Path,
+        default=DEFAULT_JOINT_MAPPING_PATH,
+        help="probe_joint_mapping.py output to apply (default: the standard mapping, %(default)s)",
+    )
     parser.add_argument("--model", type=Path, default=Path("sim/description/mjcf/scene.xml"))
     parser.add_argument("--out", type=Path, default=Path("outputs/nexarm/overlay"))
     args = parser.parse_args(argv)
@@ -79,7 +89,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
     args = parse_args(argv)
-    mapping = json.loads(args.mapping.read_text())["joints"] if args.mapping else None
+    joint_mapping = load_joint_mapping(args.mapping)
+    mapping = {
+        name: {"sign": joint_mapping.sign(name), "offset_rad": joint_mapping.offset(name)}
+        for name in ARM_JOINTS
+    }
     dataset = LeRobotDataset(args.repo_id, root=args.root, episodes=[args.episode], return_uint8=True)
     image_key = f"observation.images.{args.camera}"
     names = dataset.meta.features["observation.state"].get("names") or [f"{n}.pos" for n in JOINT_NAMES]

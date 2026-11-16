@@ -70,7 +70,7 @@ class Worker(Protocol):
     def control(self, action: str, payload: dict[str, Any]) -> dict[str, Any]: ...
 
 
-WorkerFactory = Callable[[str, dict[str, Any]], Worker]  # (profile name, params) -> worker
+WorkerFactory = Callable[[str, dict[str, Any], str], Worker]  # (profile name, params, session id) -> worker
 
 
 class SessionBusyError(RuntimeError):
@@ -137,9 +137,10 @@ class SessionManager:
     def start(self, kind: SessionKind, profile: str, params: dict[str, Any] | None = None) -> SessionInfo:
         if kind not in self._factories:
             raise UnsupportedKindError(f"session kind {kind.value!r} is not available in this engine")
-        worker = self._factories[kind](profile, params or {})
+        session_id = uuid.uuid4().hex[:12]
+        worker = self._factories[kind](profile, params or {}, session_id)
         info = SessionInfo(
-            id=uuid.uuid4().hex[:12],
+            id=session_id,
             kind=kind,
             profile=profile,
             state=SessionState.starting,
@@ -152,8 +153,11 @@ class SessionManager:
                     f"a {self._live.info.kind.value} session is already {self._live.info.state.value}"
                 )
             live = self._live = _Live(info, worker, self._clock())
-        self._publish(info)
-        with live.start_lock:
+            # Taken before the session is visible to stop(), so a stop can never run ahead of the start.
+            # The lock is brand new, so this never waits while holding self._lock.
+            live.start_lock.acquire()
+        try:
+            self._publish(info)
             try:
                 worker.start()
             except Exception as exc:
@@ -166,6 +170,8 @@ class SessionManager:
                     live.info.state = SessionState.running
                     live.last_heartbeat = self._clock()
                 info = live.info.model_copy()
+        finally:
+            live.start_lock.release()
         self._publish(info)
         return info
 
@@ -218,7 +224,8 @@ class SessionManager:
             logger.warning("session %s lease expired; safety stop", session_id)
             self.stop(session_id, reason="lease_expired")
         elif dead:
-            self._stop_worker(session_id, live.worker, "worker_exited")
+            # Through stop(), which marks the session stopping, so a user Stop cannot run worker.stop() again.
+            self.stop(session_id, reason="worker_exited")
 
     # -- internals ---------------------------------------------------------------------------
     def _require(self, session_id: str) -> _Live:

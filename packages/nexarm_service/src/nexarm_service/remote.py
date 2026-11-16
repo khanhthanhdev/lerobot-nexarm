@@ -213,6 +213,8 @@ class RemoteRunner(JobRunner):
                     )
                 sink.line(f"[remote] connected to {server.host} (lerobot {health['version']})", parse=False)
                 self._ensure_dataset(client, request.dataset_repo_id, sink)
+                if cancel.is_set():  # cancelled during the upload: nothing was submitted yet
+                    return "cancelled"
                 kept = kept_episodes(request, self._store)
                 remote_request = request.model_copy(
                     update={"runner": "local", "server": None, "episodes": kept, "use_excluded": False}
@@ -254,10 +256,10 @@ class RemoteRunner(JobRunner):
         seen_lines = seen_points = failures = 0
         cancel_sent = False
         while True:
-            if cancel.is_set() and not cancel_sent:
-                client.cancel(remote_id)
-                cancel_sent = True
             try:
+                if cancel.is_set() and not cancel_sent:
+                    client.cancel(remote_id)
+                    cancel_sent = True
                 job = client.job(remote_id)
                 for line in client.logs(remote_id, seen_lines):
                     sink.line(line, parse=False)

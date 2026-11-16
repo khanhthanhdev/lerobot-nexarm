@@ -2,7 +2,7 @@
 
 usage: uv run python experiments/261029-plan-bind-d1b-seeds/summarize.py <eval dir> > results.md
 
-A cell is named ``<variant>_L<latency frames>[_<commit>][_every<frames>]_s<training seed>[_step<checkpoint>]``
+A cell is named ``<variant>_L<latency frames>[_<commit>][_every<frames>]_s<training seed>`` (last checkpoint)
 and holds the ``eval_info.json`` of ``lerobot-nexarm-eval``. A cell without a commit mode runs the policy's own
 action queue (bsp10). Every seed's cell uses the same eval episodes, so seeds and policies compare episode for
 episode, so the unit of comparison is one training seed: per-seed success with its 95% Wilson interval,
@@ -27,7 +27,7 @@ _spec.loader.exec_module(stats)
 
 CELL = re.compile(
     r"^(?P<variant>[a-z0-9]+(?:_[a-z0-9]+)*?)_L(?P<latency>\d+)(?:_(?P<commit>latency|now|none))?"
-    r"(?:_every(?P<every>\d+))?_s(?P<seed>\d+)(?:_step(?P<step>\d+))?$"
+    r"(?:_every(?P<every>\d+))?_s(?P<seed>\d+)$"
 )
 VARIANTS = ("bsp10", "bsp10rt", "onestep", "onestep_pos", "onestep_k2", "onestep_long", "planbind")
 # Controls Plan-Bind is paired against in the RQ1 table. bsp10rt is bsp10 run through the latency runtime
@@ -63,7 +63,6 @@ def load_cells(eval_dir: Path) -> list[dict]:
                 "commit": match["commit"] or "-",
                 "every": int(match["every"] or 0),
                 "seed": int(match["seed"]),
-                "step": int(match["step"]) if match["step"] else None,
                 "n": n,
                 "wins": wins,
                 "successes": successes,
@@ -83,11 +82,8 @@ def settings(variant: str, latency: int, commit: str = "latency", every: int = 0
 
 
 def find(cells: list[dict], **wanted: object) -> list[dict]:
-    """The final-checkpoint cells (one per seed) matching `wanted`."""
-    return sorted(
-        (c for c in cells if c["step"] is None and all(c[k] == v for k, v in wanted.items())),
-        key=lambda c: c["seed"],
-    )
+    """The cells (one per seed) matching `wanted`."""
+    return sorted((c for c in cells if all(c[k] == v for k, v in wanted.items())), key=lambda c: c["seed"])
 
 
 def pct(c: dict) -> float:
@@ -203,24 +199,10 @@ def main() -> None:
             )
         table(["Policy", "0 ms", "0 ms, every 4 frames", "200 ms"], rows)
 
-    sweep = [c for c in cells if c["step"] is not None]
-    if sweep:
-        print("## Checkpoint curve (latency 0, success)\n")
-        steps = sorted({c["step"] for c in sweep})
-        rows = []
-        for v in variants:
-            for seed in seeds:
-                by_step = {c["step"]: c for c in sweep if c["variant"] == v and c["seed"] == seed}
-                if by_step:
-                    rows.append(
-                        [v, str(seed)] + [f"{pct(by_step[s]):.0f}" if s in by_step else "-" for s in steps]
-                    )
-        table(["Policy", "Seed", *[f"{s // 1000}k" for s in steps]], rows)
-
     print("## All cells\n")
     ordered = sorted(
         cells,
-        key=lambda c: (c["variant"], c["step"] or 10**9, c["latency"], c["commit"], c["every"], c["seed"]),
+        key=lambda c: (c["variant"], c["latency"], c["commit"], c["every"], c["seed"]),
     )
     rows = [
         [
@@ -229,15 +211,12 @@ def main() -> None:
             c["commit"],
             str(c["every"] or "-"),
             str(c["seed"]),
-            "last" if c["step"] is None else str(c["step"]),
             str(c["n"]),
             f"{pct(c):.0f}",
         ]
         for c in ordered
     ]
-    table(
-        ["Policy", "Latency (frames)", "Commit", "Every", "Seed", "Checkpoint", "Episodes", "Success"], rows
-    )
+    table(["Policy", "Latency (frames)", "Commit", "Every", "Seed", "Episodes", "Success"], rows)
 
 
 if __name__ == "__main__":

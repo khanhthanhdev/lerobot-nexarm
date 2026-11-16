@@ -19,10 +19,12 @@ MuJoCo joint range, so the joint range acts like a hardware limit. The gripper m
 range linearly and inverted onto the jaw slide joint: ``GRIPPER_CLOSED_POS`` is the slide's lower limit
 (jaws closed) and ``GRIPPER_OPEN_POS`` its upper limit (jaws fully open).
 
-By default raw 2048 lands on the exported CAD pose, which is the real arm's Home pose (``servo_4096_v2``;
-``v1`` used an earlier CAD zero with the arm bent differently). A :class:`JointMapping` measured on the real follower
-with ``tools/nexarm/probe_joint_mapping.py`` adds a per-joint sign and zero offset, so the sim reaches the
-same pose as the real arm for the same raw values.
+The identity mapping puts raw 2048 on the exported CAD pose (``servo_4096_v2``; ``v1`` used an earlier CAD zero
+with the arm bent differently). A :class:`JointMapping` measured on the real follower with
+``tools/nexarm/probe_joint_mapping.py`` adds a per-joint sign and zero offset, so the sim reaches the same pose
+as the real arm for the same raw values. The standard one is shipped at ``DEFAULT_JOINT_MAPPING_PATH`` and is
+the default of the sim configs, the gym env and the sim tools; ``None`` (``load_joint_mapping(None)``) is the
+identity.
 """
 
 from __future__ import annotations
@@ -47,6 +49,12 @@ from lerobot_robot_nexarm.motors.nexarm import (
 # Bumped whenever the raw <-> joint mapping changes meaning. Calibrations and generated datasets record it
 # so data encoded with a different mapping is refused instead of silently mixed.
 JOINT_MAPPING_VERSION = "servo_4096_v2"
+
+# The standard real-to-sim mapping, measured on the real follower with tools/nexarm/probe_joint_mapping.py.
+# Relative to the checkout (resolved like the model paths). Its version is recorded by the calibrations and
+# datasets made with it, so replacing the file means updating DEFAULT_JOINT_MAPPING_VERSION (a test checks it).
+DEFAULT_JOINT_MAPPING_PATH = Path("sim/calibration/joint_mapping.json")
+DEFAULT_JOINT_MAPPING_VERSION = f"{JOINT_MAPPING_VERSION}+probe-607a0f442b09"
 
 
 @dataclass(frozen=True)
@@ -100,8 +108,19 @@ IDENTITY_MAPPING = JointMapping()
 
 
 def load_joint_mapping(path: Path | str | None) -> JointMapping:
-    """The probe mapping at ``path``, or the identity when no path is given."""
-    return IDENTITY_MAPPING if path is None else JointMapping.load(path)
+    """The probe mapping at ``path`` (relative to the current directory or the checkout), or the identity for None."""
+    if path is None:
+        return IDENTITY_MAPPING
+    # Imported here because mujoco_backend imports this module.
+    from lerobot_robot_nexarm.nexarm_sim.mujoco_backend import resolve_model_path
+
+    try:
+        resolved = resolve_model_path(path)
+    except FileNotFoundError as error:
+        raise FileNotFoundError(
+            f"Joint mapping {path} not found; write one with tools/nexarm/probe_joint_mapping.py"
+        ) from error
+    return JointMapping.load(resolved)
 
 
 MUJOCO_JOINTS = {

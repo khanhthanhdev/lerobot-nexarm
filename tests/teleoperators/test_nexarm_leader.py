@@ -55,6 +55,21 @@ def test_leader_connect_configures_torque_off(leader) -> None:
     bus.exit_lerobot_mode.assert_called_once()
 
 
+def test_leader_disconnect_releases_torque_before_leaving_lerobot_mode(leader) -> None:
+    """A leader torqued for DAgger must go limp on disconnect, even if the torque write fails."""
+    teleop, bus = leader
+    teleop.connect(calibrate=False)
+    teleop.enable_torque()
+    bus.reset_mock()
+    bus.set_torque.side_effect = OSError("write failed")
+
+    teleop.disconnect()
+
+    assert [c[0] for c in bus.mock_calls] == ["set_torque", "exit_lerobot_mode", "disconnect"]
+    bus.set_torque.assert_called_once_with(False)
+    assert not teleop.is_connected
+
+
 def test_leader_connection_state_guards(leader) -> None:
     teleop, _ = leader
 

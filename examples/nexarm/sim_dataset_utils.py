@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from lerobot_robot_nexarm.motors.mujoco_mapping import load_joint_mapping
+from lerobot_robot_nexarm.motors.mujoco_mapping import DEFAULT_JOINT_MAPPING_PATH, load_joint_mapping
 from lerobot_robot_nexarm.nexarm_sim.calibration import (
     SimCalibration,
     check_calibration_fps,
@@ -169,8 +169,8 @@ def add_generation_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--joint-mapping",
         type=Path,
-        default=None,
-        help="Real-to-sim joint mapping JSON from probe_joint_mapping.py; the identity mapping without it",
+        default=DEFAULT_JOINT_MAPPING_PATH,
+        help="Real-to-sim joint mapping JSON from probe_joint_mapping.py (default: the standard mapping, %(default)s)",
     )
     parser.add_argument(
         "--action-delay-steps",

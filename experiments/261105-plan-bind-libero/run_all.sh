@@ -3,8 +3,9 @@
 # Plan-Bind on LIBERO (lerobot/libero, all four suites in one model), conditioned on the task instruction
 # (`task_condition=hash`), scored by `lerobot-eval --env.type=libero`.
 #   1. trains the three policies with SEEDS training seeds (1000, 1001, ...), last checkpoint only;
-#   2. evaluates the last checkpoints: the main comparison, call rate and commit, latency 100 and 200 ms,
-#      and bsp10 through the spline runtime.
+#   2. evaluates the last checkpoints: the main comparison (latency 0), commit latency and none (a call every
+#      2 frames, the default rate), latency 200 ms (2 frames at 10 fps), and bsp10 through the spline runtime
+#      at 0 and 200 ms. The smoke run uses a call every 8 frames and latency 2 instead, to exercise those paths.
 # LeRobot's diffusion policy has no language input, so it is not in this matrix (it cannot solve libero_goal).
 # Every stage leaves a .done marker, training resumes from its last checkpoint and finished eval cells are
 # kept, so after a disconnect run the same command again. Run it under tmux. Use at most 2 GPUs on the
@@ -17,7 +18,8 @@
 # env overrides: SEEDS=2 STEPS=60000 BATCH=32 SAVE_FREQ=20000 NUM_WORKERS=2 N_EVAL=2 (episodes per task, 10
 # tasks per suite, so 20 per suite) SUITES=libero_spatial,libero_object,libero_goal,libero_10
 # HF_REPO=<user>/<repo> uploads each trained policy (then deletes its local checkpoints except the last),
-# the eval cells and results.md to that repo (full run only; needs `uv run hf auth login`).set -euo pipefail
+# the eval cells and results.md to that repo (full run only; needs `uv run hf auth login`).
+set -euo pipefail
 
 EXP_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$EXP_DIR/../.." && pwd)"
@@ -91,9 +93,6 @@ main_args() {
 # main_name <policy> <latency>: bsp10 and diffusion use their own action queue, the others the runtime.
 main_name() { case $1 in onestep|planbind) echo "$1_L$2_latency" ;; *) echo "$1_L$2" ;; esac; }
 
-# sweep: no checkpoint curve in D4 (last checkpoint only); the stage marker stays so the worker logic is shared.
-sweep() { :; }
-
 eval_matrix() {
   local seed p c every latency path
   for seed in $(seeds); do
@@ -104,7 +103,7 @@ eval_matrix() {
     done
     for p in onestep planbind; do
       path="$OUT/train_${p}_s$seed/checkpoints/last/pretrained_model"
-      # Call rate: every 2 frames (the default); commit latency and none.
+      # Commit latency and none at the call rates in EVERY (2 frames, the default, in the full run).
       for c in latency none; do
         for every in "${EVERY[@]}"; do
           local tag=""
@@ -129,7 +128,8 @@ eval_matrix() {
 }
 
 # worker <index> <gpu> <workers>: trains every <workers>-th (policy, seed) job on its GPU, waits for the other
-# workers' trainings, then evaluates every <workers>-th eval cell.
+# workers' trainings, then evaluates every <workers>-th eval cell. (Runs before 2026-11-11 also left
+# .done_sweep_* markers from an empty checkpoint-sweep stage; they are ignored, and .done_train_* gates the evals.)
 worker() {
   local w=$1 gpu=$2 n=$3 job=0 seed p
   export CUDA_VISIBLE_DEVICES=$gpu
@@ -137,7 +137,6 @@ worker() {
     for p in "${POLICIES[@]}"; do
       if [ $((job % n)) = "$w" ]; then
         run_stage "train_${p}_s$seed" train "$p" "$seed"
-        run_stage "sweep_${p}_s$seed" sweep "$p" "$seed"
         if publishing "${HF_REPO:-}"; then publish "hub_train_${p}_s$seed" publish_train "${p}_s$seed"; fi
       fi
       job=$((job + 1))
@@ -145,7 +144,7 @@ worker() {
   done
   for seed in $(seeds); do
     for p in "${POLICIES[@]}"; do
-      while [ ! -f "$OUT/.done_sweep_${p}_s$seed" ]; do sleep 30; done
+      while [ ! -f "$OUT/.done_train_${p}_s$seed" ]; do sleep 30; done
     done
   done
   EVAL_N=$n EVAL_W=$w EVAL_IDX=0

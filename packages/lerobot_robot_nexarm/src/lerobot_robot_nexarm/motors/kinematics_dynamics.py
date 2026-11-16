@@ -12,11 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""C-accelerated 6-DOF Kinematics, Jacobian & Dynamics for NexArm.
+"""MuJoCo-based kinematics, Jacobian and dynamics of the NexArm's five arm joints (the gripper is not in the chain).
 
-Provides Forward Kinematics (FK), Full Spatial Jacobian (6x5), 6-DOF Inverse
-Kinematics (IK) with position + orientation targets, Mass Matrix (M(q)), and
-Gravity Compensation Torques (g(q) = tau_grav) for compliant control.
+Provides forward kinematics (FK), the spatial Jacobian (6x5), damped least-squares inverse kinematics (IK) to a
+position with an optional orientation (five joints cannot reach every orientation, so it is matched in the
+least-squares sense), the mass matrix M(q), and gravity compensation torques g(q) for compliant control. Raw servo
+ticks convert to joint angles with the same ``JointMapping`` the simulation uses.
 """
 
 # ruff: noqa: N803, N806
@@ -33,8 +34,10 @@ import numpy.typing as npt
 
 from lerobot_robot_nexarm.motors.mujoco_mapping import (
     HOME_POSITIONS,
+    IDENTITY_MAPPING,
     MUJOCO_JOINTS,
     RAW_RANGES,
+    JointMapping,
     joint_position_to_raw,
     raw_to_joint_position,
 )
@@ -86,6 +89,7 @@ class NexArmKinematicsDynamics:
         self,
         model_path: Path | str | None = None,
         site_name: str = "gripper_frame",
+        joint_mapping: JointMapping = IDENTITY_MAPPING,
     ) -> None:
         if model_path is None:
             checkout_root = Path(__file__).resolve().parents[5]
@@ -95,6 +99,8 @@ class NexArmKinematicsDynamics:
             raise FileNotFoundError(f"NexArm model file not found: {model_path}")
 
         self.model_path = model_path
+        # Real-to-sim joint sign and offset (tools/nexarm/probe_joint_mapping.py), as NexArmMujocoBackend takes it.
+        self.joint_mapping = joint_mapping
         self.model = mujoco.MjModel.from_xml_path(str(model_path))
         self.data = mujoco.MjData(self.model)
         self.site_name = site_name
@@ -115,11 +121,15 @@ class NexArmKinematicsDynamics:
 
     def raw_to_control(self, feature_name: str, raw_position: float) -> float:
         jid = self._joint_ids[feature_name]
-        return raw_to_joint_position(feature_name, raw_position, self.model.jnt_range[jid])
+        return raw_to_joint_position(
+            feature_name, raw_position, self.model.jnt_range[jid], self.joint_mapping
+        )
 
     def control_to_raw(self, feature_name: str, control_position: float) -> float:
         jid = self._joint_ids[feature_name]
-        return joint_position_to_raw(feature_name, control_position, self.model.jnt_range[jid])
+        return joint_position_to_raw(
+            feature_name, control_position, self.model.jnt_range[jid], self.joint_mapping
+        )
 
     def _set_qpos(self, joint_positions: Mapping[str, float] | npt.ArrayLike) -> None:
         if isinstance(joint_positions, Mapping):
@@ -218,7 +228,14 @@ class NexArmKinematicsDynamics:
         damping: float = 1e-3,
         nullspace_weight: float = 0.1,
     ) -> dict[str, float] | None:
-        """Solve 6-DOF Inverse Kinematics using Damped Least Squares."""
+        """Solve IK for the five arm joints by damped least squares; returns raw arm targets or None.
+
+        Without ``target_rpy`` only the position is solved. With it the orientation error joins the
+        least-squares objective (weighted 0.4) and must also come within ``tolerance_rad``. ``damping`` is the
+        lambda^2 added to J J^T. A null-space term pulls the joints towards home. This is the general solver;
+        ``NexArmMujocoBackend.solve_ik`` is the position-only one with random restarts that the scripted
+        dataset generators use.
+        """
         target_pos = np.asarray(target_xyz, dtype=np.float64)
         if target_pos.shape != (3,):
             raise ValueError(f"target_xyz must have shape (3,), got {target_pos.shape}")
@@ -277,7 +294,7 @@ class NexArmKinematicsDynamics:
                         for name, addr in zip(self.arm_names, self.qpos_addrs, strict=True)
                     }
 
-            # Damped Least-Squares solve: delta_q = J^T (J J^T + lambda^2 I)^-1 err
+            # Damped Least-Squares solve: delta_q = J^T (J J^T + damping I)^-1 err, where damping is lambda^2.
             n_rows = J.shape[0]
             lambda_ident = damping * np.eye(n_rows)
             delta_primary = J.T @ np.linalg.solve(J @ J.T + lambda_ident, err)

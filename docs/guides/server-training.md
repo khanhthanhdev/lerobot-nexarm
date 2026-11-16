@@ -43,51 +43,55 @@ uv run python examples/nexarm/setup_turbovla.py --download-pretrained
 
 TurboVLA trains on datasets in the **LeRobot 2.0/3.0 format** containing `front`, `wrist` and optionally `top` camera images, 6-DOF joint states, 6-DOF action targets, and task language descriptions. When several datasets are combined, only the cameras present in all of them are used.
 
-### Path A: Generate Dataset Directly on the Server (Simulation)
+### Path A: The Published Simulation Dataset (default)
 
-You can generate hundreds of high-quality, physics-verified demonstration episodes on the server without any hardware:
+The stack-bowls sim dataset `thanhkt/nexarm_stack_bowls_sim_mapped` is public on the Hub (300 episodes, 20 fps, front/wrist/top, one bowl order red, blue, black, standard joint mapping; details in [Sim training](sim-training.md#the-published-simulation-dataset)). Nothing to transfer: pass `--dataset.repo_id=thanhkt/nexarm_stack_bowls_sim_mapped` without `--dataset.root` and LeRobot downloads it on the server into `~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_sim_mapped`. Older sim datasets made without the standard joint mapping or at 30 fps are stale: do not train on them.
+
+### Path B: Generate a Dataset Directly on the Server (Simulation)
+
+Generate your own episodes on the server, without any hardware, when you need other bowl orders, pick and place or your own sim calibration. The generators use the standard joint mapping and 20 fps by default, like the published dataset:
 
 ```bash
 # Generate 50 episodes of the 3-Bowl Stacking Task (with 6 language instruction permutations),
 # front/wrist/top cameras, domain randomization on, rendered on GPUs 0 and 1
 MUJOCO_GL=egl uv run python examples/nexarm/generate_stack_bowls_dataset.py \
-    --repo-id local/nexarm_stack_bowls \
-    --root outputs/datasets/nexarm_stack_bowls \
+    --repo-id local/nexarm_stack_bowls_mapped \
+    --root outputs/datasets/nexarm_stack_bowls_mapped \
     --episodes 50 \
     --gpus 0,1
 
 # Append 50 more episodes to the same dataset
 MUJOCO_GL=egl uv run python examples/nexarm/generate_stack_bowls_dataset.py \
-    --root outputs/datasets/nexarm_stack_bowls \
+    --root outputs/datasets/nexarm_stack_bowls_mapped \
     --episodes 50 --gpus 0,1 --resume
 ```
 
-Domain randomization (lighting, textures, colors, dynamics, bowl friction/mass) is on by default; `--no-dr` disables it. A fresh run on an existing `--root` is an error; `--resume` continues after the last logged seed and needs `generation_episodes.jsonl` at the root. Datasets generated before the servo-constant joint mapping change are stale: regenerate them. More flags: [the pipeline guide, section 1a](pipeline.md#1a-simulation-scripted-demonstrations).
+Domain randomization (lighting, textures, colors, dynamics, bowl friction/mass) is on by default; `--no-dr` disables it. `--order red,blue,black` records the single order of the published dataset. A fresh run on an existing `--root` is an error; `--resume` continues after the last logged seed and needs `generation_episodes.jsonl` at the root. More flags: [the pipeline guide, section 1a](pipeline.md#1a-simulation-scripted-demonstrations).
 
-### Path B: Transfer Locally Recorded Teleoperation Dataset to Server
+### Path C: Transfer Locally Recorded Teleoperation Dataset to Server
 
 Real recordings live under `~/.cache/huggingface/lerobot/`: the collection launcher merges into `thanhkt/nexarm_stack_bowls_top_20fps`, and `record.py` / `examples/nexarm/record_collection.py` print the timestamped `Dataset root:` of each session.
 
 ```bash
 # 1. On your local machine, compress the dataset root:
-tar -czvf nexarm_dataset.tar.gz -C ~/.cache/huggingface/lerobot/thanhkt nexarm_stack_bowls_top
+tar -czvf nexarm_dataset.tar.gz -C ~/.cache/huggingface/lerobot/thanhkt nexarm_stack_bowls_top_20fps
 
 # 2. Transfer to server via rsync or scp:
 rsync -avzP nexarm_dataset.tar.gz user@server-ip:~/lerobot-nexarm/
 
-# 3. On the server, extract it and train with --dataset.root=datasets/nexarm_stack_bowls_top:
+# 3. On the server, extract it and train with --dataset.root=datasets/nexarm_stack_bowls_top_20fps:
 mkdir -p datasets && tar -xzvf nexarm_dataset.tar.gz -C datasets
 ```
 
-### Path C: Sync via Hugging Face Hub
+### Path D: Sync via Hugging Face Hub
 
 ```bash
 # On local machine (upload the dataset root):
 uv run python tools/nexarm/upload_dataset.py \
-    --repo-id your_username/nexarm_stack_bowls_top \
-    --root ~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_top
+    --repo-id your_username/nexarm_stack_bowls_top_20fps \
+    --root ~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_top_20fps
 
-# On server: pass --dataset.repo_id=your_username/nexarm_stack_bowls_top (no --dataset.root) to lerobot-train
+# On server: pass --dataset.repo_id=your_username/nexarm_stack_bowls_top_20fps (no --dataset.root) to lerobot-train
 ```
 
 ---
@@ -96,7 +100,7 @@ uv run python tools/nexarm/upload_dataset.py \
 
 TurboVLA trains through LeRobot's own trainer with the policy plugin (`--policy.type=turbovla`). The loss, parameter groups, frozen BERT, AdamW settings and warmup-cosine schedule are those of the former `train_turbovla.py`, and a 2k-step GPU run gave loss curves within 4% of it ([`experiments/261024-turbovla-nexarm-parity`](../../experiments/261024-turbovla-nexarm-parity/README.md)). The checkpoints load directly in `lerobot-eval`, `lerobot-rollout` and the desktop app.
 
-The launchers take `DATASET_ROOT OUTPUT_DIR BATCH_SIZE MAX_STEPS SAVE_STEPS` as positional arguments, followed by any extra `lerobot-train` flags. The dataset id defaults to `local/<folder name of DATASET_ROOT>`; set `REPO_ID` to use another one. A complete run is also written as a config file in [`experiments/261024-turbovla-nexarm-parity/train_full.yaml`](../../experiments/261024-turbovla-nexarm-parity/train_full.yaml), which you start with `uv run lerobot-train --config_path <file>`.
+The launchers take `DATASET_ROOT OUTPUT_DIR BATCH_SIZE MAX_STEPS SAVE_STEPS` as positional arguments, followed by any extra `lerobot-train` flags. Without `DATASET_ROOT` they train on the published sim dataset `thanhkt/nexarm_stack_bowls_sim_mapped`, which LeRobot downloads into `~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_sim_mapped` on the first run. With a `DATASET_ROOT` the dataset id defaults to `local/<folder name of DATASET_ROOT>`; set `REPO_ID` to use another one. A complete run is also written as a config file in [`experiments/261024-turbovla-nexarm-parity/train_full.yaml`](../../experiments/261024-turbovla-nexarm-parity/train_full.yaml), which you start with `uv run lerobot-train --config_path <file>`.
 
 The former script's flags map to `--policy.optimizer_lr` (`--lr`), `--policy.optimizer_vision_lr` (`--dinov3-lr`), `--policy.scheduler_warmup_steps` (`--warmup-steps`), `--policy.camera_keys` (`--cameras`), `--policy.chunk_size` (`--horizon`), `--steps` (`--max-steps`), `--save_freq` (`--save-steps`) and `--batch_size` (`--batch-size`). `--precision bf16` becomes `--accelerator.mixed_precision=bf16` plus `--policy.vision_compute_precision=bf16_autocast --policy.interaction_compute_precision=bf16_autocast`, and EMA becomes `--ema.enable=true --ema.decay=0.999`. `--policy.freeze_text/freeze_vision/freeze_interaction`, `--policy.loss_type` and `--policy.gripper_loss_weight` keep their meaning. Keep gradient accumulation at 1, because lerobot-train steps the scheduler once per batch.
 
@@ -108,14 +112,14 @@ Ideal for a workstation or single GPU (RTX 3090, 4090, A5000, A100):
 
 ```bash
 # Using the preconfigured launcher script:
-bash scripts/nexarm/train_turbovla_single_gpu.sh \
-    outputs/datasets/nexarm_stack_bowls \
+REPO_ID=thanhkt/nexarm_stack_bowls_sim_mapped bash scripts/nexarm/train_turbovla_single_gpu.sh \
+    ~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_sim_mapped \
     outputs/train/nexarm_turbovla \
     16 50000 5000
 
 # Or using lerobot-train directly:
 CUDA_VISIBLE_DEVICES=0 uv run lerobot-train --policy.type=turbovla \
-    --dataset.repo_id=local/nexarm_stack_bowls --dataset.root=outputs/datasets/nexarm_stack_bowls \
+    --dataset.repo_id=thanhkt/nexarm_stack_bowls_sim_mapped \
     --policy.device=cuda --policy.push_to_hub=false \
     --policy.chunk_size=16 --policy.optimizer_lr=5e-5 --policy.optimizer_vision_lr=5e-5 \
     --policy.vision_compute_precision=bf16_autocast --policy.interaction_compute_precision=bf16_autocast \
@@ -130,15 +134,15 @@ Distributes batches across all available GPUs on the node. `--batch_size` is per
 
 ```bash
 # Uses all detected GPUs automatically (or set NUM_GPUS=4):
-bash scripts/nexarm/train_turbovla_multi_gpu.sh \
-    outputs/datasets/nexarm_stack_bowls \
+REPO_ID=thanhkt/nexarm_stack_bowls_sim_mapped bash scripts/nexarm/train_turbovla_multi_gpu.sh \
+    ~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_sim_mapped \
     outputs/train/nexarm_turbovla \
     16 50000 5000
 
 # Or explicitly, with the same flags as Option 1:
 uv run accelerate launch --multi_gpu --num_processes=4 --main_process_port=29500 \
     -m lerobot.scripts.lerobot_train --policy.type=turbovla \
-    --dataset.repo_id=local/nexarm_stack_bowls --dataset.root=outputs/datasets/nexarm_stack_bowls \
+    --dataset.repo_id=thanhkt/nexarm_stack_bowls_sim_mapped \
     --policy.device=cuda --policy.push_to_hub=false \
     --policy.chunk_size=16 --policy.optimizer_lr=5e-5 --policy.optimizer_vision_lr=5e-5 \
     --policy.vision_compute_precision=bf16_autocast --policy.interaction_compute_precision=bf16_autocast \
@@ -155,7 +159,7 @@ Submit a batch job to a SLURM cluster:
 sbatch scripts/nexarm/train_turbovla.slurm
 ```
 
-The job trains on 4 GPUs with `--dataset.root=outputs/datasets/nexarm_stack_bowls` and writes to `outputs/train/nexarm_turbovla`, like the launchers above; edit the script to change them. To train on real data instead, point `--dataset.repo_id` and `--dataset.root` at the real dataset from section 2 (for example `thanhkt/nexarm_stack_bowls_top` and its root).
+The job trains on 4 GPUs on the published sim dataset (`--dataset.repo_id=thanhkt/nexarm_stack_bowls_sim_mapped`, section 2, Path A) and writes to `outputs/train/nexarm_turbovla`; edit the script to change them, for example to a dataset you generated or the real dataset from section 2 (`thanhkt/nexarm_stack_bowls_top_20fps` plus a `--dataset.root` line).
 
 To monitor your SLURM job:
 
@@ -177,8 +181,8 @@ Every `--log_freq` steps (200 by default), lerobot-train logs the step, the samp
 Enable online logging by adding the WandB flags to any of the commands above (the launchers pass extra flags through):
 
 ```bash
-bash scripts/nexarm/train_turbovla_single_gpu.sh \
-    outputs/datasets/nexarm_stack_bowls outputs/train/nexarm_turbovla 16 50000 5000 \
+REPO_ID=thanhkt/nexarm_stack_bowls_sim_mapped bash scripts/nexarm/train_turbovla_single_gpu.sh \
+    ~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_sim_mapped outputs/train/nexarm_turbovla 16 50000 5000 \
     --wandb.enable=true --wandb.project=nexarm-turbovla
 ```
 
@@ -213,10 +217,10 @@ rsync -avzP user@server-ip:~/lerobot-nexarm/outputs/train/nexarm_turbovla/checkp
 ```bash
 MUJOCO_GL=egl uv run lerobot-eval \
     --policy.path=outputs/train/nexarm_turbovla/pretrained_model_ema \
-    --env.type=nexarm --env.task=NexArmStackBowls-v0 --eval.n_episodes=20
+    --env.type=nexarm --env.task=NexArmStackBowls-v0 --env.stack_order=red,blue,black --eval.n_episodes=20
 ```
 
-The environment gives each episode the prompt of its sampled bowl order, so no task needs to be passed.
+The environment gives each episode the prompt of its bowl order, so no task needs to be passed. `--env.stack_order=red,blue,black` keeps the one order of the published sim dataset; drop it for a checkpoint trained on all six orders.
 
 ### B. Deploy on Physical NexArm Follower:
 
@@ -236,15 +240,15 @@ Give the policy exactly the cameras it was trained on; for a 2-view checkpoint, 
 
 ## 7. Hyperparameter Recommendations
 
-| Parameter                         | Recommended Value | Description                                                               |
-| --------------------------------- | ----------------- | ------------------------------------------------------------------------- |
-| `--batch_size`                    | `16` (per GPU)    | Total batch size across GPUs: 16–64                                       |
-| `--policy.chunk_size`             | `16`              | Action chunk size; the first 8 actions of each chunk run at 30 FPS        |
-| `--policy.optimizer_lr`           | `5e-5`            | Base AdamW learning rate for action head and interaction                  |
-| `--policy.optimizer_vision_lr`    | `5e-5`            | Learning rate for DINOv3 backbone (if unfrozen)                           |
-| `--policy.scheduler_warmup_steps` | `1000`            | Linear warmup steps before cosine decay                                   |
-| `--ema.decay`                     | `0.999`           | Exponential moving average decay rate (with `--ema.enable=true`)          |
-| `--accelerator.mixed_precision`   | `bf16`            | BFloat16 mixed precision on Ampere/Ada/Hopper (RTX 30xx/40xx, A100, H100) |
-| `--steps`                         | `30k–50k`         | Convergence usually reached between 30k–50k steps on ~50 episodes         |
+| Parameter                         | Recommended Value | Description                                                                 |
+| --------------------------------- | ----------------- | --------------------------------------------------------------------------- |
+| `--batch_size`                    | `16` (per GPU)    | Total batch size across GPUs: 16–64                                         |
+| `--policy.chunk_size`             | `16`              | Action chunk size; the first 8 actions of each chunk run at the dataset fps |
+| `--policy.optimizer_lr`           | `5e-5`            | Base AdamW learning rate for action head and interaction                    |
+| `--policy.optimizer_vision_lr`    | `5e-5`            | Learning rate for DINOv3 backbone (if unfrozen)                             |
+| `--policy.scheduler_warmup_steps` | `1000`            | Linear warmup steps before cosine decay                                     |
+| `--ema.decay`                     | `0.999`           | Exponential moving average decay rate (with `--ema.enable=true`)            |
+| `--accelerator.mixed_precision`   | `bf16`            | BFloat16 mixed precision on Ampere/Ada/Hopper (RTX 30xx/40xx, A100, H100)   |
+| `--steps`                         | `30k–50k`         | Convergence usually reached between 30k–50k steps on ~50 episodes           |
 
 With `bf16`, also pass `--policy.vision_compute_precision=bf16_autocast --policy.interaction_compute_precision=bf16_autocast`, as the launchers do.

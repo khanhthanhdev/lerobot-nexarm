@@ -2,8 +2,13 @@
   <compiler angle="radian" meshdir="../../assets/meshes/visual" autolimits="true" />
   <option timestep="0.002" integrator="implicitfast" gravity="0 0 -9.81" cone="elliptic" impratio="10" />
 
-  <!-- Servo model (Hiwonder HX bus servos, 0.2 s/60 deg = 5.24 rad/s no-load):
-       - joint damping = stall torque / no-load speed, so a saturated joint tops out at the servo's no-load speed;
+  <!-- Servo model (Hiwonder HX bus servos). Two no-load speeds are used:
+       - 0.19 s/60 deg = 5.51 rad/s for the damping of joints 1-4 (HX-65HM, HX-30HM classes below);
+       - 0.2 s/60 deg = 5.24 rad/s for the damping of joint 5 (HX-12H) and for the backend's setpoint speed cap of
+         every arm joint, 3413 ticks/s (SERVO_MAX_SPEED_TICKS_S in mujoco_backend.py), which therefore binds
+         before the 5.51 rad/s damping limit on joints 1-4.
+       Per class:
+       - joint damping = stall torque / no-load speed, so a saturated joint tops out at that no-load speed;
        - armature 0.028 and frictionloss 0.052 are the STS3215 values identified in MuJoCo Menagerie's SO-101
          (same 30 kg.cm class), used as priors;
        - kp 998.22 (SO-101) holds against gravity like the real arm (median steady error 0-2 ticks);
@@ -15,17 +20,17 @@
     <default class="nexarm">
       <joint damping="0.08" frictionloss="0.04" armature="0.004" />
       <position kp="998.22" />
-      <!-- HX-65HM, 6.37 N.m stall: 6.37 / 5.51 rad/s -->
+      <!-- HX-65HM, 6.37 N.m stall: 6.37 / 5.51 rad/s (0.19 s/60 deg) -->
       <default class="hx65hm">
         <joint damping="1.156" frictionloss="0.052" armature="0.028" />
         <position forcerange="-6.37 6.37" />
       </default>
-      <!-- HX-30HM, 2.94 N.m stall: 2.94 / 5.51 rad/s -->
+      <!-- HX-30HM, 2.94 N.m stall: 2.94 / 5.51 rad/s (0.19 s/60 deg) -->
       <default class="hx30hm">
         <joint damping="0.533" frictionloss="0.052" armature="0.028" />
         <position forcerange="-2.94 2.94" />
       </default>
-      <!-- HX-12H, 1.18 N.m stall: 1.18 / 5.24 rad/s -->
+      <!-- HX-12H, 1.18 N.m stall: 1.18 / 5.24 rad/s (0.2 s/60 deg) -->
       <default class="hx12h">
         <joint damping="0.225" frictionloss="0.052" armature="0.028" />
         <position forcerange="-1.18 1.18" />
@@ -34,7 +39,7 @@
     <!-- Gripper: the HX-12H drives both jaws through a pinion of radius r = 0.0255 m / (1638 ticks x 2 pi / 4096)
          = 10.149 mm, so rotary values become linear ones: force = tau / r, kp = kp_rot / r^2, armature =
          arm_rot / r^2, frictionloss = fl_rot / r. Damping comes from the real gripper's saturated speed, 129
-         ticks/frame = 3870 ticks/s (0.0602 m/s): 116.3 N / 0.0602 m/s = 1930 N.s/m. Each jaw carries half of the
+         ticks/frame at 30 fps = 3870 ticks/s (0.0602 m/s): 116.3 N / 0.0602 m/s = 1930 N.s/m. Each jaw carries half of the
          armature, damping and frictionloss; the equality below makes them move as one.
          Deviations from the priors, fitted to the real full stroke of about 0.4 s: the armature is a quarter of
          the SO-101 value (rotary 0.007, 68 kg in total; the full 272 kg alone stretches the stroke to 0.6 s), and
@@ -145,9 +150,17 @@
                   </body>
                   <body name="cam_mount" pos="0 0 0" quat="1 0 0 0">
                     <geom name="cam_mount_visual" class="visual" mesh="cam_mount" material="accent_blue" />
+                    <!-- Mass 0.1 kg is an estimate, not a weighing: it is heavier than link_4 or link_5 and brings the
+                         arm total to exactly 1.300 kg (it may be meant to include the wrist webcam).
+                         Weigh the printed mount with its camera and update the CAD material (sim/apply_fusion_extract.py
+                         rewrites this mass, the URDF and the xacro from the Fusion extract). -->
                     <inertial mass="0.0999996" pos="0.539384285 -0.185899597 0.386690081" fullinertia="3.482002e-05 3.731782e-05 1.562260e-05 6.836185e-10 -2.890032e-10 6.007577e-06" />
                     <geom name="cam_mount_collision_0" class="collision" type="box" pos="0.539385 -0.186909 0.390939" size="0.016031 0.020751 0.0275" quat="0.561232 -0.430044 -0.561286 0.430161" />
                     <geom name="cam_mount_collision_1" class="collision" type="box" pos="0.539385 -0.1964 0.35238" size="0.020592 0.009501 0.005633" quat="0.593952 0.383717 0.383703 -0.593931" />
+                    <!-- fovy 92.2 deg is a 120 deg diagonal wide-angle lens on a 640 x 480 (4:3) stream, as an ideal
+                         pinhole: fy = 400 px / tan(60 deg) = 230.9 px, fovy = 2 atan(240 / 230.9) = 92.2 deg,
+                         horizontal 2 atan(320 / 230.9) = 108.4 deg. It is a nominal value, not measured on the real
+                         webcam; see hardware/README.md, section 2, to measure it. -->
                     <camera name="wrist" mode="fixed" pos="0.53937 -0.205316 0.379929" xyaxes="-1 0 0 0 -0.655645 0.75507" fovy="92.2" />
                   </body>
                 </body>
@@ -175,7 +188,9 @@
   </contact>
 
   <equality>
-    <!-- MuJoCo raises a time constant below 2 timesteps (3.9 ms at 30 fps) to that floor, so 4 ms is the value in effect. -->
+    <!-- MuJoCo raises a time constant below 2 timesteps to that floor. The backend fits a whole number of 2 ms steps
+         into each control frame, so the floor depends on fps: 4.0 ms at the default 20 fps (25 steps of exactly
+         2 ms), 3.9 ms at 30 fps (17 steps of 1.96 ms). Either way 4 ms is the value in effect. -->
     <joint name="gripper_jaws_opposed_1_to_1" joint1="right_jaw_slide_joint" joint2="left_jaw_slide_joint" polycoef="0 1 0 0 0" solref="0.004 1" solimp="0.99 0.999 0.0005 0.5 2" />
   </equality>
 

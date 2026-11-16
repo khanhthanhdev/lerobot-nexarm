@@ -14,23 +14,12 @@
 
 .PHONY: build-user test-end-to-end test-nexarm-ete
 
-PYTHON_PATH := $(shell which python)
-
-# If a virtual environment exists, use it
-ifneq ($(wildcard .venv/bin/python),)
-	PYTHON_PATH := $(abspath .venv/bin/python)
-endif
-
-export PATH := $(dir $(PYTHON_PATH)):$(PATH)
-
-DEVICE ?= cpu
-
 build-user:
 	docker build -f docker/Dockerfile.user -t lerobot-user .
 
 # End-to-end tests. Upstream's ACT/diffusion/TDMPC/SmolVLA train-and-eval targets live in huggingface/lerobot.
 test-end-to-end:
-	${MAKE} DEVICE=$(DEVICE) test-nexarm-ete
+	${MAKE} test-nexarm-ete
 
 test-nexarm-ete:
 	uv run pytest tests/envs/test_nexarm_sim_gym_integration.py -svv

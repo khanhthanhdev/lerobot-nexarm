@@ -28,7 +28,7 @@ import shutil
 import subprocess
 import time
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
@@ -46,7 +46,7 @@ from lerobot.configs import FeatureType, PreTrainedConfig
 from lerobot.utils.constants import ACTION, OBS_STATE, OBS_STR
 from lerobot.utils.feature_utils import build_dataset_frame
 from lerobot.utils.robot_utils import precise_sleep
-from lerobot_robot_nexarm.motors.nexarm import JOINT_NAMES
+from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS, JOINT_NAMES
 from lerobot_robot_nexarm.nexarm_sim import NexArmPickPlaceTask, NexArmSim, NexArmSimConfig
 
 logger = logging.getLogger(__name__)
@@ -75,6 +75,8 @@ class EpisodeMetrics:
     inference_p50_ms: float
     inference_p95_ms: float
     rrd_path: str | None = None
+    # Every step's inference latency, so the summary takes percentiles over all steps; left out of the results.
+    inference_latencies_s: tuple[float, ...] = field(default=(), repr=False)
 
 
 def parse_policy_spec(value: str) -> PolicySpec:
@@ -128,9 +130,13 @@ def summarize_episodes(episodes: list[EpisodeMetrics]) -> dict[str, Any]:
         "termination_reasons": dict(Counter(episode.reason for episode in episodes)),
         "mean_episode_wall_time_s": float(np.mean([episode.wall_time_s for episode in episodes])),
         "mean_control_hz": float(np.mean([episode.control_hz for episode in episodes])),
-        "inference_mean_ms": float(np.mean([episode.inference_mean_ms for episode in episodes])),
-        "inference_p50_ms": float(np.mean([episode.inference_p50_ms for episode in episodes])),
-        "inference_p95_ms": float(np.mean([episode.inference_p95_ms for episode in episodes])),
+        # Pooled over every step of every episode: a mean of per-episode percentiles is not a percentile.
+        **{
+            f"inference_{name}": value
+            for name, value in _latency_summary(
+                [latency for episode in episodes for latency in episode.inference_latencies_s]
+            ).items()
+        },
     }
 
 
@@ -253,6 +259,7 @@ def _start_episode_recording(path: Path, *, label: str, seed: int):
             rrb.Grid(
                 rrb.Spatial2DView(origin="observation/images/front", name="Front camera"),
                 rrb.Spatial2DView(origin="observation/images/wrist", name="Wrist camera"),
+                rrb.Spatial2DView(origin="observation/images/top", name="Top camera"),
                 rrb.TimeSeriesView(origin="observation/state", name="Observation"),
                 rrb.TimeSeriesView(origin="action", name="Action"),
             )
@@ -345,6 +352,7 @@ def _run_episode(
         inference_p50_ms=latency["p50_ms"],
         inference_p95_ms=latency["p95_ms"],
         rrd_path=str(rrd_path) if rrd_path else None,
+        inference_latencies_s=tuple(latencies),
     )
 
 
@@ -453,7 +461,10 @@ def benchmark_policy(spec: PolicySpec, args: argparse.Namespace) -> dict[str, An
             "rollout_peak_gpu_gb": rollout_peak_gpu_gb,
             "benchmark_wall_time_s": benchmark_wall_time_s,
             **summary,
-            "episode_results": [asdict(episode) for episode in episodes],
+            "episode_results": [
+                {key: value for key, value in asdict(episode).items() if key != "inference_latencies_s"}
+                for episode in episodes
+            ],
         }
     finally:
         if ctx is not None:
@@ -563,7 +574,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--episodes", type=int, default=10)
     parser.add_argument("--seed-start", type=int, default=0)
     parser.add_argument("--episode-timeout", type=float, default=20.0)
-    parser.add_argument("--fps", type=int, default=30)
+    parser.add_argument("--fps", type=int, default=DEFAULT_FPS)
     parser.add_argument("--camera-width", type=int, default=640)
     parser.add_argument("--camera-height", type=int, default=480)
     parser.add_argument("--cameras", nargs="+", default=["front", "wrist", "top"])

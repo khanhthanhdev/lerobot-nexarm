@@ -63,7 +63,8 @@ async def remote_operator(ws: WebSocket) -> None:
         with contextlib.suppress(Exception):
             await ws.close(code=4400)
         return
-    reason = host.try_attach(str(hello.get("operator", "operator")))
+    operator, conn = str(hello.get("operator", "operator")), object()
+    reason = host.try_attach(operator, conn)
     if reason is not None:
         await ws.send_json({"type": "refused", "reason": reason})
         await ws.close(code=4423)
@@ -90,7 +91,7 @@ async def remote_operator(ws: WebSocket) -> None:
                     await ws.send_json({"type": "refused", "reason": str(exc)})
                     await ws.close(code=4400)
                     return
-                host.on_action(seq, ticks)
+                host.on_action(seq, ticks, operator, conn)
             elif kind == "bye":
                 return
     except (WebSocketDisconnect, RuntimeError):
@@ -98,4 +99,4 @@ async def remote_operator(ws: WebSocket) -> None:
     finally:
         if sender is not None:
             sender.cancel()
-        host.detach("operator disconnected")
+        host.detach("operator disconnected", conn)

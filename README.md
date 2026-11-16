@@ -36,11 +36,11 @@ For on‑device perception, NexArm integrates a 6 TOPS K230 vision module, allow
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh          # install uv
-git clone https://github.com/Hiwonder-official/lerobot-nexarm.git
+git clone https://github.com/khanhthanhdev/lerobot-nexarm.git
 cd lerobot-nexarm
 uv sync --locked                                          # pinned LeRobot + NexArm plugins
 uv run python examples/nexarm/simulate.py                 # MuJoCo viewer with joint sliders
-uv run python examples/nexarm/pick_place_sim.py --seed 0  # scripted pick-and-place
+uv run python examples/nexarm/pick_place_sim.py --seed 0  # pick-and-place with the viewer sliders
 ```
 
 For data generation, recording, training and tests, install the full profile in [Install](docs/getting-started/install.md). Always run commands through `uv run`.

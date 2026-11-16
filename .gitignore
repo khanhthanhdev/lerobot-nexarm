@@ -167,21 +167,19 @@ outputs/
 
 # Dev folders
 .cache/*
-*.stl
-*.urdf
-*.xml
+# Partial downloads
 *.part
 
 # NexArm simulation source and generated runtime assets. STL files are stored
-# through the repository's existing Git LFS rule in .gitattributes.
+# through the repository's existing Git LFS rule in .gitattributes. Generated STL,
+# URDF and XML land in sim/fusion_export/ (ignored by sim/* below) and the USDs in
+# sim/isaac_lab/usd/; STL, URDF and XML files elsewhere are tracked normally.
 !sim/
 sim/*
 !sim/README.md
-!sim/export_fusion_to_mujoco.py
 !sim/apply_fusion_extract.py
 # sim/fusion_export/ is Fusion export staging (meshes + fusion_extract.json), merged into sim/description/.
 !sim/run_export.py
-!sim/test_sim_models.py
 !sim/exporter/
 !sim/exporter/**
 !sim/isaac_lab/
@@ -195,6 +193,7 @@ sim/*
 !sim/calibration/**
 !sim/mobile_nexarm/
 !sim/mobile_nexarm/**
+# Not a duplicate of __pycache__/ above: the !sim/<dir>/** re-includes un-ignore it.
 sim/**/__pycache__/
 # Built by sim/isaac_lab/build_usd.py; rebuilt after each Fusion export.
 sim/isaac_lab/usd/

@@ -8,15 +8,23 @@ where an option is ``every<frames>`` (call period), ``tau<threshold>`` (Plan-Bin
 ``shift<cm>cm`` (the bottom bowl slides when the middle bowl is lifted) or ``s<seed>`` (training seed).
 A cell without a commit mode is the classic action-queue policy (bsp10 only). Every cell runs the same 50
 seeded episodes, so two cells compare episode by episode: "+a/-b" counts the episodes only the second
-cell succeeded / failed in.
+cell succeeded / failed in, and p is the exact McNemar test on them (the paired statistics of D1 and D1b,
+``../261027-plan-bind-two-step/episode_stats.py``). Two cells with different episode counts stop the script.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import sys
 from pathlib import Path
+
+_STATS_PATH = Path(__file__).resolve().parents[1] / "261027-plan-bind-two-step" / "episode_stats.py"
+_spec = importlib.util.spec_from_file_location("episode_stats", _STATS_PATH)
+assert _spec is not None and _spec.loader is not None
+stats = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(stats)
 
 FPS = 30
 CALL_EVERY = 4  # the default call period: one fine knot span
@@ -65,7 +73,7 @@ def load_cells(eval_dir: Path) -> dict[str, dict]:
             continue
         info = json.loads(info_path.read_text(encoding="utf-8"))
         cell["overall"] = info["overall"]
-        cell["successes"] = [bool(s) for task in info["per_task"] for s in task["metrics"]["successes"]]
+        cell["successes"] = stats.episode_successes(info)
         cells[name] = cell
     return cells
 
@@ -81,13 +89,20 @@ def success(cell: dict | None) -> str:
 
 
 def paired(base: dict | None, other: dict | None) -> str:
-    """Success difference of `other` over `base` in points, with its discordant episodes."""
+    """Success of `other` minus `base` in points, its discordant episodes and the exact McNemar p.
+
+    Raises ValueError when the two cells ran different numbers of episodes.
+    """
     if base is None or other is None:
         return "-"
-    gained = sum(o and not b for b, o in zip(base["successes"], other["successes"], strict=False))
-    lost = sum(b and not o for b, o in zip(base["successes"], other["successes"], strict=False))
-    diff = other["overall"]["pc_success"] - base["overall"]["pc_success"]
-    return f"{diff:+.0f} (+{gained}/-{lost})"
+    if base["successes"] is None or other["successes"] is None:
+        diff = other["overall"]["pc_success"] - base["overall"]["pc_success"]
+        return f"{diff:+.0f} (unpaired)"
+    result = stats.paired_difference(other["successes"], base["successes"])
+    return (
+        f"{result['difference']:+.0f} (+{result['only_a']}/-{result['only_b']}, "
+        f"p {stats.format_p(result['p'])})"
+    )
 
 
 def table(header: list[str], rows: list[list[str]]) -> None:

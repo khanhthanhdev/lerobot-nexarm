@@ -9,7 +9,7 @@ Two session kinds share one wire protocol (JSON over a WebSocket, joints only):
 * ``hosting`` (the **station**, where the follower is): opens the follower, captures its rest pose, and waits
   for one operator. The follower is *parked* at rest until an operator engages; it then follows the
   operator's actions through a soft start and a velocity cap, and parks again when the operator leaves, says
-  bye, or goes silent for a second.
+  bye, or goes silent for a second (an operator that went silent re-engages with its next action).
 * ``remote_teleoperation`` (the **operator**, where the leader is): reads the leader and streams its
   actions, shows the station's joints, and measures the round trip.
 
@@ -101,6 +101,8 @@ class HostingWorker(ArmWorker):
         self.soft_start_s = float(params.get("soft_start_s", SOFT_START_S))
         self._lock = threading.Lock()
         self._operator: str | None = None
+        self._conn: object | None = None  # the attached operator's connection
+        self._resumable: object | None = None  # a connection parked for silence: its next frame re-engages
         self._accepting = True
         self._target: list[float] | None = None
         self._last_frame = 0.0
@@ -115,32 +117,50 @@ class HostingWorker(ArmWorker):
         rest = self._guard.rest if self._guard is not None else None
         return to_action([float(p) for p in rest]) if rest else {}
 
-    def try_attach(self, operator: str) -> str | None:
-        """Claim the station for an operator; returns a refusal reason, or ``None`` when attached."""
+    def try_attach(self, operator: str, conn: object) -> str | None:
+        """Claim the station for an operator on connection ``conn``; returns a refusal reason, or ``None``."""
         with self._lock:
-            if not self._accepting:
-                return "this station is not accepting operators"
-            if self._operator is not None:
-                return f"already driven by {self._operator}"
-            self._operator = operator
-            self._target = None
-            self._engaged_at = self._last_frame = time.monotonic()  # grace: the new operator has not sent yet
-            self._phase = "engaging"
+            return self._attach_locked(operator, conn)
+
+    def _attach_locked(self, operator: str, conn: object) -> str | None:
+        if not self._accepting:
+            return "this station is not accepting operators"
+        if self._operator is not None:
+            return f"already driven by {self._operator}"
+        self._operator, self._conn, self._resumable = operator, conn, None
+        self._target = None
+        self._echo_seq = 0  # each operator counts its frames from 0; the last one's count is not "newer"
+        self._engaged_at = self._last_frame = time.monotonic()  # grace: the new operator has not sent yet
+        self._phase = "engaging"
         return None
 
-    def detach(self, reason: str) -> None:
+    def detach(self, reason: str, conn: object | None = None, resumable: bool = False) -> None:
+        """Park the arm. With ``conn``, only if that connection is the one attached (a closing socket must
+        not drop the operator who took over after it). ``resumable``: the connection may re-engage by sending
+        another frame (a silence timeout); a park from the station or a block is final for that connection."""
         with self._lock:
-            self._operator = None
+            if conn is not None and self._conn is not conn:
+                if self._resumable is conn:
+                    self._resumable = None
+                return
+            self._resumable = self._conn if resumable else None
+            self._operator = self._conn = None
             self._target = None
             if self._phase != "parked":
                 self._phase = "parking"
         logger.info("operator left the station: %s", reason)
 
-    def on_action(self, seq: int, ticks: list[float]) -> None:
+    def on_action(self, seq: int, ticks: list[float], operator: str, conn: object) -> None:
         clamped = clamp_action(to_action(ticks))
         with self._lock:
-            if self._operator is None or seq < self._echo_seq:
-                return  # stale or from nobody: drop it, never queue
+            # Not the driving connection: drop the frame, never queue it. One parked for silence that sends
+            # again re-engages instead, unless someone else took the station meanwhile.
+            if self._conn is not conn and (
+                self._resumable is not conn or self._attach_locked(operator, conn) is not None
+            ):
+                return
+            if seq < self._echo_seq:
+                return  # stale: drop it
             self._target = [clamped[k] for k in JOINT_KEYS]
             self._last_frame = time.monotonic()
             self._echo_seq = seq
@@ -184,11 +204,11 @@ class HostingWorker(ArmWorker):
         while not self._stop.is_set():
             began = time.monotonic()
             with self._lock:
-                operator, target = self._operator, self._target
+                operator, target, conn = self._operator, self._target, self._conn
                 silent = operator is not None and (began - self._last_frame) > self.silence_s
                 engaged_for = began - self._engaged_at
             if silent:
-                self.detach(f"no actions for {self.silence_s:.1f}s")
+                self.detach(f"no actions for {self.silence_s:.1f}s", conn, resumable=True)
                 operator, target = None, None
             if operator is not None and target is not None:
                 factor = min(1.0, 0.2 + 0.8 * engaged_for / max(self.soft_start_s, 1e-6))
@@ -355,6 +375,3 @@ class RemoteOperatorWorker:
                     self._rtt_ms = rtt if self._rtt_ms is None else 0.8 * self._rtt_ms + 0.2 * rtt
                 if len(self._remote_ticks) == len(JOINT_KEYS):
                     self._events.publish("joint_update", joint_update_payload(self._remote_ticks))
-            elif kind == "parked":
-                self._station_phase = "parked"
-                raise RuntimeError(f"the station parked the arm: {message.get('reason', '')}")

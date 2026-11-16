@@ -17,7 +17,7 @@
 NexArm uses a custom CommProtocol over USB serial at 1 Mbps.
 Frame format: [0xFF][0xFF][ID][LEN][CMD][ARGS...][CHECKSUM]
 
-The master ESP32 directly controls HX-30HM servos (leader arm).
+The master ESP32 directly controls the HX-series bus servos (leader arm).
 The slave ESP32 forwards commands through an AT32F421 co-processor (follower arm).
 
 Supported commands:
@@ -118,7 +118,7 @@ def parse_frame(data: bytes) -> tuple[int, int, bytes] | None:
     device_id = data[2]
     length = data[3]
     total = 4 + length
-    if len(data) < total:
+    if length < 2 or len(data) < total:  # a frame carries at least its command and checksum
         return None
     cmd = data[4]
     n = length - 2
@@ -241,6 +241,11 @@ class NexArmMotorsBus:
                 del buf[:idx]
             if len(buf) < 4:
                 return None
+            if buf[2] == 0xFF and buf[3] == 0xFF:
+                # A stray 0xFF before a SYSTEM_ID frame: read as the header, it would give length 255 and wait out
+                # the reply timeout for 259 bytes. No frame is that long, so resync one byte later.
+                del buf[:1]
+                continue
             length = buf[3]
             total = 4 + length
             if len(buf) < total:

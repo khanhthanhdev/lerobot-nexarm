@@ -256,7 +256,9 @@ class SplineRuntime:
             else:
                 self.pending, self.pending_anchor = (swap, chunk), self.frame
         assert self.cmd is not None
-        t = self.frame - self.cmd_anchor
+        t = (
+            self.frame - self.cmd_anchor
+        )  # at most `config.longest_read`, which the config keeps in the window
         action = torch.einsum("n,bnd->bd", self.model.fine_basis[min(t, cfg.bspline_window - 1)], self.cmd)
         self.frame += 1
         return action

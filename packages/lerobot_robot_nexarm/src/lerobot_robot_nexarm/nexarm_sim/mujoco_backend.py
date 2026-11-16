@@ -52,7 +52,7 @@ SIM_DYNAMICS_MODEL = "hx_servo_v2"
 
 # Fastest the servo setpoint may move, in raw ticks per second, in JOINT_NAMES order. Arm joints use the HX servo
 # spec (0.2 s/60 deg = 3413 ticks/s): lag-aligned real demos never saturate them. The real gripper saturates at
-# 129 ticks/frame at 30 fps (3870 ticks/s).
+# 3870 ticks/s (measured as 129 ticks/frame in 30 fps recordings; 193.5 ticks/frame at 20 fps).
 SERVO_MAX_SPEED_TICKS_S: tuple[float, ...] = (3413.0, 3413.0, 3413.0, 3413.0, 3413.0, 3870.0)
 
 # Fastest the servo setpoint speed may change, in raw ticks per second squared, in JOINT_NAMES order (None: no
@@ -153,6 +153,7 @@ class NexArmMujocoBackend:
         self.dr_ranges = DomainRandomizationRanges()
         self.last_domain_params: dict[str, object] = {}
         self._renderer: mujoco.Renderer | None = None
+        self._scratch_data: mujoco.MjData | None = None
         self.step_callback: Callable[[], None] | None = None
 
         self._joint_ids: dict[str, int] = {}
@@ -365,6 +366,8 @@ class NexArmMujocoBackend:
                 "rgb_delta": rgb_delta.tolist() if colored else None,
             }
         params["objects"] = objects
+        if objects:
+            self._recompute_mass_constants()
 
         # 4. Servo dynamics (damping, frictionloss and response time constant)
         joints: dict[str, dict[str, float]] = {}
@@ -462,9 +465,31 @@ class NexArmMujocoBackend:
         self.model.actuator_biasprm[:] = self._nominal_actuator_biasprm
         self.model.geom_friction[:] = self._nominal_geom_friction
         self.model.geom_rgba[:] = self._nominal_geom_rgba
+        mass_changed = not (
+            np.array_equal(self.model.body_mass, self._nominal_body_mass)
+            and np.array_equal(self.model.body_inertia, self._nominal_body_inertia)
+        )
         self.model.body_mass[:] = self._nominal_body_mass
         self.model.body_inertia[:] = self._nominal_body_inertia
+        if mass_changed:
+            self._recompute_mass_constants()
         self._servo_offset[:] = 0.0
+
+    def _recompute_mass_constants(self) -> None:
+        """Recompute the model constants derived from body masses and inertias after changing them.
+
+        ``mj_setConst`` updates the subtree masses, the inverse weights the constraint solver scales by, ``dof_M0``
+        and the mean mass and inertia statistics; it leaves every randomized field alone. It also recomputes the
+        ``<statistic>`` center and extent that the MJCF sets (the extent scales the cameras' clipping planes), so
+        those are restored. It runs on scratch data so the simulation state is untouched.
+        """
+        center = self.model.stat.center.copy()
+        extent = float(self.model.stat.extent)
+        if self._scratch_data is None:
+            self._scratch_data = mujoco.MjData(self.model)
+        mujoco.mj_setConst(self.model, self._scratch_data)
+        self.model.stat.center[:] = center
+        self.model.stat.extent = extent
 
     def reset(self, settle_steps: int = 0, rng: np.random.Generator | None = None) -> None:
         if self.enable_domain_randomization:

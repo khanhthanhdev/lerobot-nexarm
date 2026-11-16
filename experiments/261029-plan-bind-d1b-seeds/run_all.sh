@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Plan-Bind D1b: D1 (stack bowls) repeated with training seeds, more eval episodes and
-# stronger one-step controls, on one or several GPUs. Same data, configs and eval as D1
-# (../261027-plan-bind-two-step); only the statistics change.
+# stronger one-step controls, on one or several GPUs. Same task, stacking order, configs and eval as D1
+# (../261027-plan-bind-two-step), trained on 1000 scripted episodes of that order (D1 used 500): the dataset
+# the reported run trained on.
 #   1. trains bsp10, onestep and planbind with SEEDS training seeds (1000, 1001, ...), plus two controls for
 #      the one-step baseline (seed 1000 only): onestep_k2 (fine knots every 2 frames, so it calls twice as
 #      often) and onestep_long (twice the steps); and onestep_pos with SEEDS seeds, whose UNet input is a
@@ -9,7 +10,10 @@
 #      separates the two-step structure from a position-bearing input (RQ1);
 #   2. after each training, evaluates its last checkpoint at latency 0 (the headline number);
 #   3. when all are trained, evaluates the last checkpoints: latency 0, 200 and 300 ms, latency commit, and
-#      naive swapping at 0 ms.
+#      naive swapping at 0 ms; bsp10 with its own action queue and, as bsp10rt, through the same latency runtime
+#      (--policy.bspline_runtime=true) at 0, 200 and 300 ms;
+#   4. times one inference call of the seed-1000 bsp10, onestep and planbind on the first GPU and on CPU_THREADS
+#      CPU threads (D2's bench_inference.py), for the README's inference-time table.
 #   Only each training's last checkpoint is kept (the others are deleted after step 2), so there is no checkpoint curve.
 # Every stage leaves a .done marker, training resumes from its last checkpoint and finished eval cells are
 # kept, so after a disconnect run the same command again. Run it under tmux; status.sh shows progress.
@@ -19,15 +23,17 @@
 #   experiments/261029-plan-bind-d1b-seeds/run_all.sh smoke    # proves the pipeline
 #   experiments/261029-plan-bind-d1b-seeds/run_all.sh full     # the experiment
 # GPUS="0 1 2" spreads the trainings, then the eval cells, over those GPUs (one worker each; default one GPU).
-# env overrides: SEEDS=3 STEPS=60000 BATCH=32 SAVE_FREQ=10000 NUM_WORKERS=4 N_EVAL=100 EVAL_BATCH=10
-# The dataset is D1's: with HF_DATASET_REPO=<user>/<repo> it is downloaded when missing, otherwise it is
-# generated (500 episodes, about 1 h). HF_REPO=<user>/<repo> uploads each trained policy (then deletes its
-# local checkpoints except the last), the eval cells and results.md to that private repo (full run only).
+# env overrides: SEEDS=3 STEPS=60000 BATCH=32 SAVE_FREQ=10000 NUM_WORKERS=4 N_EVAL=100 EVAL_BATCH=10 CPU_THREADS=4
+# The dataset (one stacking order, 1000 episodes): with HF_DATASET_REPO=<user>/<repo> it is downloaded when
+# missing, otherwise it is generated (twice D1's 500 episodes, so about twice its time). HF_REPO=<user>/<repo>
+# uploads each trained policy (then deletes its local checkpoints except the last), the eval cells, the bench
+# and results.md to that private repo (full run only).
 set -euo pipefail
 
 EXP_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$EXP_DIR/../.." && pwd)"
 D1_DIR="$REPO/experiments/261027-plan-bind-two-step"
+D2_DIR="$REPO/experiments/261028-plan-bind-d2-latency"
 cd "$REPO"
 # shellcheck source=../261027-plan-bind-two-step/common.sh
 source "$D1_DIR/common.sh"
@@ -39,6 +45,7 @@ STACK_ORDER=${STACK_ORDER:-red,blue,black}
 FULL_SEEDS=${SEEDS:-3} FULL_STEPS=${STEPS:-60000} FULL_BATCH=${BATCH:-32} FULL_SAVE_FREQ=${SAVE_FREQ:-10000}
 FULL_NUM_WORKERS=${NUM_WORKERS:-4} FULL_N_EVAL=${N_EVAL:-100}
 FULL_EVAL_BATCH=${EVAL_BATCH:-10}
+CPU_THREADS=${CPU_THREADS:-4}
 
 seeds() { local i; for ((i = 0; i < SEEDS; i++)); do echo $((1000 + i)); done; }
 
@@ -64,13 +71,13 @@ variant_args() {
   esac
 }
 
-# check_data: D1b must train on D1's dataset: one stacking order and $EPISODES episodes.
+# check_data: D1b must train on a single-order dataset of $EPISODES episodes.
 check_data() {
   local counts tasks episodes
   counts=$(uv run python -c "import json, sys; i = json.load(open(sys.argv[1])); print(i.get('total_tasks', 1), i['total_episodes'])" "$DATA/meta/info.json")
   read -r tasks episodes <<< "$counts"
   [ "$tasks" = 1 ] || die "$DATA has $tasks tasks (stacking orders); the policies need one. Set DATA to a single-order dataset"
-  [ "$episodes" = "$EPISODES" ] || die "$DATA has $episodes episodes, D1b expects $EPISODES (D1's dataset). Set DATA to D1's dataset"
+  [ "$episodes" = "$EPISODES" ] || die "$DATA has $episodes episodes, D1b expects $EPISODES. Set DATA to the single-order dataset D1b ran on"
 }
 
 get_data() {
@@ -117,6 +124,7 @@ publish_train() {
 
 publish_eval() {
   hub_upload "$HF_REPO" model "$OUT/eval" eval || return 1
+  hub_upload "$HF_REPO" model "$OUT/bench" bench || return 1
   uv run hf upload "$HF_REPO" "$OUT/results.md" results.md --repo-type=model --private
 }
 
@@ -167,6 +175,12 @@ eval_matrix() {
     path="$OUT/train_$line/checkpoints/last/pretrained_model"
     if [ "$name" = bsp10 ]; then
       eval_cell "bsp10_L0_s$seed" "$path" "$N_EVAL"
+      # bsp10rt: the same checkpoint through the one-step modes' latency runtime (summarize.py reads a bsp10
+      # cell with a commit mode as bsp10rt).
+      for latency in 0 6 9; do
+        eval_cell "bsp10_L${latency}_latency_s$seed" "$path" "$N_EVAL" --policy.bspline_runtime=true \
+          --policy.planbind_latency="$latency" --policy.planbind_commit=latency
+      done
       continue
     fi
     # shellcheck disable=SC2046
@@ -182,6 +196,17 @@ eval_matrix() {
       done
     fi
   done 3< <(job_list)
+}
+
+# bench <tag> [bench_inference.py args...]: times one call of the seed-1000 bsp10, onestep and planbind (batch 1),
+# as D2 does; writes $OUT/bench/<tag>.json.
+bench() {
+  local tag=$1 p args=()
+  shift
+  for p in bsp10 onestep planbind; do
+    args+=(--policy "$p=$OUT/train_${p}_s1000/checkpoints/last/pretrained_model")
+  done
+  uv run python "$D2_DIR/bench_inference.py" "${args[@]}" --out "$OUT/bench/$tag.json" "$@"
 }
 
 # worker <index> <gpu> <workers>: takes the next unclaimed job (the list is slowest first), trains it on its GPU,
@@ -218,7 +243,7 @@ worker() {
 }
 
 run_all() {
-  mkdir -p "$OUT/eval" "$OUT/logs"
+  mkdir -p "$OUT/eval" "$OUT/logs" "$OUT/bench"
   rm -rf "$OUT"/.claim_*  # claims last one launch; finished jobs are skipped by their .done markers
   run_stage data get_data
   local gpus=(${GPUS:-0}) w pids=() failed=0
@@ -229,6 +254,13 @@ run_all() {
   done
   for w in "${pids[@]}"; do wait "$w" || failed=1; done
   [ "$failed" = 0 ] || die "a GPU worker failed; rerun this script to resume"
+  # The bench runs alone, after the evals, so no other job shares the GPU or the CPU cores it times.
+  (
+    export CUDA_VISIBLE_DEVICES=${gpus[0]}
+    run_stage bench_gpu bench gpu --device cuda --n "$BENCH_N" --frames "$BENCH_FRAMES"
+    run_stage bench_cpu bench cpu --device cpu --cpu-threads "$CPU_THREADS" --n "$BENCH_CPU_N" \
+      --frames "$BENCH_FRAMES"
+  )
   uv run python "$EXP_DIR/summarize.py" "$OUT/eval" > "$OUT/results.md"
   if publishing "${HF_REPO:-}"; then publish hub_eval publish_eval; fi
   # Wait for the uploads only: a bare `wait` would also wait for the log tee process substitutions.
@@ -240,15 +272,18 @@ run_all() {
 run_smoke() {
   OUT="$EXP_DIR/outputs/smoke" DATA="$EXP_DIR/outputs/smoke/data"
   EPISODES=4 GEN_WORKERS=2 SEEDS=1 STEPS=200 BATCH=8 SAVE_FREQ=100 NUM_WORKERS=2 N_EVAL=2 EVAL_BATCH=2
+  BENCH_N=10 BENCH_CPU_N=5 BENCH_FRAMES=40
   PUBLISH=0
   run_all
 }
 
 run_full() {
-  # DATA: D1's single-order dataset (red, blue, black; 500 episodes); a six-order dataset makes every policy fail.
-  OUT="$EXP_DIR/outputs/full" DATA="${DATA:-$REPO/outputs/datasets/nexarm_stack_bowls_red_blue_black_500}"
-  EPISODES=500 GEN_WORKERS=8 SEEDS=$FULL_SEEDS STEPS=$FULL_STEPS BATCH=$FULL_BATCH SAVE_FREQ=$FULL_SAVE_FREQ
+  # DATA: the single-order dataset the reported run trained on (red, blue, black; 1000 episodes, Hub
+  # thanhkt/nexarm_stack_bowls_red_blue_black_1k); a six-order dataset makes every policy fail.
+  OUT="$EXP_DIR/outputs/full" DATA="${DATA:-$REPO/outputs/datasets/nexarm_stack_bowls_red_blue_black_1k}"
+  EPISODES=1000 GEN_WORKERS=8 SEEDS=$FULL_SEEDS STEPS=$FULL_STEPS BATCH=$FULL_BATCH SAVE_FREQ=$FULL_SAVE_FREQ
   NUM_WORKERS=$FULL_NUM_WORKERS N_EVAL=$FULL_N_EVAL EVAL_BATCH=$FULL_EVAL_BATCH PUBLISH=1
+  BENCH_N=200 BENCH_CPU_N=50 BENCH_FRAMES=240  # D2's full-run settings
   run_all
 }
 

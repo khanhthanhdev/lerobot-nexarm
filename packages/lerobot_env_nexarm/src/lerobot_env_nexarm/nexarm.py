@@ -24,8 +24,8 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-from lerobot_robot_nexarm.motors.mujoco_mapping import load_joint_mapping
-from lerobot_robot_nexarm.motors.nexarm import JOINT_NAMES
+from lerobot_robot_nexarm.motors.mujoco_mapping import DEFAULT_JOINT_MAPPING_PATH, load_joint_mapping
+from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS, JOINT_NAMES
 from lerobot_robot_nexarm.nexarm_sim.calibration import (
     SimCalibration,
     apply_calibration,
@@ -64,6 +64,9 @@ class _NexArmMujocoEnv(gym.Env):
 
     default_scene_path: Path = DEFAULT_SCENE_PATH
     environment_state_dim: int = 6
+    # Episode duration when no ``episode_length`` is given, in seconds so it holds at any fps
+    # (400 steps at 30 fps, 267 at 20).
+    default_episode_s: float = 400 / 30
     task_description: str = ""
 
     @property
@@ -79,9 +82,10 @@ class _NexArmMujocoEnv(gym.Env):
     _stage_log: Path | None = None
     _stage_episode: dict[str, Any] | None = None
 
+    # __init__ replaces this with a copy whose render_fps is the configured fps.
     metadata = {
         "render_modes": ["rgb_array", "human"],
-        "render_fps": 30,
+        "render_fps": DEFAULT_FPS,
     }
 
     def __init__(
@@ -90,10 +94,10 @@ class _NexArmMujocoEnv(gym.Env):
         model_path: Path | str | None = None,
         obs_type: Literal["pixels_agent_pos", "pixels", "state"] = "pixels_agent_pos",
         render_mode: Literal["rgb_array", "human"] | None = "rgb_array",
-        fps: int = 30,
+        fps: int = DEFAULT_FPS,
         observation_width: int = 640,
         observation_height: int = 480,
-        max_episode_steps: int = 400,
+        episode_length: int | None = None,
         reward_type: Literal["dense", "sparse"] = "dense",
         success_hold_s: float = 0.5,
         control_mode: Literal["raw", "normalized"] = "raw",
@@ -101,7 +105,7 @@ class _NexArmMujocoEnv(gym.Env):
         enable_domain_randomization: bool = False,
         action_delay_steps: int | None = None,
         init_qpos_noise_rad: float = 0.0,
-        joint_mapping_path: Path | str | None = None,
+        joint_mapping_path: Path | str | None = DEFAULT_JOINT_MAPPING_PATH,
         max_speed_ticks_s: Sequence[float] = SERVO_MAX_SPEED_TICKS_S,
         max_accel_ticks_s2: Sequence[float | None] | None = SERVO_MAX_ACCEL_TICKS_S2,
     ) -> None:
@@ -109,11 +113,16 @@ class _NexArmMujocoEnv(gym.Env):
         self.obs_type = obs_type
         self.render_mode = render_mode
         self.fps = fps
+        self.metadata = {**type(self).metadata, "render_fps": fps}
         self.observation_width = observation_width
         self.observation_height = observation_height
-        self.max_episode_steps = max_episode_steps
+        # Steps per episode. Named episode_length, not max_episode_steps, because gym.make keeps that keyword for
+        # its TimeLimit wrapper and never passes it on, so the task timeout would not follow it.
+        self.max_episode_steps = (
+            episode_length if episode_length is not None else round(self.default_episode_s * fps)
+        )
         # lerobot_eval.rollout reads this when gym.make added no TimeLimit wrapper.
-        self._max_episode_steps = max_episode_steps
+        self._max_episode_steps = self.max_episode_steps
         self.reward_type = reward_type
         self.success_hold_s = success_hold_s
         self.control_mode = control_mode
@@ -221,9 +230,6 @@ class _NexArmMujocoEnv(gym.Env):
                             "top": top_img_space,
                         }
                     ),
-                    "pixels/front": front_img_space,
-                    "pixels/wrist": wrist_img_space,
-                    "pixels/top": top_img_space,
                 }
             )
         elif self.obs_type == "pixels":
@@ -236,9 +242,6 @@ class _NexArmMujocoEnv(gym.Env):
                             "top": top_img_space,
                         }
                     ),
-                    "pixels/front": front_img_space,
-                    "pixels/wrist": wrist_img_space,
-                    "pixels/top": top_img_space,
                 }
             )
         elif self.obs_type == "state":
@@ -304,10 +307,8 @@ class _NexArmMujocoEnv(gym.Env):
             front_img = self.backend.render("front")
             wrist_img = self.backend.render("wrist")
             top_img = self.backend.render("top")
+            # LeRobot's preprocess_observation reads the nested dict into observation.images.<camera>.
             obs["pixels"] = {"front": front_img, "wrist": wrist_img, "top": top_img}
-            obs["pixels/front"] = front_img
-            obs["pixels/wrist"] = wrist_img
-            obs["pixels/top"] = top_img
 
         if self.obs_type == "state":
             obs["environment_state"] = self._environment_state().astype(np.float32)
@@ -522,6 +523,7 @@ class NexArmStackBowlsEnv(_NexArmMujocoEnv):
     """
 
     default_scene_path = DEFAULT_STACK_BOWLS_SCENE_PATH
+    default_episode_s = 30.0
     # Bottom, middle and top bowl positions, in the order the instruction names them.
     environment_state_dim = 9
     # Larger than the most the shaping terms can pay over an episode (two bowls, 5 each).
@@ -530,7 +532,6 @@ class NexArmStackBowlsEnv(_NexArmMujocoEnv):
     def __init__(
         self,
         *,
-        max_episode_steps: int = 900,
         position_jitter_m: float = 0.04,
         assist_engage_pos: float = GRIPPER_ASSIST_ENGAGE_POS,
         assist_release_pos: float = REAL_TELEOP_ASSIST_RELEASE_POS,
@@ -557,7 +558,7 @@ class NexArmStackBowlsEnv(_NexArmMujocoEnv):
         self.assist_engage_pos = assist_engage_pos
         self.assist_release_pos = assist_release_pos
         self._last_potential: dict[str, float] | None = None
-        super().__init__(max_episode_steps=max_episode_steps, **kwargs)
+        super().__init__(**kwargs)
         self.task_description = get_task_instruction(*self.sim_task.current_order)
 
     def _make_task(self) -> NexArmStackBowlsTask:

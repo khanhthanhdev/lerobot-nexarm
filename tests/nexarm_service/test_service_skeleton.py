@@ -107,9 +107,27 @@ def test_shutdown_invokes_the_exit_hook(tmp_path):
     app = create_app(tmp_path)
     calls = []
     app.state.request_shutdown = lambda: calls.append(1)
-    with TestClient(app) as c:
+    with TestClient(app, client=("127.0.0.1", 50000)) as c:
         assert c.post(f"{API_PREFIX}/shutdown").status_code == 202
     assert calls == [1]
+
+
+def test_shutdown_is_open_to_a_token_holder_on_the_network_and_closed_to_strangers(tmp_path):
+    calls = []
+    app = create_app(tmp_path / "a", token="tok")
+    app.state.request_shutdown = lambda: calls.append("token")
+    with TestClient(app, client=("100.64.0.9", 50000)) as client:
+        assert client.post(f"{API_PREFIX}/shutdown").status_code == 401
+        assert (
+            client.post(f"{API_PREFIX}/shutdown", headers={"Authorization": "Bearer tok"}).status_code == 202
+        )
+    assert calls == ["token"]
+
+    open_app = create_app(tmp_path / "b")  # no token: only loopback may stop it
+    open_app.state.request_shutdown = lambda: calls.append("open")
+    with TestClient(open_app, client=("100.64.0.9", 50000)) as client:
+        assert client.post(f"{API_PREFIX}/shutdown").status_code == 403
+    assert calls == ["token"]
 
 
 def test_every_event_the_engine_publishes_is_in_the_committed_schema():

@@ -50,12 +50,14 @@ Then run `uv sync` with the same extras. An editable install can put the whole T
 
 ### Option A: Simulation (3-Bowl Stacking Task)
 
-Generate synthetic demonstration episodes using the scripted simulation task with language annotations:
+The published sim dataset `thanhkt/nexarm_stack_bowls_sim_mapped` is the default: 300 episodes at 20 fps with front, wrist and top cameras, one bowl order (red, blue, black) and the standard joint mapping ([Sim training](sim-training.md#the-published-simulation-dataset)). Section 3 trains on it directly from the Hub. Older sim datasets made without the standard mapping or at 30 fps are stale; do not train on them.
+
+To generate your own episodes, for example with all six bowl orders and their prompts (the generators use the standard joint mapping and 20 fps by default):
 
 ```bash
 MUJOCO_GL=egl uv run python examples/nexarm/generate_stack_bowls_dataset.py \
-    --repo-id local/nexarm_stack_bowls \
-    --root outputs/datasets/nexarm_stack_bowls \
+    --repo-id local/nexarm_stack_bowls_mapped \
+    --root outputs/datasets/nexarm_stack_bowls_mapped \
     --episodes 50
 ```
 
@@ -66,7 +68,7 @@ Each episode automatically records:
 - 6-DOF action targets
 - Language instruction for the episode's bowl order, e.g. _"Stack the bowls with red on bottom, blue in middle, and black on top."_
 
-Domain randomization is on by default (`--no-dr` disables it). Generation flags (`--gpus`, `--resume`, `--calibration`, ...) are listed in [the pipeline guide, section 1a](pipeline.md#1a-simulation-scripted-demonstrations).
+Domain randomization is on by default (`--no-dr` disables it); `--order red,blue,black` records the single order of the published dataset. Generation flags (`--gpus`, `--resume`, `--calibration`, ...) are listed in [the pipeline guide, section 1a](pipeline.md#1a-simulation-scripted-demonstrations).
 
 ### Option B: Real Hardware Demonstration Recording
 
@@ -86,7 +88,7 @@ TurboVLA trains through LeRobot's trainer with the policy plugin (`--policy.type
 
 ```bash
 uv run lerobot-train --policy.type=turbovla \
-    --dataset.repo_id=local/nexarm_stack_bowls --dataset.root=outputs/datasets/nexarm_stack_bowls \
+    --dataset.repo_id=thanhkt/nexarm_stack_bowls_sim_mapped \
     --policy.device=cuda --policy.push_to_hub=false \
     --policy.chunk_size=16 --policy.optimizer_lr=5e-5 --policy.optimizer_vision_lr=5e-5 \
     --policy.vision_compute_precision=bf16_autocast --policy.interaction_compute_precision=bf16_autocast \
@@ -95,7 +97,7 @@ uv run lerobot-train --policy.type=turbovla \
     --output_dir=outputs/train/nexarm_turbovla
 ```
 
-`scripts/nexarm/train_turbovla_single_gpu.sh` runs the same command. For several GPUs, use `scripts/nexarm/train_turbovla_multi_gpu.sh` or `uv run accelerate launch --multi_gpu --num_processes=<N> -m lerobot.scripts.lerobot_train <same flags>`. To train on real data, pass the real dataset instead, for example `--dataset.repo_id=thanhkt/nexarm_stack_bowls_top --dataset.root=$HOME/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_top`. `--policy.freeze_vision=true` trains only the interaction layers and the action head. `--policy.camera_keys` sets the views and their order; by default the model uses every camera of the dataset. A legacy 2-camera dataset such as `thanhkt/nexarm_stack_bowls` gives a 2-view checkpoint, which runs on the real robot without the `top` camera. The mapping of the former script's flags is in [Server training](server-training.md#3-training-on-the-server).
+For a dataset you generated, pass `--dataset.repo_id=local/nexarm_stack_bowls_mapped --dataset.root=outputs/datasets/nexarm_stack_bowls_mapped` instead. `scripts/nexarm/train_turbovla_single_gpu.sh` runs the same command (for the published dataset with `REPO_ID=thanhkt/nexarm_stack_bowls_sim_mapped` and its cache folder as the root; see [Server training](server-training.md#3-training-on-the-server)). For several GPUs, use `scripts/nexarm/train_turbovla_multi_gpu.sh` or `uv run accelerate launch --multi_gpu --num_processes=<N> -m lerobot.scripts.lerobot_train <same flags>`. To train on real data, pass the real dataset instead, for example `--dataset.repo_id=thanhkt/nexarm_stack_bowls_top_20fps --dataset.root=$HOME/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_top_20fps`. `--policy.freeze_vision=true` trains only the interaction layers and the action head. `--policy.camera_keys` sets the views and their order; by default the model uses every camera of the dataset. A legacy 2-camera dataset such as `thanhkt/nexarm_stack_bowls` gives a 2-view checkpoint, which runs on the real robot without the `top` camera. The mapping of the former script's flags is in [Server training](server-training.md#3-training-on-the-server).
 
 `--dataset.root` must be the folder that contains `meta/info.json`, the recorded `data/` and any referenced `videos/`. If startup reports missing local metadata, locate the actual dataset root:
 
@@ -123,10 +125,10 @@ Every LeRobot command takes the checkpoint folder as `--policy.path`. The policy
 ```bash
 MUJOCO_GL=egl uv run lerobot-eval \
     --policy.path=outputs/train/nexarm_turbovla/checkpoints/last/pretrained_model_ema \
-    --env.type=nexarm --env.task=NexArmStackBowls-v0 --eval.n_episodes=20
+    --env.type=nexarm --env.task=NexArmStackBowls-v0 --env.stack_order=red,blue,black --eval.n_episodes=20
 ```
 
-In the stack-bowls scene the environment gives each episode the prompt of its sampled bowl order, so no task needs to be passed. Up to 10 episode videos are saved under `--output_dir`.
+In the stack-bowls scene the environment gives each episode the prompt of its bowl order, so no task needs to be passed. `--env.stack_order=red,blue,black` keeps the one order of the published sim dataset; drop it for a checkpoint trained on all six orders. Up to 10 episode videos are saved under `--output_dir`.
 
 ### On Physical Hardware:
 

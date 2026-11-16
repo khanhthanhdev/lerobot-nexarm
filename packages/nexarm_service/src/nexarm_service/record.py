@@ -30,6 +30,7 @@ from lerobot.utils.feature_utils import build_dataset_frame, combine_feature_dic
 from lerobot.utils.robot_utils import precise_sleep
 from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS
 from nexarm_service.arm_worker import JOINT_PUBLISH_EVERY, ArmWorker, joint_update_payload
+from nexarm_service.dataset_store import valid_repo_id
 from nexarm_service.events import EventHub
 from nexarm_service.profiles import RobotProfile
 from nexarm_service.safety import clamp_action
@@ -48,8 +49,10 @@ class RecordingWorker(ArmWorker):
         events: EventHub,
         datasets_root: Path,
         params: dict[str, Any],
+        session_id: str,
     ) -> None:
         super().__init__(profile, hardware, events)
+        self._session_id = session_id
         if not params.get("repo_id") or not params.get("task"):
             raise ValueError("recording needs params.repo_id and params.task")
         if not profile.cameras:
@@ -64,6 +67,8 @@ class RecordingWorker(ArmWorker):
             video=bool(params.get("video", True)),
             push_to_hub=False,
         )
+        if not valid_repo_id(self._cfg.repo_id):
+            raise ValueError(f"{self._cfg.repo_id!r} is not a valid dataset name (expected owner/name)")
         if self._cfg.repo_id.split("/", 1)[-1].startswith("eval_"):
             raise ValueError("dataset names starting with 'eval_' are reserved for policy evaluation")
         self._resume = bool(params.get("resume", False))
@@ -77,7 +82,6 @@ class RecordingWorker(ArmWorker):
         self._dataset: LeRobotDataset | None = None
         self._encoding: VideoEncodingManager | None = None
         self._processors = make_default_processors()
-        self._lock = threading.Lock()
         self._flags = {"exit_early": False, "rerecord": False, "finish": False}
         self._paused = threading.Event()
         self._phase = "preparing"
@@ -193,16 +197,30 @@ class RecordingWorker(ArmWorker):
                     self._flags["rerecord"] = False
                     continue
                 return
+            if self._frames == 0:
+                # Ended before its first frame (Finish or Exit early right away): nothing to save, and
+                # save_episode() refuses an empty episode.
+                if self._flags["finish"]:
+                    break
+                continue
             self._phase = "saving"
             dataset.save_episode()
             self._episodes_recorded += 1
             self._events.publish(
-                "session_changed", {"state": "running", "episodes_recorded": self._episodes_recorded}
+                "session_changed",
+                {
+                    "id": self._session_id,
+                    "kind": "recording",
+                    "state": "running",
+                    "episodes_recorded": self._episodes_recorded,
+                },
             )
             if self._flags["finish"] or self._episodes_recorded >= self._cfg.num_episodes:
                 break
             self._phase = "resetting"
             self._episode(record=False, duration=self._cfg.reset_time_s)
+            if self._flags["finish"]:
+                break
         self._phase = "finished"
 
     def _episode(self, record: bool, duration: float) -> str:
@@ -222,7 +240,7 @@ class RecordingWorker(ArmWorker):
                 return "stopped"
             if self._flags["rerecord"] and record:
                 return "rerecord"
-            if self._flags["exit_early"] or (self._flags["finish"] and record):
+            if self._flags["exit_early"] or self._flags["finish"]:
                 self._flags["exit_early"] = False
                 return "exit_early"
 

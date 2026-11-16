@@ -7,7 +7,9 @@
 # there), then runs it from that folder in the MuJoCo stack-bowls env
 # (`--target sim`, lerobot-nexarm-eval: success rate and per-stage rates) or on the real follower
 # (`--target real`, examples/nexarm/rollout.py). Every flag the script does not know is passed on to
-# that command, for example `--eval.n_episodes=50` in sim or `--follower-port COM19 --no-top-cam` on the arm.
+# that command, for example `--eval.n_episodes=50` in sim or `--follower-port COM19 --no-top-cam` on the arm
+# (`--strategy sentry --repo-id <user>/rollout_<name>` there records the rollout; `--model-repo` picks the model).
+# Each preset runs at the fps of its training data (30 for the published ones); --fps or --env.fps overrides it.
 #
 # Usage:
 #   uv run python examples/nexarm/infer_hub_policy.py planbind --download-only   # fetch weights, run later
@@ -32,6 +34,8 @@ from pathlib import Path
 
 from huggingface_hub import HfApi, snapshot_download
 
+from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS
+
 STACK_BOWLS_TASK = "NexArmStackBowls-v0"
 POLICY_CONFIG = "pretrained_model/config.json"
 MODELS_DIR = Path("outputs/models/stack_bowls")
@@ -45,17 +49,22 @@ class Preset:
     turbovla_checkpoint: str | None = None
     # Bowl order of a single-order training set; the sim env then gives every episode that order's prompt.
     stack_order: str | None = None
+    # Rate of the training data, which the policy must run at. The presets predate the switch to 20 fps.
+    fps: int = DEFAULT_FPS
 
 
 PRESETS = {
     "turbovla": Preset(
-        "thanhkt/nexarm_stack_bowls_turbovla", turbovla_checkpoint="final_ema_pytorch_model.pt"
+        "thanhkt/nexarm_stack_bowls_turbovla", turbovla_checkpoint="final_ema_pytorch_model.pt", fps=30
     ),
-    "bspline": Preset("thanhkt/bspline-nexarm-stack-bowls-single-order", stack_order="red,blue,black"),
+    "bspline": Preset(
+        "thanhkt/bspline-nexarm-stack-bowls-single-order", stack_order="red,blue,black", fps=30
+    ),
     "planbind": Preset(
         "thanhkt/plan-bind-d1",
         subfolder="train_planbind/checkpoints/060000/pretrained_model",
         stack_order="red,blue,black",
+        fps=30,
     ),
 }
 
@@ -69,7 +78,8 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     parser.add_argument(
         "--target", choices=["sim", "real"], default="sim", help="MuJoCo eval or the real arm"
     )
-    parser.add_argument("--repo-id", help="Another Hub repo with the same kind of model")
+    # Not --repo-id: on the arm that flag goes to rollout.py as the dataset to record into.
+    parser.add_argument("--model-repo", help="Another Hub repo with the same kind of model")
     parser.add_argument(
         "--subfolder", help="Policy folder inside the repo, e.g. a run or step of plan-bind-d1"
     )
@@ -98,10 +108,11 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
 def resolve(args: argparse.Namespace) -> Preset:
     preset = PRESETS[args.policy]
     return Preset(
-        repo_id=args.repo_id or preset.repo_id,
+        repo_id=args.model_repo or preset.repo_id,
         subfolder=preset.subfolder if args.subfolder is None else args.subfolder.strip("/"),
         turbovla_checkpoint=args.checkpoint_file or preset.turbovla_checkpoint,
         stack_order=args.stack_order or preset.stack_order,
+        fps=preset.fps,
     )
 
 
@@ -116,7 +127,7 @@ def list_policies(repo_id: str, revision: str | None) -> list[str]:
 
 def model_name(args: argparse.Namespace, preset: Preset) -> str:
     """Folder name under --models-dir: the preset name, or a name for the repo and checkpoint chosen."""
-    if args.repo_id is None and args.subfolder is None and args.checkpoint_file is None:
+    if args.model_repo is None and args.subfolder is None and args.checkpoint_file is None:
         return args.policy
     source = f"{preset.repo_id}/{preset.subfolder or preset.turbovla_checkpoint or 'root'}"
     return f"{args.policy}--" + re.sub(r"[^\w.-]+", "_", source).strip("_")
@@ -166,7 +177,10 @@ def convert_turbovla(preset: Preset, revision: str | None, staging: Path, folder
 def command(args: argparse.Namespace, preset: Preset, policy_path: Path, extra: list[str]) -> list[str]:
     if args.target == "real":
         rollout = Path(__file__).with_name("rollout.py")
-        return [sys.executable, str(rollout), "--policy-path", str(policy_path), *extra]
+        cmd = [sys.executable, str(rollout), "--policy-path", str(policy_path)]
+        if not any(arg.startswith("--fps") for arg in extra):
+            cmd.append(f"--fps={preset.fps}")
+        return cmd + extra
     output_dir = args.output_dir or Path("outputs/eval") / f"hub_{args.policy}"
     cmd = [
         sys.executable,
@@ -179,6 +193,8 @@ def command(args: argparse.Namespace, preset: Preset, policy_path: Path, extra: 
         "--eval.batch_size=1",
         f"--output_dir={output_dir}",
     ]
+    if not any(arg.startswith("--env.fps") for arg in extra):
+        cmd.append(f"--env.fps={preset.fps}")
     if preset.stack_order:
         cmd.append(f"--env.stack_order={preset.stack_order}")
     if not any(arg.startswith("--policy.device") for arg in extra):

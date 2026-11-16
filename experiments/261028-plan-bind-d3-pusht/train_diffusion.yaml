@@ -4,6 +4,8 @@
 # the output dir, seed, steps, batch size and workers on the command line; the values here are the defaults.
 dataset:
   repo_id: lerobot/pusht
+  # The v3.0 tag LeRobot resolves when no revision is set, as in the run (data identical to main 7628202a).
+  revision: b1c3ecbae7f244acc039a3dbc255a00dad1372b9
 
 policy:
   type: diffusion

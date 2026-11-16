@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from lerobot.robots.config import RobotConfig
+from lerobot_robot_nexarm.motors.mujoco_mapping import DEFAULT_JOINT_MAPPING_PATH
+from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS
 
 from .mujoco_backend import SERVO_MAX_ACCEL_TICKS_S2, SERVO_MAX_SPEED_TICKS_S
 
@@ -27,7 +29,8 @@ class NexArmSimConfig(RobotConfig):
     """Configuration for the MuJoCo-backed NexArm follower."""
 
     model_path: Path = Path("sim/description/mjcf/scene.xml")
-    fps: int = 30
+    # Control rate, the real rig's; a calibration_path must have been fitted at this rate.
+    fps: int = DEFAULT_FPS
     camera_width: int = 640
     camera_height: int = 480
     camera_names: tuple[str, ...] = ("front", "wrist", "top")
@@ -36,8 +39,9 @@ class NexArmSimConfig(RobotConfig):
     action_delay_steps: int | None = None
     enable_domain_randomization: bool = False
     calibration_path: Path | None = None
-    # Real-to-sim joint sign and offset from tools/nexarm/probe_joint_mapping.py; None is the identity.
-    joint_mapping_path: Path | None = None
+    # Real-to-sim joint sign and offset from tools/nexarm/probe_joint_mapping.py. Defaults to the standard
+    # mapping measured on the real follower; None (--robot.joint_mapping_path=null) is the identity.
+    joint_mapping_path: Path | None = DEFAULT_JOINT_MAPPING_PATH
     # Servo setpoint limits in raw ticks, in JOINT_NAMES order. Arm speeds are the HX spec (the real demos never
     # saturate an arm joint); the gripper speed is the real saturated speed. The acceleration cap (None per joint
     # or for all: no cap) keeps the stiff arm's jerk from shaking objects out of a friction grasp.

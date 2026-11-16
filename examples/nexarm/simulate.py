@@ -18,6 +18,7 @@ from pathlib import Path
 import mujoco.viewer
 
 from lerobot.utils.robot_utils import precise_sleep
+from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS
 from lerobot_robot_nexarm.nexarm_sim import NexArmSim, NexArmSimConfig
 from lerobot_teleoperator_nexarm import NexArmLeader, NexArmLeaderConfig
 
@@ -26,7 +27,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Control the NexArm MuJoCo simulation")
     parser.add_argument("--model", type=Path, default=Path("sim/description/mjcf/scene.xml"))
     parser.add_argument("--leader-port", help="Optional NexArm leader serial port")
-    parser.add_argument("--fps", type=int, default=30)
+    parser.add_argument("--fps", type=int, default=DEFAULT_FPS)
     return parser.parse_args()
 
 

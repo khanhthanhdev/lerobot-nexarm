@@ -71,14 +71,14 @@ def test_nexarm_env_obs_types(obs_type):
     if obs_type == "pixels_agent_pos":
         assert "agent_pos" in obs
         assert obs["agent_pos"].shape == (6,)
-        assert "pixels/front" in obs
-        assert obs["pixels/front"].shape == (120, 160, 3)
-        assert "pixels/wrist" in obs
-        assert obs["pixels/wrist"].shape == (120, 160, 3)
+        # Each camera once, nested as LeRobot's preprocess_observation reads it.
+        assert set(obs) == {"agent_pos", "pixels"}
+        assert set(obs["pixels"]) == {"front", "wrist", "top"}
+        assert obs["pixels"]["front"].shape == (120, 160, 3)
+        assert obs["pixels"]["wrist"].shape == (120, 160, 3)
     elif obs_type == "pixels":
-        assert "pixels/front" in obs
-        assert "pixels/wrist" in obs
-        assert "agent_pos" not in obs
+        assert set(obs) == {"pixels"}
+        assert set(obs["pixels"]) == {"front", "wrist", "top"}
     elif obs_type == "state":
         assert "agent_pos" in obs
         assert "environment_state" in obs
@@ -179,7 +179,7 @@ def test_nexarm_env_lerobot_factory():
 
 @pytest.mark.parametrize(
     ("task", "episode_length", "expected"),
-    [("NexArmPickPlace-v0", None, 400), ("NexArmStackBowls-v0", None, 900), ("NexArmStackBowls-v0", 50, 50)],
+    [("NexArmPickPlace-v0", None, 267), ("NexArmStackBowls-v0", None, 600), ("NexArmStackBowls-v0", 50, 50)],
 )
 def test_nexarm_env_exposes_max_episode_steps_to_lerobot_eval(task, episode_length, expected):
     """lerobot-eval reads `_max_episode_steps` through the vector env, with or without --env.episode_length."""
@@ -243,12 +243,12 @@ def test_nexarm_env_config_forwards_calibration_and_domain_randomization():
 
 
 def test_nexarm_env_applies_calibration_latency_and_domain_randomization(tmp_path):
-    from lerobot_robot_nexarm.motors.nexarm import JOINT_NAMES
+    from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS, JOINT_NAMES
     from lerobot_robot_nexarm.nexarm_sim import SimCalibration
     from lerobot_robot_nexarm.nexarm_sim.mujoco_backend import HOME_POSITIONS
 
     path = tmp_path / "calibration.json"
-    SimCalibration(action_delay_steps=2, fps=30).save(path)
+    SimCalibration(action_delay_steps=2, fps=DEFAULT_FPS).save(path)
     env = gym.make(
         "NexArmPickPlace-v0",
         obs_type="state",
@@ -478,11 +478,42 @@ def test_nexarm_env_initial_pose_noise_is_seeded_and_bounded():
 
 
 def test_nexarm_env_config_takes_the_task_episode_length():
-    assert "max_episode_steps" not in NexArmEnv().gym_kwargs
-    assert NexArmEnv(episode_length=50).gym_kwargs["max_episode_steps"] == 50
+    assert "episode_length" not in NexArmEnv().gym_kwargs
     assert NexArmEnv(init_qpos_noise_rad=0.02).gym_kwargs["init_qpos_noise_rad"] == 0.02
     env = gym.make("NexArmStackBowls-v0", **NexArmEnv(obs_type="state").gym_kwargs)
-    assert env.unwrapped.max_episode_steps == 900
+    # The task durations hold at any fps: 30 s for stack-bowls.
+    assert env.unwrapped.max_episode_steps == 600
+    assert env.unwrapped.sim_task.timeout_s == pytest.approx(30.0)
+    env.close()
+    env = gym.make("NexArmPickPlace-v0", obs_type="state", fps=30)
+    assert env.unwrapped.max_episode_steps == 400
+    env.close()
+
+
+@pytest.mark.parametrize("task", ["NexArmPickPlace-v0", "NexArmStackBowls-v0"])
+def test_nexarm_env_config_episode_length_reaches_the_env(task):
+    """--env.episode_length sets the env's own length and task timeout, not only gym's TimeLimit wrapper."""
+    cfg = NexArmEnv(task=task, obs_type="state", episode_length=1200)
+    env = gym.make(task, **cfg.gym_kwargs)
+    try:
+        assert env.unwrapped.max_episode_steps == 1200
+        assert env.unwrapped._max_episode_steps == 1200
+        assert env.unwrapped.sim_task.timeout_s == pytest.approx(1200 / cfg.fps)
+    finally:
+        env.close()
+
+
+def test_nexarm_env_runs_at_the_rig_fps_and_renders_at_the_configured_fps():
+    from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS
+
+    assert NexArmEnv().fps == DEFAULT_FPS
+    env = gym.make("NexArmPickPlace-v0", obs_type="state")
+    assert env.unwrapped.fps == env.unwrapped.backend.fps == DEFAULT_FPS
+    assert env.unwrapped.metadata["render_fps"] == DEFAULT_FPS
+    env.close()
+    env = gym.make("NexArmPickPlace-v0", obs_type="state", fps=15)
+    assert env.unwrapped.metadata["render_fps"] == 15
+    assert type(env.unwrapped).metadata["render_fps"] == DEFAULT_FPS  # an instance copy, not the class's
     env.close()
 
 
@@ -736,3 +767,22 @@ def test_lerobot_eval_reports_stack_bowls_success_and_stage_rates():
     assert overall["pc_nested_middle"] == 100.0 and overall["pc_released_top"] == 100.0
     stages = info["per_task"][0]["metrics"]["stages"]
     assert stages == [{**dict.fromkeys(stages[0], True), "picked_middle": False, "picked_top": False}]
+
+
+def test_nexarm_env_features_and_features_map_agree():
+    """Every feature has a policy key, and every features_map entry names a feature of some obs_type."""
+    from lerobot.envs.utils import env_to_policy_features
+
+    used = set()
+    for obs_type in ("pixels_agent_pos", "pixels", "state"):
+        cfg = NexArmEnv(obs_type=obs_type)
+        assert set(cfg.features) <= set(cfg.features_map)
+        used |= set(cfg.features)
+    assert used == set(NexArmEnv().features_map)
+    assert set(env_to_policy_features(NexArmEnv())) == {
+        "action",
+        "observation.state",
+        "observation.images.front",
+        "observation.images.wrist",
+        "observation.images.top",
+    }

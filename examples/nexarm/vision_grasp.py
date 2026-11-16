@@ -1,20 +1,21 @@
 #!/usr/bin/env python
 
-"""Autonomous 3D Visual Affordance and Grasping Planner for NexArm.
+"""Scripted pick-and-place for NexArm with a red-object detector on the front camera.
 
-Combines computer vision (color/contour object affordance detection and 2D-to-3D
-coordinate projection) with C-accelerated inverse kinematics to plan and execute
-an autonomous pick-and-place manipulation trajectory.
+Detects the red object's pixel centroid in the front camera image (HSV colour segmentation) and prints it,
+then runs a Cartesian pick-and-place trajectory through inverse kinematics. There is no 2D-to-3D projection:
+the grasp and place points come from the simulated task's known cube and target positions, not from the
+detection. On the real arm that would mean a fixed, hard-coded point, so ``--robot real`` only checks the
+camera and the detector and plans the trajectory (``--dry-run``); it never moves the arm.
 
 Usage:
-    # 1. Run visual grasping in simulation
+    # 1. Run the pick-and-place in simulation
     uv run python examples/nexarm/vision_grasp.py --robot sim
 
-    # 2. Run visual grasping on real robot with front camera
-    uv run python examples/nexarm/vision_grasp.py --robot real --port /dev/ttyUSB1 --cam-index 0
+    # 2. Check the real front camera and the detector; the arm does not move
+    uv run python examples/nexarm/vision_grasp.py --robot real --dry-run --front-cam /dev/video0
 
-    # 3. Dry-run test (headless validation)
-    uv run python examples/nexarm/vision_grasp.py --robot sim --dry-run
+Only --front-cam and --front-fourcc of the shared camera flags are used.
 """
 
 from __future__ import annotations
@@ -26,26 +27,65 @@ import time
 import cv2
 import numpy as np
 
+from lerobot_robot_nexarm.camera_config import (
+    CAMERA_FPS,
+    DEFAULT_HEIGHT,
+    DEFAULT_WIDTH,
+    add_camera_args,
+    opencv_camera_dict,
+)
 from lerobot_robot_nexarm.motors import NexArmKinematicsDynamics
 from lerobot_robot_nexarm.motors.kinematics_dynamics import HOME_POSITIONS, JOINT_NAMES
-from lerobot_robot_nexarm.motors.nexarm import GRIPPER_CLOSED_POS, GRIPPER_OPEN_POS
+from lerobot_robot_nexarm.motors.mujoco_mapping import DEFAULT_JOINT_MAPPING_PATH, load_joint_mapping
+from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS, GRIPPER_CLOSED_POS, GRIPPER_OPEN_POS
 from lerobot_robot_nexarm.nexarm_sim import NexArmPickPlaceTask, NexArmSim, NexArmSimConfig
 
 OPEN_GRIPPER = float(GRIPPER_OPEN_POS)
 CLOSED_GRIPPER = float(GRIPPER_CLOSED_POS)
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="NexArm Autonomous 3D Visual Grasping")
+REAL_NEEDS_DRY_RUN = (
+    "--robot real needs --dry-run: nothing turns the detected pixel into a 3D grasp point yet, so the real "
+    "arm would go to a fixed, hard-coded point instead of the object. --dry-run checks the front camera and "
+    "the detector and plans the trajectory without moving the arm."
+)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="NexArm scripted pick-and-place with red-object detection")
     parser.add_argument("--robot", choices=["sim", "real"], default="sim", help="Target robot")
-    parser.add_argument("--port", default="/dev/ttyUSB1", help="Serial port for real follower")
-    parser.add_argument("--cam-index", type=int, default=0, help="Camera index for real front camera")
-    parser.add_argument("--fps", type=int, default=30)
+    parser.add_argument(
+        "--follower-port",
+        "--port",
+        dest="follower_port",
+        default="/dev/ttyUSB1",
+        help="Real follower serial port (unused for now: --robot real never connects the arm)",
+    )
+    add_camera_args(parser)
+    parser.add_argument("--fps", type=int, default=DEFAULT_FPS, help="Control rate (default: %(default)s)")
     parser.add_argument("--seed", type=int, default=42, help="Scene seed")
     parser.add_argument(
-        "--dry-run", action="store_true", help="Execute 1 automated trial and exit (for testing)"
+        "--dry-run",
+        action="store_true",
+        help="With --robot real: check the camera and plan, never move the arm (required). In sim the trial runs.",
     )
-    return parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.robot == "real" and not args.dry_run:
+        parser.error(REAL_NEEDS_DRY_RUN)
+    return args
+
+
+def capture_front_bgr(args: argparse.Namespace):
+    """One BGR frame from the real front camera, opened as the recording scripts open it."""
+    from lerobot.cameras.opencv import OpenCVCamera, OpenCVCameraConfig
+
+    config = opencv_camera_dict(args.front_cam, CAMERA_FPS, DEFAULT_WIDTH, DEFAULT_HEIGHT, args.front_fourcc)
+    camera = OpenCVCamera(OpenCVCameraConfig(**{k: v for k, v in config.items() if k != "type"}))
+    camera.connect()
+    try:
+        return cv2.cvtColor(camera.read(), cv2.COLOR_RGB2BGR)
+    finally:
+        camera.disconnect()
 
 
 def detect_red_object_centroid(bgr_image: np.ndarray) -> tuple[int, int] | None:
@@ -92,13 +132,14 @@ def main() -> int:
     args = parse_args()
 
     print("\n" + "=" * 65)
-    print("      NEXARM AUTONOMOUS 3D VISUAL AFFORDANCE & GRASP PLANNER      ")
+    print("      NEXARM SCRIPTED PICK-AND-PLACE WITH RED-OBJECT DETECTION      ")
     print("=" * 65)
 
     # 1. Initialize Kinematics & Dynamics
-    kd = NexArmKinematicsDynamics()
+    # The standard mapping the sim uses, so raw targets reach the same pose on the sim and the real arm.
+    kd = NexArmKinematicsDynamics(joint_mapping=load_joint_mapping(DEFAULT_JOINT_MAPPING_PATH))
 
-    # 2. Connect Robot
+    # 2. Connect the simulated robot; on the real arm this is a dry run that never connects it
     robot = None
     task = None
     if args.robot == "sim":
@@ -107,44 +148,33 @@ def main() -> int:
         robot.connect()
         task = NexArmPickPlaceTask(robot.backend)
         task.reset(seed=args.seed, settle_steps=20)
-    else:
-        from lerobot_robot_nexarm.nexarm_follower import NexArmFollower, NexArmFollowerConfig
-
-        config = NexArmFollowerConfig(port=args.port, id="vision_grasp_demo")
-        robot = NexArmFollower(config)
-        robot.connect()
 
     try:
-        # 3. Vision Sensing & Affordance Detection
-        print("[1/5] Capturing front camera image for object affordance...")
-        if args.robot == "sim":
-            front_rgb = robot.backend.render("front")
-            front_bgr = cv2.cvtColor(front_rgb, cv2.COLOR_RGB2BGR)
-        else:
-            cap = cv2.VideoCapture(args.cam_index)
-            ret, front_bgr = cap.read()
-            cap.release()
-            if not ret or front_bgr is None:
-                raise RuntimeError(f"Failed to capture frame from camera index {args.cam_index}")
+        # 3. Detect the red object in the front camera image
+        print("[1/5] Capturing the front camera image...")
+        front_bgr = (
+            cv2.cvtColor(robot.backend.render("front"), cv2.COLOR_RGB2BGR)
+            if robot is not None
+            else capture_front_bgr(args)
+        )
 
         centroid = detect_red_object_centroid(front_bgr)
         if centroid is not None:
-            print(f"      Target detected at 2D pixel coordinates: u={centroid[0]}, v={centroid[1]}")
+            print(f"      Red object detected at pixel u={centroid[0]}, v={centroid[1]}")
         else:
-            print(
-                "      Object detection via color segmentation yielded low confidence; using calibrated scene priors."
-            )
-
-        # Determine 3D target coordinates
+            print("      No red object detected.")
+        # The pixel is not projected to 3D: the grasp uses the scene's known positions.
         if task is not None:
             cube_3d = task.cube_position
             target_zone_3d = task.target_position
+            source = "simulated task state"
         else:
             cube_3d = np.array([0.0, -0.24, 0.01])
             target_zone_3d = np.array([-0.09, -0.24, 0.002])
+            source = "fixed nominal scene, not the detection"
 
         print(
-            f"      3D Target Coordinates: X={cube_3d[0]:.3f} m, Y={cube_3d[1]:.3f} m, Z={cube_3d[2]:.3f} m"
+            f"      Grasp target ({source}): X={cube_3d[0]:.3f} m, Y={cube_3d[1]:.3f} m, Z={cube_3d[2]:.3f} m"
         )
 
         # 4. Synthesize Cartesian Pick-and-Place Stages
@@ -166,16 +196,21 @@ def main() -> int:
             ("Retract to Transit", pre_place_pos, OPEN_GRIPPER, 25),
         ]
 
-        # 5. Trajectory Execution
-        print("[3/5] Executing planned trajectory via inverse kinematics...")
+        # 5. Trajectory Execution (planning only on the real arm)
+        print(
+            "[3/5] Executing planned trajectory via inverse kinematics..."
+            if robot is not None
+            else "[3/5] Planning the trajectory via inverse kinematics (dry run: nothing is sent to the arm)..."
+        )
         current_q = {f"{name}.pos": HOME_POSITIONS[name] for name in JOINT_NAMES}
         current_q["gripper.pos"] = OPEN_GRIPPER
 
         fk_init = kd.forward_kinematics(current_q)
         cur_cart_pos = fk_init["position"]
+        unsolved = 0
 
         for stage_name, target_stage_pos, gripper_cmd, step_count in stages:
-            print(f"      -> Executing stage: {stage_name} ({step_count} steps)")
+            print(f"      -> Stage: {stage_name} ({step_count} steps)")
             waypoints = interpolate_cartesian_trajectory(cur_cart_pos, target_stage_pos, step_count)
 
             for wp in waypoints:
@@ -183,13 +218,13 @@ def main() -> int:
                 if ik_sol is not None:
                     for name in JOINT_NAMES[:-1]:
                         current_q[f"{name}.pos"] = ik_sol[name]
+                else:
+                    unsolved += 1
                 current_q["gripper.pos"] = gripper_cmd
 
-                robot.send_action(current_q)
-                if args.robot == "sim":
+                if robot is not None:
+                    robot.send_action(current_q)
                     time.sleep(1.0 / (args.fps * 2))  # Speed up simulation step
-                else:
-                    time.sleep(1.0 / args.fps)
 
             cur_cart_pos = target_stage_pos
 
@@ -200,9 +235,10 @@ def main() -> int:
             print(f"      Task Completion Status: Success={status.success}, Reason={status.reason}")
             print(f"      Placed inside target:   {status.is_inside_target}")
         else:
-            print("      Physical sequence completed.")
+            total = sum(stage[3] for stage in stages)
+            print(f"      Dry run: {total - unsolved}/{total} waypoints solved; the arm was not moved.")
 
-        print("[5/5] Visual Grasping routine finished successfully!\n")
+        print("[5/5] Done.\n")
 
     finally:
         if robot is not None and robot.is_connected:

@@ -9,6 +9,7 @@ control loop starts, every command is clamped to the soft limits by the subclass
 follower back to rest before torque is cut.
 """
 
+import contextlib
 import logging
 import threading
 from typing import Any
@@ -28,6 +29,23 @@ def joint_update_payload(positions: dict[str, float]) -> dict[str, Any]:
     # Gripper ticks are not an angle, so radians cover the five arm joints only.
     radians = {name: raw_to_radians(ticks[name]) for name in JOINT_NAMES[:5]}
     return {"ticks": ticks, "radians": radians}
+
+
+def _release_partial(device: Any) -> None:
+    """Close what a failed ``connect()`` left open.
+
+    A follower whose camera failed to open reports ``is_connected`` false while its serial port is still
+    open, and its ``disconnect()`` refuses to run, so the cameras that did open and the bus are closed here.
+    """
+    for camera in getattr(device, "cameras", {}).values():
+        if getattr(camera, "is_connected", False):
+            with contextlib.suppress(Exception):
+                camera.disconnect()
+    bus = getattr(device, "bus", None)
+    if bus is not None and bus.is_connected:
+        with contextlib.suppress(Exception):
+            bus.exit_lerobot_mode()
+        bus.disconnect()
 
 
 class FollowerGuard:
@@ -103,9 +121,10 @@ class ArmWorker:
             if self.needs_leader:
                 self._leader = self._hardware.make_leader(self._profile)
             self._follower.connect(calibrate=False)
+            # The follower is torqued from here on, so the guard must exist before anything else can fail.
+            self._guard = FollowerGuard(self._follower)
             if self._leader is not None:
                 self._leader.connect(calibrate=False)
-            self._guard = FollowerGuard(self._follower)
             self._guard.engage()
             self._ready()
         except Exception:
@@ -141,11 +160,15 @@ class ArmWorker:
             self._guard.release()
             self.error = self.error or self._guard.error
         for device in (self._follower, self._leader):
-            if device is not None and device.is_connected:
-                try:
+            if device is None:
+                continue
+            try:
+                if device.is_connected:
                     device.disconnect()
-                except Exception as exc:
-                    logger.error("disconnect failed: %s", exc)
+                else:
+                    _release_partial(device)
+            except Exception as exc:
+                logger.error("disconnect failed: %s", exc)
 
     def _finalize_quietly(self) -> None:
         try:

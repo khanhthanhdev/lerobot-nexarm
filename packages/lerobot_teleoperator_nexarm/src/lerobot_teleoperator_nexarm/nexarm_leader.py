@@ -139,6 +139,9 @@ class NexArmLeader(Teleoperator):
 
     @check_if_not_connected
     def disconnect(self) -> None:
+        # A leader torqued for DAgger (enable_torque) would otherwise keep holding against the operator.
+        with contextlib.suppress(Exception):
+            self.bus.set_torque(False)
         with contextlib.suppress(Exception):
             self.bus.exit_lerobot_mode()
         self.bus.disconnect()

@@ -31,7 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
-from lerobot_robot_nexarm.motors.mujoco_mapping import IDENTITY_MAPPING, JointMapping, load_joint_mapping
+from lerobot_robot_nexarm.motors.mujoco_mapping import DEFAULT_JOINT_MAPPING_PATH, load_joint_mapping
 from lerobot_robot_nexarm.motors.nexarm import JOINT_NAMES
 from lerobot_robot_nexarm.nexarm_sim import SimCalibration
 from lerobot_robot_nexarm.nexarm_sim.calibration import MIN_SPREAD
@@ -58,14 +58,17 @@ class Episode:
 class Simulator:
     """MuJoCo backend that can be re-parameterized and replayed cheaply."""
 
-    def __init__(self, model_path: Path, fps: int, joint_mapping: JointMapping = IDENTITY_MAPPING) -> None:
+    def __init__(
+        self, model_path: Path, fps: int, joint_mapping_path: Path | None = DEFAULT_JOINT_MAPPING_PATH
+    ) -> None:
+        # Same default as the sim and the dataset generators; None is the identity mapping.
         self.backend = NexArmMujocoBackend(
             model_path=model_path,
             fps=fps,
             camera_width=64,
             camera_height=48,
             camera_names=(),
-            joint_mapping=joint_mapping,
+            joint_mapping=load_joint_mapping(joint_mapping_path),
         )
 
     def configure(self, calibration: SimCalibration) -> None:
@@ -133,7 +136,7 @@ def fit_dynamics(
     joints: Sequence[str],
     params: Sequence[str] = PARAMS,
 ) -> None:
-    """Per-joint coordinate descent over the ``params`` scales (damping / frictionloss, optionally kp)."""
+    """Per-joint coordinate descent over the ``params`` scales (``PARAMS``, the time constant, by default)."""
     for half_range, step in SWEEPS:
         exponents = np.arange(-half_range, half_range + 1e-9, step)
         for name in joints:
@@ -257,8 +260,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--joint-mapping",
         type=Path,
-        default=None,
-        help="Real-to-sim joint mapping JSON from probe_joint_mapping.py; the identity mapping without it",
+        default=DEFAULT_JOINT_MAPPING_PATH,
+        help="Real-to-sim joint mapping JSON from probe_joint_mapping.py (default: the standard mapping, %(default)s)",
     )
     parser.add_argument("--fps", type=int, default=None, help="Defaults to the dataset fps")
     parser.add_argument("--episodes", type=int, default=20)
@@ -313,10 +316,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     fps = args.fps
     if fps is None:
-        from lerobot.datasets.lerobot_dataset import LeRobotDataset
+        from lerobot.datasets import LeRobotDatasetMetadata
 
-        fps = int(LeRobotDataset(args.repo_id, root=args.root).fps)
-    sim = Simulator(resolve_model_path(args.model), fps, load_joint_mapping(args.joint_mapping))
+        fps = int(LeRobotDatasetMetadata(args.repo_id, root=args.root).fps)
+    sim = Simulator(resolve_model_path(args.model), fps, args.joint_mapping)
     print(f"Fitting on {len(fit_episodes)} episode(s), holdout {len(holdout)}, fps {fps}")
 
     before = SimCalibration()

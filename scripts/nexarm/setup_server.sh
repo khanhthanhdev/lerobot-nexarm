@@ -2,7 +2,14 @@
 # One-step server setup for TurboVLA on NexArm.
 # Run on fresh GPU machine (Ubuntu/Debian)
 
-set -e
+set -euo pipefail
+repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$repo"
+
+if [ "$(nvidia-smi -L 2>/dev/null | grep -c '^GPU ' || true)" -lt 1 ]; then
+    echo "No NVIDIA GPU found (nvidia-smi -L lists none); install the NVIDIA driver first." >&2
+    exit 1
+fi
 
 echo "=== [1/4] Installing / Updating uv package manager ==="
 if ! command -v uv &> /dev/null; then

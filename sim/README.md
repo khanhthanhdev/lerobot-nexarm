@@ -24,19 +24,19 @@ The shortest complete workflow is:
 
 ## What is ready
 
-| Capability                                        | Status          | Notes                                                                             |
-| ------------------------------------------------- | --------------- | --------------------------------------------------------------------------------- |
-| MuJoCo viewer and actuator sliders                | Ready           | Six controls: five arm joints and the gripper.                                    |
-| Physical NexArm leader to simulated follower      | Ready           | The leader uses the Hiwonder firmware and USB protocol.                           |
-| LeRobot `Robot` interface                         | Ready           | `--robot.type=nexarm_sim`; reports `robot_type="nexarm_follower"`.                |
-| Front, wrist and top RGB cameras                  | Ready           | All three render at 640 x 480 by default.                                         |
-| Object contact and grasping                       | Ready           | The scene contains a free red cube and jaw collision bodies.                      |
-| LeRobot record, replay, and rollout               | Ready           | Uses the same six action/state feature names as the physical follower.            |
-| Seeded pick/place reset and success detection     | Ready           | `NexArmPickPlaceTask` checks grasp, release, stable placement, drop, and timeout. |
-| Gymnasium reward environments                     | Ready           | `NexArmPickPlace-v0` and `NexArmStackBowls-v0` (`--env.type=nexarm`).             |
-| Hiwonder follower firmware in the simulation loop | Not implemented | MuJoCo replaces the follower firmware and servo controller.                       |
-| Calibrated HX-30HM motor dynamics                 | Approximate     | Position gains and friction are stable defaults, not an identified motor model.   |
-| Isaac Sim model and stack-bowls task              | Ready           | Mirrored from the MJCF; not run on Isaac yet. See `isaac_lab/README.md`.          |
+| Capability                                        | Status          | Notes                                                                                                         |
+| ------------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------- |
+| MuJoCo viewer and actuator sliders                | Ready           | Six controls: five arm joints and the gripper.                                                                |
+| Physical NexArm leader to simulated follower      | Ready           | The leader uses the Hiwonder firmware and USB protocol.                                                       |
+| LeRobot `Robot` interface                         | Ready           | `--robot.type=nexarm_sim`; reports `robot_type="nexarm_follower"`.                                            |
+| Front, wrist and top RGB cameras                  | Ready           | All three render at 640 x 480 by default.                                                                     |
+| Object contact and grasping                       | Ready           | The scene contains a free red cube and jaw collision bodies.                                                  |
+| LeRobot record, replay, and rollout               | Ready           | Uses the same six action/state feature names as the physical follower.                                        |
+| Seeded pick/place reset and success detection     | Ready           | `NexArmPickPlaceTask` checks grasp, release, stable placement, drop, and timeout.                             |
+| Gymnasium reward environments                     | Ready           | `NexArmPickPlace-v0` and `NexArmStackBowls-v0` (`--env.type=nexarm`).                                         |
+| Hiwonder follower firmware in the simulation loop | Not implemented | MuJoCo replaces the follower firmware and servo controller.                                                   |
+| HX servo dynamics (`hx_servo_v2`)                 | Fitted          | Torque, speed, acceleration and stiffness are fitted to real demos; deadband and backlash are not identified. |
+| Isaac Sim model and stack-bowls task              | Ready           | Mirrored from the MJCF; not run on Isaac yet. See `isaac_lab/README.md`.                                      |
 
 ## Controller and firmware boundary
 
@@ -48,7 +48,7 @@ LeRobot action (raw servo positions)
   -> USB CommProtocol
   -> CMD 68/96/97/98
   -> follower ESP32 and AT32
-  -> HX-30HM servos
+  -> HX-series bus servos
 ```
 
 The simulated follower follows a different path:
@@ -72,9 +72,10 @@ The sim stands in for the servos with a model fitted to the HX specs and the rea
 (`thanhkt/nexarm_stack_bowls`). Its name, `SIM_DYNAMICS_MODEL` in `mujoco_backend.py`, is recorded in sim
 calibrations and dataset reports.
 
-- **Joints** (`nexarm.xml` classes `hx65hm`, `hx30hm`, `hx12h`): damping is stall torque ÷ no-load speed, and
-  armature and frictionloss are the STS3215 priors from MuJoCo Menagerie's SO-101. `forcerange` is the stall
-  torque.
+- **Joints** (`nexarm.xml` classes `hx65hm`, `hx30hm`, `hx12h`): damping is stall torque ÷ no-load speed
+  (5.51 rad/s, 0.19 s/60°, on joints 1–4; 5.24 rad/s, 0.2 s/60°, on the HX-12H wrist roll), and armature
+  and frictionloss are the STS3215 priors from MuJoCo Menagerie's SO-101. `forcerange` is the stall torque.
+  The servo of each joint is listed in [`hardware/README.md`](../hardware/README.md#servo-per-joint).
 - **Actuators:** `kp=998.22`, a stiff hold like the real arm's 0–2 tick steady error. `kv` per joint sets
   `(kv + damping) / kp` to the time constant that best replays the real demos (0.028–0.061 s). Scaling `kp`
   or damping (`scale_joint_dynamics`, calibrations, domain randomization) recomputes `kv`, so the time
@@ -82,7 +83,8 @@ calibrations and dataset reports.
 - **Gripper:** the HX-12H converts through its 10.15 mm pinion to 116 N. Its damping comes from the real
   saturated speed (3870 ticks/s), and the jaw pads use a direct contact stiffness.
 - **Setpoint:** `set_action` sets a target, and each physics substep moves the actuator setpoint toward it.
-  - Speed: at most `max_speed_ticks_s` (3413 ticks/s for the arm, the HX spec; 3870 for the gripper).
+  - Speed: at most `max_speed_ticks_s` (3413 ticks/s for the arm, the 0.2 s/60° = 5.24 rad/s HX spec;
+    3870 for the gripper).
   - Acceleration: at most `max_accel_ticks_s2` (40k ticks/s² on the arm, none on the gripper). Without the
     cap, the stiff arm's jerk shakes the cube out of the scripted grasp (pick-place 0/20).
 
@@ -157,9 +159,9 @@ Every model loads from one tree, with no symlinks, from any working directory:
 
 The model declares a 2 ms physics timestep. The simulator rounds that to a whole
 number of physics steps per control frame and then shrinks the timestep so the
-frame is covered exactly: at the default 30 Hz control rate each action advances
-17 steps of 1/510 s (about 1.96 ms), so simulated time per frame equals the
-1/fps timestamp stored in datasets.
+frame is covered exactly: at the default 20 Hz control rate each action advances
+25 steps of exactly 2 ms (at 30 Hz it would be 17 steps of 1/510 s, about 1.96 ms),
+so simulated time per frame equals the 1/fps timestamp stored in datasets.
 
 `nexarm_mount` recenters the Fusion assembly around the base axis and provides
 one transform for placing the complete robot in a larger scene. Arm joints use
@@ -180,8 +182,9 @@ The simulated robot exposes the same LeRobot keys as the physical follower:
 | `wrist_roll.pos`    | `joint_5_link_4_to_link_5` |    0-4095 |  -3.141593 to 3.141593 rad |        0-4095 |
 | `gripper.pos`       | `right_jaw_slide_joint`    | 1195-2833 |              0 to 0.0255 m |     1195-2833 |
 
-Arm joints use the HX-30HM servo constant (4096 ticks per revolution around the
-2048 center), the same scale as the physical follower. The MuJoCo joint range
+Arm joints use the HX-series bus servo constant (4096 ticks per revolution around the
+2048 center; the servo model of each joint is listed in
+[`hardware/README.md`](../hardware/README.md#servo-per-joint)), the same scale as the physical follower. The MuJoCo joint range
 only clamps, like a hard stop, so raw values outside "Reachable raw" saturate:
 
 ```text
@@ -203,7 +206,7 @@ actuator `ctrlrange`, so kinematics-only models work too. Datasets and
 calibrations produced with the earlier per-joint linear stretch over
 `ctrlrange` encode different angles and must be regenerated.
 
-The five arm joints reset to raw position `2048` (0 rad). The gripper resets to
+The five arm joints reset to raw position `2048` (0 rad plus the joint mapping's offset, see below). The gripper resets to
 `2833`, the closed position. An equality constraint moves the left jaw in the opposite direction,
 giving 51 mm of total additional jaw travel.
 
@@ -213,20 +216,28 @@ improving manipulation physics, so jaw motion is represented by the two linear
 slides only.
 
 The tick scale matches the servo, and the joints are assumed to be
-direct-drive. Without a measured mapping the formula above applies with no sign
-or offset, so raw `2048` lands on the exported CAD pose. The CAD zero is the
-real follower's Home pose: an L with the upper-arm tube vertical and the forearm
-and gripper horizontal, pointing forward, with the jaws closed (mapping version
-`servo_4096_v2`; `v1` data used an earlier CAD zero with the arm bent differently
-and must be regenerated). The servo signs and small zero errors still differ per
-arm, so before sim-to-real work, measure each joint's sign and zero offset on the
-real follower with `tools/nexarm/probe_joint_mapping.py`, as described in
-[Calibration, Step 0](../docs/guides/calibration.md#step-0-before-you-start).
-Its JSON changes the arm mapping to
-`qpos = sign * (raw - 2048) * 2*pi / 4096 + offset_rad`; the same page lists
-every flag that takes it. Each mapping gets its own version, so calibrations and
-datasets made under a different mapping are refused instead of mixed. No
-measured mapping is committed yet.
+direct-drive. The CAD zero is the real follower's Home pose: an L with the
+upper-arm tube vertical and the forearm and gripper horizontal, pointing forward,
+with the jaws closed (`servo_4096_v2`; `v1` data used an earlier CAD zero with the
+arm bent differently and must be regenerated). The servo signs and small zero
+errors of a real arm differ from the CAD, so the sim applies a measured joint
+mapping on top of the formula above:
+`qpos = sign * (raw - 2048) * 2*pi / 4096 + offset_rad` per arm joint.
+
+The standard mapping, [`calibration/joint_mapping.json`](calibration/joint_mapping.json),
+was measured on the owner's follower with `tools/nexarm/probe_joint_mapping.py`
+(version `servo_4096_v2+probe-607a0f442b09`). It is the default of the sim robot
+(`--robot.joint_mapping_path`), the gym env (`--env.joint_mapping_path`), both
+dataset generators (`--joint-mapping`), `tools/nexarm/calibrate_sim.py` and
+`SimCalibration`, and the published sim dataset
+`thanhkt/nexarm_stack_bowls_sim_mapped` was generated with it. So raw `2048` lands
+on the CAD pose plus that file's offsets, not on the CAD pose itself. Re-measure
+the mapping only for another arm or after re-assembly, then pass your file to
+those flags, as described in
+[Calibration, Step 0](../docs/guides/calibration.md#step-0-before-you-start). Each
+mapping gets its own version, so calibrations and datasets made under a
+different mapping (including the identity mapping, `servo_4096_v2`, of the earlier
+sim datasets) are refused instead of mixed.
 
 ## 1. Install
 
@@ -263,7 +274,7 @@ bodies can contact it.
 You can load a different scene explicitly:
 
 ```bash
-uv run python examples/nexarm/simulate.py --model sim/description/mjcf/scene.xml --fps 30
+uv run python examples/nexarm/simulate.py --model sim/description/mjcf/scene.xml --fps 20
 ```
 
 For the repeatable single-arm test, use:
@@ -287,13 +298,13 @@ uv run lerobot-find-port
 Linux example:
 
 ```bash
-uv run python examples/nexarm/simulate.py --leader-port /dev/ttyUSB0 --fps 30
+uv run python examples/nexarm/simulate.py --leader-port /dev/ttyUSB0 --fps 20
 ```
 
 Windows example:
 
 ```powershell
-uv run python examples/nexarm/simulate.py --leader-port COM18 --fps 30
+uv run python examples/nexarm/simulate.py --leader-port COM18 --fps 20
 ```
 
 This command opens the MuJoCo viewer, reads the physical leader through the
@@ -309,7 +320,7 @@ uv run lerobot-teleoperate \
   --robot.type=nexarm_sim \
   --robot.id=nexarm_sim \
   --robot.model_path=sim/description/mjcf/scene.xml \
-  --robot.fps=30 \
+  --robot.fps=20 \
   --teleop.type=nexarm_leader \
   --teleop.id=nexarm_leader \
   --teleop.port=/dev/ttyUSB0 \
@@ -336,7 +347,7 @@ MUJOCO_GL=egl uv run python examples/nexarm/generate_sim_dataset.py \
 ```
 
 Each accepted episode contains the six raw NexArm state values, the six raw
-NexArm actions, and 640 x 480 `front`, `wrist` and `top` camera videos at 30 FPS,
+NexArm actions, and 640 x 480 `front`, `wrist` and `top` camera videos at 20 FPS,
 with `robot_type="nexarm_follower"` like a real recording. Seeds randomize the
 cube and target poses, failed IK or manipulation attempts are discarded, and the
 command exits nonzero if it cannot produce the requested accepted episode count.
@@ -347,9 +358,14 @@ the same scene; `generation_episodes.jsonl` logs one line per attempt.
 Domain randomization, calibration, held-out splits, multi-GPU workers and
 `--resume` are described in
 [the pipeline guide, section 1a](../docs/guides/pipeline.md#1a-simulation-scripted-demonstrations);
-`generate_stack_bowls_dataset.py` accepts the same options. Datasets and
-calibrations made before the servo-constant joint mapping above encode
-different angles and must be regenerated.
+`generate_stack_bowls_dataset.py` accepts the same options. Both generators
+use the standard joint mapping by default. Datasets and calibrations made under
+another mapping (before the servo-constant formula, or with the identity
+mapping before the standard one became the default) encode different angles
+and must be regenerated. For stack bowls, the published dataset
+`thanhkt/nexarm_stack_bowls_sim_mapped` (300 episodes, 20 fps) is the one to
+train on; see
+[Sim training](../docs/guides/sim-training.md#the-published-simulation-dataset).
 
 Use a small image-backed dataset to verify a new machine before committing to
 full-resolution video rendering:
@@ -381,7 +397,7 @@ uv run python examples/nexarm/record_collection.py \
   --robot.type=nexarm_sim \
   --robot.id=nexarm_sim \
   --robot.model_path=sim/description/mjcf/scene.xml \
-  --robot.fps=30 \
+  --robot.fps=20 \
   --teleop.type=nexarm_leader \
   --teleop.id=nexarm_leader \
   --teleop.port=/dev/ttyUSB0 \
@@ -502,7 +518,7 @@ uv run lerobot-nexarm-rollout \
   --robot.type=nexarm_sim \
   --robot.id=nexarm_sim \
   --robot.model_path=sim/description/mjcf/scene.xml \
-  --robot.fps=30 \
+  --robot.fps=20 \
   --task="Pick up the red cube" \
   --duration=60 \
   --display_data=true \
@@ -526,7 +542,7 @@ uv run lerobot-rollout \
   --robot.type=nexarm_sim \
   --robot.id=nexarm_sim \
   --robot.model_path=sim/description/mjcf/scene.xml \
-  --robot.fps=30 \
+  --robot.fps=20 \
   --dataset.repo_id=YOUR_HF_USERNAME/eval_nexarm_sim \
   --dataset.root=outputs/datasets/eval_nexarm_sim \
   --dataset.single_task="Pick up the red cube" \
@@ -660,7 +676,7 @@ The tests verify:
 Run the style check for the simulation implementation:
 
 ```bash
-uv run --locked --extra dev ruff check packages/lerobot_robot_nexarm/src/lerobot_robot_nexarm/nexarm_sim examples/nexarm/simulate.py tests/robots/test_nexarm_sim.py sim/export_fusion_to_mujoco.py
+uv run --locked --extra dev ruff check packages/lerobot_robot_nexarm/src/lerobot_robot_nexarm/nexarm_sim examples/nexarm/simulate.py tests/robots/test_nexarm_sim.py
 ```
 
 ## 13. Troubleshooting
@@ -676,8 +692,8 @@ control sliders.
 for overlapping primitive collision bodies, invalid inertias, excessive gains,
 or a collision shape intersecting the floor at the reset pose.
 
-**A camera is reported missing:** The default `camera_names` are `front` and
-`wrist`. Both must exist in the loaded MJCF, or pass a different configured
+**A camera is reported missing:** The default `camera_names` are `front`,
+`wrist` and `top`. All must exist in the loaded MJCF, or pass a different configured
 camera list.
 
 **The leader times out:** Confirm the correct serial port, 1 Mbps support,
@@ -696,13 +712,9 @@ use record or rollout without launching `examples/nexarm/simulate.py`.
 
 1. Confirm on hardware that the physical follower's raw zero and direction
    match the simulation for all six joints (especially `shoulder_lift`).
-   `calibrate_sim.py` already fits latency and per-joint gain, damping and
-   friction from real recordings (see `docs/guides/calibration.md`).
+   `calibrate_sim.py` already fits latency and the per-joint time constant (gain with
+   `--fit-kp`, damping and friction with `--fit-friction`) from real recordings (see `docs/guides/calibration.md`).
 2. Identify servo deadband and backlash. The servo model above covers torque, speed, acceleration and
    stiffness; `motion_speed` caps nothing on the real arm, so it is not modelled.
 3. Add sensor noise and physical friction measurements; control delay, camera
    alignment and visual/dynamics/object randomization already exist.
-4. Implement a Gymnasium environment with deterministic reset, cube
-   randomization, reward, termination, and success metrics.
-5. Add automatic episode resets so large simulation datasets do not require
-   manual object placement.

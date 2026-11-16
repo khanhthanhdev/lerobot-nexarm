@@ -131,6 +131,38 @@ def test_xacro_generated_urdf_loads_in_mujoco():
         os.chdir(orig_cwd)
 
 
+def test_xacro_attach_cam_mount_flag():
+    import xacro
+
+    xacro_path = DESCRIPTION_DIR / "urdf" / "nexarm.urdf.xacro"
+    without = xacro.process_file(str(xacro_path), mappings={"attach_cam_mount": "false"}).toxml()
+    with_mount = xacro.process_file(str(xacro_path), mappings={"attach_cam_mount": "true"}).toxml()
+    assert "cam_mount" not in without
+    assert "cam_mount" in with_mount
+
+
+# Symmetric about raw 2048 (servo Home); the jaw slide stroke is 25.5 mm per jaw (51 mm aperture).
+EXPECTED_JOINT_RANGES = {
+    "joint_1_base_to_link_1": (-2.356194, 2.356194),  # +-135 deg
+    "joint_2_link_1_to_link_2": (-2.094395, 2.094395),  # +-120 deg
+    "joint_3_link_2_to_link_3": (-2.356194, 2.356194),  # +-135 deg
+    "joint_4_link_3_to_link_4": (-1.745329, 1.745329),  # +-100 deg
+    "joint_5_link_4_to_link_5": (-3.141593, 3.141593),  # +-180 deg
+    "right_jaw_slide_joint": (0.0, 0.0255),
+}
+
+
+def test_mjcf_joint_ranges_and_wrist_roll_axis():
+    model = mujoco.MjModel.from_xml_path(str(MJCF_DIR / "nexarm.xml"))
+    for name, expected in EXPECTED_JOINT_RANGES.items():
+        joint = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+        assert joint >= 0, name
+        np.testing.assert_allclose(model.jnt_range[joint], expected, atol=1e-5, err_msg=name)
+    # The wrist roll is coaxial with the forearm (along -Y), not tilted.
+    axis = model.jnt_axis[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "joint_5_link_4_to_link_5")]
+    np.testing.assert_allclose(axis, [0.0, -1.0, 0.0], atol=1e-3)
+
+
 def test_urdf_loads_in_rerun_tree():
     try:
         import rerun as rr

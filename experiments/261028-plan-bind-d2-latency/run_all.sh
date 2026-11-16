@@ -130,8 +130,11 @@ runtime_cell() {
   local p=$1 latency=$2 commit=$3 suffix=$4 seed=$5 extra=()
   shift 5
   [ "$p" = bsp10 ] && extra+=(--policy.bspline_runtime=true)
-  if [ $((latency + 4)) -ge 64 ]; then
-    echo "warning: skip $p at latency $latency: above the 64-frame window" >&2
+  # A running chunk is read up to 2 * latency + call period - 2 frames after its call (call period - 1 at
+  # latency 0); the config refuses a read past the 64-frame window. The call period is 4 here: the cells
+  # with a longer one run at latency 0.
+  if [ $((latency > 0 ? 2 * latency + 4 - 2 : 4 - 1)) -ge 64 ]; then
+    echo "warning: skip $p at latency $latency: its chunks would be read past the 64-frame window" >&2
     return
   fi
   eval_cell "${p}_L${latency}_${commit}${suffix}" "$(ckpt "$p" "$seed")" "${extra[@]}" \

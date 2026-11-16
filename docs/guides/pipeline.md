@@ -18,16 +18,18 @@ Install: use the full NexArm profile from [Install, Dependency profiles](../gett
 
 ### Record rate
 
-The real arm records, teleoperates and rolls out at **20 fps** by default (`--fps`, `--dataset.fps`, `fps:` in the YAML configs), while the cameras keep capturing at 30 fps and each step takes the newest frame. 20 fps is the highest rate at which every step gets a fresh image from all three cameras: the icSpring wrist camera delivers at most about 22.6 fps (a limit of the camera itself, not of USB or exposure), and the D435i colour stream has no 20 fps mode (only 6, 15, 30 and 60). A dataset has one fps, so 20 fps sessions cannot be merged into a 30 fps root such as `thanhkt/nexarm_stack_bowls_top`, and a policy runs at the fps of its training data: pass `--fps 30` to roll out a policy trained on 30 fps data. Sim datasets keep their own `--fps` (default 30).
+The real arm records, teleoperates and rolls out at **20 fps** by default (`--fps`, `--dataset.fps`, `fps:` in the YAML configs), while the cameras keep capturing at 30 fps and each step takes the newest frame. 20 fps is the highest rate at which every step gets a fresh image from all three cameras: the icSpring wrist camera delivers at most about 22.6 fps (a limit of the camera itself, not of USB or exposure), and the D435i colour stream has no 20 fps mode (only 6, 15, 30 and 60). The simulation uses the same rate: the sim robot (`--robot.fps`), the gym env (`--env.fps`), the dataset generators and `lerobot-nexarm-sim-benchmark` all default to 20 fps. A dataset has one fps, so 20 fps sessions cannot be merged into a 30 fps root such as the earlier `thanhkt/nexarm_stack_bowls_top`, and a policy runs at the fps of its training data ([Rollout, Control rate](rollout.md#control-rate)).
 
 ## 1. Data collection
 
 ### 1a. Simulation (scripted demonstrations)
 
+For stack bowls you need not generate anything: train on the published sim dataset `thanhkt/nexarm_stack_bowls_sim_mapped` (300 episodes, 20 fps, three cameras, one bowl order red, blue, black, generated with the standard joint mapping; [Sim training, The published simulation dataset](sim-training.md#the-published-simulation-dataset)). Do not use older sim datasets made without the standard mapping or at 30 fps. Generate your own data for pick and place, for other bowl orders, or with your own sim calibration:
+
 ```bash
 MUJOCO_GL=egl uv run python examples/nexarm/generate_stack_bowls_dataset.py \
-    --repo-id local/nexarm_stack_bowls \
-    --root outputs/datasets/nexarm_stack_bowls \
+    --repo-id local/nexarm_stack_bowls_mapped \
+    --root outputs/datasets/nexarm_stack_bowls_mapped \
     --episodes 50
 ```
 
@@ -35,14 +37,15 @@ MUJOCO_GL=egl uv run python examples/nexarm/generate_stack_bowls_dataset.py \
 - Domain randomization (visual, dynamics, and every bowl's friction and mass; bowl colours stay fixed because the prompt names them) is on by default; `--no-dr` disables it.
 - Episodes cycle through the six stacking orders by seed, and the layout is independent of the order, so only the prompt tells a policy which bowl goes where: a policy that ignores it succeeds at most one time in six. `--order red,blue,black` (bottom,middle,top) records one order with one prompt instead; evaluate such a policy with `--env.stack_order=red,blue,black`, or the env keeps cycling the six orders.
 - `--gpus 0,1` takes comma-separated GPU ids for EGL rendering; `--workers` defaults to one per id. `--split eval` writes a held-out set (seeds start at 1000000). `--calibration PATH` and `--action-delay-steps N` apply a sim calibration (see [Calibration](calibration.md)). Other flags: `--seed-start`, `--max-attempts`, `--no-video`.
+- The generators use the standard joint mapping `sim/calibration/joint_mapping.json` and 20 fps by default, so their data matches the published dataset and can be merged with it. `--joint-mapping PATH` takes a mapping re-measured for another arm ([Calibration, Step 0](calibration.md#step-0-before-you-start)); data made with it does not mix with the published dataset.
 - A fresh run on an existing `--root` is an error. `--resume` appends to it (also with `--workers`/`--gpus`), continuing after the last logged seed; it requires `generation_episodes.jsonl` and a `generation_report.json` whose `joint_mapping` matches the current mapping, and refuses to resume otherwise.
-- Datasets generated before the servo-constant joint mapping (`rad = (raw - 2048) * 2π / 4096`) are stale and are refused by `--resume` (their report has no `joint_mapping`): regenerate them.
+- Datasets generated under another mapping are stale: those made before the standard mapping became the default (identity mapping, `joint_mapping: servo_4096_v2`) and those made before the servo-constant formula `rad = (raw - 2048) * 2π / 4096` (no `joint_mapping`). `--resume` refuses them; regenerate them in a new `--root`.
 - Sim datasets record `robot_type="nexarm_follower"`, the same as real datasets. Provenance is in `<root>/generation_report.json` and `<root>/generation_episodes.jsonl`.
 
 ```bash
 # Append 100 new episodes without deleting existing data
 MUJOCO_GL=egl uv run python examples/nexarm/generate_stack_bowls_dataset.py \
-    --root outputs/datasets/nexarm_stack_bowls \
+    --root outputs/datasets/nexarm_stack_bowls_mapped \
     --resume \
     --episodes 100
 ```
@@ -96,15 +99,15 @@ uv run python examples/nexarm/record_collection.py \
     --display_data=true
 ```
 
-`lerobot-record` pushes to the Hub by default; keep `--dataset.push_to_hub=false` for a `local/` id (use `<hf_user>/...` to upload). `record.py` records front, wrist and the RealSense top camera by default (add `--no-top-cam` for front and wrist only); `--fps` sets both the camera and dataset frame rate.
+`lerobot-record` pushes to the Hub by default; keep `--dataset.push_to_hub=false` for a `local/` id (use `<hf_user>/...` to upload). `record.py` records front, wrist and the RealSense top camera by default (add `--no-top-cam` for front and wrist only); `--fps` sets the control and dataset rate; the cameras keep capturing at 30 fps.
 
 **The recorder appends a timestamp to the repo id.** `local/nexarm_pick_cube` is saved as e.g. `local/nexarm_pick_cube_20261011_093000` under `~/.cache/huggingface/lerobot/`, and `record.py` / `record_collection.py` print the final `Dataset repo_id:` and `Dataset root:` when recording ends (upstream's plain `lerobot-record` does not print them; use the newest `<name>_YYYYMMDD_HHMMSS` folder in the cache instead). Use that printed id in every follow-up command below (shown as `local/nexarm_pick_cube_<YYYYMMDD_HHMMSS>`). Leave `--dataset.root` unset: a fixed root fails on the second run.
 
 **Episode controls with timed episodes:**
 
-- **`Enter`**: Start / confirm next episode.
-- **`←` (Left Arrow)**: Redo current episode (discards bad demonstration).
-- **`ESC`**: Finish recording session early and save dataset.
+- **`→`** or **`n`**: End the episode, or the reset, early.
+- **`←`** or **`r`**: Redo current episode (discards bad demonstration).
+- **`ESC`** or **`q`**: Finish recording session early and save dataset.
 
 **Untimed episodes:** with `--dataset.episode_time_s=inf --dataset.reset_time_s=inf`, recording starts immediately and has no timeout. Press **→** (or **n**) to end the episode, reset the scene and arm, then press **→** again to record the next one. Reset movements are not recorded; the follower still follows the leader. Use an interactive terminal. `--manual_control=true` adds the READY/COLLECTING/RESET screens of the [collection rig](data-collection.md#3-keyboard-controls-during-recording).
 
@@ -136,15 +139,15 @@ evaluation), follow [Sim training](sim-training.md).
 Train from the dataset you collected. The merged real root is local only, so pass its directory (or your `--merge-root`):
 
 ```bash
-REAL_ROOT=~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_top
+REAL_ROOT=~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_top_20fps
 ```
 
 ### TurboVLA
 
 ```bash
-# Simulation data (same flags as scripts/nexarm/train_turbovla_single_gpu.sh)
+# Simulation data: the published sim dataset (same flags as scripts/nexarm/train_turbovla_single_gpu.sh)
 uv run lerobot-train --policy.type=turbovla \
-    --dataset.repo_id=local/nexarm_stack_bowls --dataset.root=outputs/datasets/nexarm_stack_bowls \
+    --dataset.repo_id=thanhkt/nexarm_stack_bowls_sim_mapped \
     --policy.device=cuda --policy.push_to_hub=false \
     --policy.vision_compute_precision=bf16_autocast --policy.interaction_compute_precision=bf16_autocast \
     --accelerator.mixed_precision=bf16 --ema.enable=true --ema.decay=0.999 \
@@ -152,20 +155,20 @@ uv run lerobot-train --policy.type=turbovla \
     --output_dir=outputs/train/nexarm_turbovla
 
 # Collected real data: the same command with the real dataset
-#   --dataset.repo_id=thanhkt/nexarm_stack_bowls_top --dataset.root="$REAL_ROOT" \
+#   --dataset.repo_id=thanhkt/nexarm_stack_bowls_top_20fps --dataset.root="$REAL_ROOT" \
 #   --output_dir=outputs/train/nexarm_turbovla_real
 ```
 
-The policy uses every camera of the dataset unless `--policy.camera_keys` selects and orders them. The checkpoint folder records the cameras, image size and normalization statistics, which rollout reads. Mixing sim and real data with a ratio and fine-tuning from the official TurboVLA weights are not supported; see [the TurboVLA guide](turbovla.md#3-training-turbovla).
+A policy trained on the published sim dataset learns its one bowl order; evaluate it in sim with `--env.stack_order=red,blue,black` ([Rollout, Run it in simulation](rollout.md#run-it-in-simulation)). The policy uses every camera of the dataset unless `--policy.camera_keys` selects and orders them. The checkpoint folder records the cameras, image size and normalization statistics, which rollout reads. Mixing sim and real data with a ratio and fine-tuning from the official TurboVLA weights are not supported; see [the TurboVLA guide](turbovla.md#3-training-turbovla).
 
 ### ACT on the real stack-bowls dataset
 
 ```bash
 # Collected 3-camera root (local)
 uv run python examples/nexarm/train_stack_bowls_act.py \
-    --repo-id thanhkt/nexarm_stack_bowls_top --dataset-root "$REAL_ROOT" --check-data
+    --repo-id thanhkt/nexarm_stack_bowls_top_20fps --dataset-root "$REAL_ROOT" --check-data
 uv run python examples/nexarm/train_stack_bowls_act.py \
-    --repo-id thanhkt/nexarm_stack_bowls_top --dataset-root "$REAL_ROOT"
+    --repo-id thanhkt/nexarm_stack_bowls_top_20fps --dataset-root "$REAL_ROOT"
 ```
 
 Without `--repo-id`/`--dataset-root` the launcher downloads the legacy 2-camera Hub dataset `thanhkt/nexarm_stack_bowls`. It requires `front` and `wrist`, uses `top` when the dataset has it, and reads fps and resolution from the dataset metadata. See `examples/nexarm/stack_bowls_act.md` for multi-GPU and resume instructions.
@@ -230,7 +233,7 @@ MUJOCO_GL=egl uv run lerobot-nexarm-sim-benchmark \
 - `--cameras` defaults to `front wrist top`. For a policy trained on two cameras pass `--cameras front wrist`.
 - `--calibration PATH` (fitted at `--fps`), `--action-delay-steps N` (explicit value > calibration > 0) and `--dr` (domain randomization, off by default for reproducible comparisons) match the generator options.
 - Output: `benchmark.json` and `benchmark.csv` with pick/place success, termination reasons, inference mean/p50/p95 latency, achieved control rate, load time, parameter count and peak CUDA memory.
-- Success rate is the primary metric; use termination reasons to separate drops from timeouts and p95 latency to check the policy can sustain 30 FPS. `--realtime` throttles to the control rate; `--seed-start` and `--episode-timeout` control the episode set.
+- Success rate is the primary metric; use termination reasons to separate drops from timeouts and p95 latency to check the policy can sustain the control rate (`--fps`, 20 by default). `--realtime` throttles to the control rate; `--seed-start` and `--episode-timeout` control the episode set.
 - The benchmark does not encode video, to avoid distorting timing. For a qualitative comparison use a `sentry` rollout or the episode videos that `lerobot-eval` saves.
 
 Real-robot throughput check: `uv run python tools/nexarm/prepare_collection.py --test-cameras --stress-test 30`.

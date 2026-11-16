@@ -8,8 +8,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from lerobot_robot_nexarm.motors.mujoco_mapping import JOINT_MAPPING_VERSION
-from lerobot_robot_nexarm.motors.nexarm import JOINT_NAMES
+from lerobot_robot_nexarm.motors.mujoco_mapping import DEFAULT_JOINT_MAPPING_VERSION, JOINT_MAPPING_VERSION
+from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS, JOINT_NAMES
 from lerobot_robot_nexarm.nexarm_sim import (
     JointCalibration,
     NexArmSim,
@@ -153,7 +153,7 @@ def test_calibration_with_other_fps_is_refused(tmp_path: Path) -> None:
 
 def test_action_delay_precedence_config_over_calibration_over_default(tmp_path: Path) -> None:
     path = tmp_path / "calibration.json"
-    SimCalibration(action_delay_steps=3, fps=30).save(path)
+    SimCalibration(action_delay_steps=3, fps=DEFAULT_FPS).save(path)
     for robot, expected in (
         (_sim(path), 3),
         (_sim(path, action_delay_steps=1), 1),
@@ -204,7 +204,7 @@ def test_older_calibration_files_read_fps_and_fitted_joints_from_source(tmp_path
                 "action_delay_steps": 2,
                 "joints": {name: {} for name in JOINT_NAMES},
                 "source": {"fps": 30, "fitted_joints": ["shoulder_pan", "elbow_flex"]},
-                "joint_mapping": JOINT_MAPPING_VERSION,
+                "joint_mapping": DEFAULT_JOINT_MAPPING_VERSION,
                 "dynamics_model": SIM_DYNAMICS_MODEL,
             }
         ),
@@ -230,7 +230,7 @@ def test_saved_calibration_records_the_joint_mapping_and_dynamics_model(tmp_path
     path = tmp_path / "calibration.json"
     SimCalibration().save(path)
     saved = json.loads(path.read_text(encoding="utf-8"))
-    assert saved["joint_mapping"] == JOINT_MAPPING_VERSION
+    assert saved["joint_mapping"] == DEFAULT_JOINT_MAPPING_VERSION
     assert saved["dynamics_model"] == SIM_DYNAMICS_MODEL
 
 
@@ -239,7 +239,7 @@ def test_calibration_fitted_against_another_dynamics_model_is_refused(tmp_path: 
     payload = {
         "action_delay_steps": 1,
         "joints": {name: {} for name in JOINT_NAMES},
-        "joint_mapping": JOINT_MAPPING_VERSION,
+        "joint_mapping": DEFAULT_JOINT_MAPPING_VERSION,
     }
     if dynamics_model is not None:
         payload["dynamics_model"] = dynamics_model

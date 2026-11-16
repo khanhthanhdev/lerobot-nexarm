@@ -11,7 +11,7 @@ Set up this repository once per machine. Every other guide assumes this install.
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # Clone repository
-git clone https://github.com/Hiwonder-official/lerobot-nexarm.git
+git clone https://github.com/khanhthanhdev/lerobot-nexarm.git
 cd lerobot-nexarm
 ```
 

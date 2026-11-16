@@ -159,9 +159,12 @@ class BsplineConfig(DiffusionConfig):
                 "`planbind_call_every` must be 0 or a positive multiple of `planbind_fine_spacing`. "
                 f"Got {self.planbind_call_every} and {self.planbind_fine_spacing}."
             )
-        if self.planbind_latency + self.call_period >= self.bspline_window:
+        if self.longest_read >= self.bspline_window:
             raise ValueError(
-                "`planbind_latency` plus the call period (`planbind_call_every`) must be below `bspline_window`."
+                "A running chunk is read up to `2 * planbind_latency + call period - 2` frames after its call "
+                "(`call period - 1` at latency 0; the call period is `planbind_call_every`, or "
+                "`planbind_fine_spacing` when that is 0), which must be below `bspline_window`. Got latency "
+                f"{self.planbind_latency}, call period {self.call_period} and window {self.bspline_window}."
             )
         if self.planbind_commit not in ("latency", "now", "none"):
             raise ValueError(
@@ -181,6 +184,18 @@ class BsplineConfig(DiffusionConfig):
     def call_period(self) -> int:
         """Frames between network calls in the spline runtime."""
         return self.planbind_call_every or self.planbind_fine_spacing
+
+    @property
+    def longest_read(self) -> int:
+        """Latest frame, after its call, at which the spline runtime reads a chunk.
+
+        A chunk called at frame k runs until the next call's result swaps in. With latency L > 0 the next
+        call waits for this one to swap in at k + L, then for the next multiple of the call period P, so it
+        starts by k + L + P - 1 and swaps in L frames later: the chunk is read up to 2L + P - 2. At latency 0
+        each result swaps in at once and the next call is P frames later: up to P - 1.
+        """
+        latency, period = self.planbind_latency, self.call_period
+        return 2 * latency + period - 2 if latency else period - 1
 
     @property
     def planbind_offset(self) -> int:

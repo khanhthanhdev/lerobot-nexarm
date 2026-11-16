@@ -6,7 +6,7 @@ import mujoco
 import numpy as np
 import pytest
 
-from lerobot_robot_nexarm.motors.nexarm import GRIPPER_CLOSED_POS, GRIPPER_OPEN_POS
+from lerobot_robot_nexarm.motors.nexarm import GRIPPER_CLOSED_POS, GRIPPER_OPEN_POS, JOINT_NAMES
 from lerobot_robot_nexarm.nexarm_sim.mujoco_backend import NexArmMujocoBackend
 from lerobot_robot_nexarm.nexarm_sim.stack_bowls_task import COLORS, NexArmStackBowlsTask
 
@@ -298,3 +298,84 @@ def test_pressed_bowls_do_not_wedge_lock():
         mujoco.mj_step(model, data)
         rise = max(rise, data.xpos[blue_body][2] - rest_z)
     assert rise < 0.005
+
+
+def _attach_red_bowl(task) -> None:
+    """Put the red bowl at the gripper with both jaws touching it and close the gripper: the assist holds it."""
+    model, data = task.backend.model, task.backend.data
+    qadr = model.jnt_qposadr[task._joint_ids["red"]]
+    data.qpos[qadr : qadr + 3] = data.site_xpos[task._gripper_frame_site_id] + [0, 0, 0.09]
+    mujoco.mj_forward(model, data)
+    data.ncon = 0
+    red_geom = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "bowl_red_wall_0")
+    # The bowl as geom1 and the jaw as geom2 counts too.
+    for geom1, geom2 in ((task._left_jaw_geom_id, red_geom), (red_geom, task._right_jaw_geom_id)):
+        con = mujoco.MjContact()
+        con.geom1, con.geom2, con.dist = geom1, geom2, -0.001
+        mujoco.mj_addContact(model, data, con)
+    _command_gripper(task.backend, GRIPPER_CLOSED_POS)
+    task.target_bowl = "red"
+    task._on_physics_step()
+    assert task.held_bowl == "red"
+
+
+def test_held_bowl_is_carried_between_the_release_and_engage_thresholds(task):
+    """A command in the hysteresis band keeps the bowl held, so it must follow the gripper, not fall."""
+    backend = task.backend
+    model, data = backend.model, backend.data
+    _attach_red_bowl(task)
+    relative = task.held_rel_pos.copy()
+    _command_gripper(backend, (task.assist_release_pos + task.assist_engage_pos) / 2)
+
+    roll = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "joint_2_link_1_to_link_2")
+    data.qpos[model.jnt_qposadr[roll]] += 0.3
+    mujoco.mj_forward(model, data)
+    task._on_physics_step()
+    mujoco.mj_forward(model, data)
+
+    assert task.held_bowl == "red"
+    site_pos = data.site_xpos[task._gripper_frame_site_id]
+    site_mat = data.site_xmat[task._gripper_frame_site_id].reshape(3, 3)
+    np.testing.assert_allclose(site_mat.T @ (task.bowl_position("red") - site_pos), relative, atol=1e-9)
+
+
+def test_reset_after_a_held_bowl_reproduces_the_domain_randomization():
+    """A bowl held at episode end has its jaw contacts off; the next seeded reset must still draw the same."""
+    backend = NexArmMujocoBackend(
+        model_path=MODEL,
+        fps=30,
+        camera_width=64,
+        camera_height=64,
+        camera_names=(),
+        enable_domain_randomization=True,
+    )
+    task = NexArmStackBowlsTask(backend, position_jitter_m=0.04)
+    try:
+        task.reset(seed=5, settle_steps=0)
+        params = backend.last_domain_params
+        friction = backend.model.geom_friction.copy()
+        layout = [task.bowl_position(c) for c in COLORS]
+
+        _attach_red_bowl(task)
+        assert np.all(backend.model.geom_contype[task._jaw_only_geom_ids["red"]] == 0)
+        task.reset(seed=5, settle_steps=0)
+
+        assert backend.last_domain_params == params
+        np.testing.assert_array_equal(backend.model.geom_friction, friction)
+        np.testing.assert_array_equal([task.bowl_position(c) for c in COLORS], layout)
+    finally:
+        backend.close()
+
+
+def test_step_without_action_holds_the_last_command(task):
+    """Like pick-place, ``step()`` holds the commanded pose rather than re-commanding the sagging measured one."""
+    backend = task.backend
+    command = {
+        **backend.joint_positions(),
+        "shoulder_lift.pos": backend.joint_positions()["shoulder_lift.pos"] + 200,
+    }
+    task.step(command)
+    for _ in range(5):
+        task.step()
+    for name in JOINT_NAMES:
+        assert backend.commanded_position(name) == pytest.approx(command[f"{name}.pos"], abs=1e-6)

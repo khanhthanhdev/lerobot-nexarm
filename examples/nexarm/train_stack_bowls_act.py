@@ -231,6 +231,9 @@ def main() -> None:
             "--policy.push_to_hub=false",
         ]
     )
+    if args.mixed_precision != "no":
+        # LeRobot passes its own setting to Accelerator, which then ignores the launcher's flag.
+        command.append(f"--accelerator.mixed_precision={args.mixed_precision}")
     if root:
         command.append(f"--dataset.root={root}")
     if args.pretrained:

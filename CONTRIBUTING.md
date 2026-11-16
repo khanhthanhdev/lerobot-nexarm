@@ -21,7 +21,7 @@ Fork the repository on GitHub, then clone your fork:
 ```bash
 git clone https://github.com/<your-handle>/lerobot-nexarm.git
 cd lerobot-nexarm
-git remote add upstream https://github.com/Hiwonder-official/lerobot-nexarm.git
+git remote add upstream https://github.com/khanhthanhdev/lerobot-nexarm.git
 ```
 
 ### 2. Environment Installation
@@ -68,7 +68,7 @@ mypy does not see LeRobot's types (no `py.typed`), so the tests are what catch A
 
 ## Submitting Issues & Pull Requests
 
-- **Issues:** use the [issue tracker](https://github.com/Hiwonder-official/lerobot-nexarm/issues/new).
-- **Pull requests:** rebase on `upstream/main`, use a descriptive branch (don't work on `main`), run `pre-commit` and the tests locally, and follow the [PR template](https://github.com/Hiwonder-official/lerobot-nexarm/blob/main/.github/PULL_REQUEST_TEMPLATE.md).
+- **Issues:** use the [issue tracker](https://github.com/khanhthanhdev/lerobot-nexarm/issues/new).
+- **Pull requests:** rebase on `upstream/main`, use a descriptive branch (don't work on `main`), run `pre-commit` and the tests locally, and follow the [PR template](https://github.com/khanhthanhdev/lerobot-nexarm/blob/main/.github/PULL_REQUEST_TEMPLATE.md).
 
 Thank you for contributing!

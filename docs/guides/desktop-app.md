@@ -7,7 +7,7 @@ The NexArm desktop app (`nexarm-desktop`) has Lab pages for the whole policy loo
 ## Run it
 
 ```bash
-uv sync --extra service                       # fastapi, uvicorn, websockets and the dataset and NexArm extras
+uv sync --locked --extra service              # fastapi, uvicorn, websockets and the dataset and NexArm extras
 uv run lerobot-nexarm-service                 # http://127.0.0.1:8765
 uv run lerobot-nexarm-service --home D:/nexarm-state   # profiles, jobs and curation live here
 ```

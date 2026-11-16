@@ -180,6 +180,58 @@ def test_silence_parks_the_follower_and_a_new_operator_is_welcome_after(station)
         assert wait_for(lambda: pos(hw) == REST, 10)
         status = client.get(f"{API_PREFIX}/sessions/current").json()["status"]
         assert status["operator"] is None
+    with client.websocket_connect(WS) as ws:
+        assert handshake(ws, {**HELLO, "operator": "bob"})["type"] == "ready"
+        for seq in range(1, 30):  # lower than the first operator's last seq: must not count as stale
+            ws.send_json({"type": "action", "seq": seq, "action": action(200)})
+            time.sleep(0.01)
+        assert pos(hw) != REST
+
+
+def test_an_operator_parked_for_silence_re_engages_when_it_sends_again(station):
+    app, client, hw, sid = station
+
+    def status():
+        return client.get(f"{API_PREFIX}/sessions/current").json()["status"]
+
+    with client.websocket_connect(WS) as ws:
+        handshake(ws)
+        for seq in range(1, 40):
+            ws.send_json({"type": "action", "seq": seq, "action": action(200)})
+            time.sleep(0.01)
+        assert wait_for(lambda: status()["operator"] is None, 10)  # silence parked it
+        assert wait_for(lambda: pos(hw) == REST, 10)
+        for seq in range(40, 100):  # the same socket carries on
+            ws.send_json({"type": "action", "seq": seq, "action": action(200)})
+            time.sleep(0.01)
+            if pos(hw)[0] >= REST[0] + 150:
+                break
+        assert status()["operator"] == "alice"
+        assert pos(hw)[0] >= REST[0] + 150
+        # only one operator at a time still holds after the re-engage
+        with client.websocket_connect(WS) as second:
+            refusal = handshake(second, {**HELLO, "operator": "bob"})
+            assert refusal["type"] == "refused" and "alice" in refusal["reason"]
+
+
+def test_a_parked_socket_closing_never_drops_the_operator_who_took_over(station):
+    app, client, hw, sid = station
+
+    def status():
+        return client.get(f"{API_PREFIX}/sessions/current").json()["status"]
+
+    with client.websocket_connect(WS) as first:
+        handshake(first)
+        first.send_json({"type": "action", "seq": 1, "action": action(100)})
+        assert wait_for(lambda: status()["operator"] is None, 10)  # silence parked alice
+        with client.websocket_connect(WS) as second:
+            assert handshake(second, {**HELLO, "operator": "bob"})["type"] == "ready"
+            first.send_json({"type": "action", "seq": 2, "action": action(100)})  # bob holds the station now
+            first.close()
+            for seq in range(1, 30):
+                second.send_json({"type": "action", "seq": seq, "action": action(150)})
+                time.sleep(0.01)
+            assert status()["operator"] == "bob"
 
 
 def test_a_second_operator_is_refused_while_one_is_driving(station):

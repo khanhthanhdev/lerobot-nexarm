@@ -119,6 +119,10 @@ class NexArmStackBowlsTask:
             if name != "gripper"
         ]
         self._joint_ids = {c: self._required_id(mujoco.mjtObj.mjOBJ_JOINT, f"bowl_{c}_joint") for c in COLORS}
+        # Index into COLORS of the bowl each body is, or -1, for looking up contacts by geom body.
+        self._bowl_color_by_body = np.full(backend.model.nbody, -1, dtype=np.int64)
+        for index, color in enumerate(COLORS):
+            self._bowl_color_by_body[self._body_ids[color]] = index
         self._gripper_frame_site_id = self._required_id(mujoco.mjtObj.mjOBJ_SITE, "gripper_frame")
         self._left_jaw_geom_id = self._required_id(mujoco.mjtObj.mjOBJ_GEOM, "link_6_left_jaw_collision_0")
         self._right_jaw_geom_id = self._required_id(mujoco.mjtObj.mjOBJ_GEOM, "link_6_right_jaw_collision_0")
@@ -185,6 +189,10 @@ class NexArmStackBowlsTask:
     ) -> NexArmStackBowlsStatus:
         if order is not None and order not in PERMUTATIONS:
             raise ValueError("order must contain red, blue, and black exactly once")
+        # Restore the jaw contacts a bowl held at the end of the last episode lost before domain randomization
+        # reads them: it draws a contact friction only for bowls that have their jaw-only shell enabled.
+        for color in COLORS:
+            self._set_jaw_contacts(color, enabled=True)
         self.backend.reset(settle_steps=0, rng=np.random.default_rng([seed, 1]))
         rng = np.random.default_rng(seed)
 
@@ -232,8 +240,6 @@ class NexArmStackBowlsTask:
         self.held_rel_pos = None
         self.held_rel_mat = None
         self._jaws_clearing = None
-        for color in COLORS:
-            self._set_jaw_contacts(color, enabled=True)
         self.target_bowl = None
         self._rest_z = {color: float(self.bowl_position(color)[2]) for color in COLORS}
         self._stages = dict.fromkeys(STAGES, False)
@@ -279,27 +285,27 @@ class NexArmStackBowlsTask:
                     # The assist stands in for the grip. Pinned to the gripper, the bowl would turn any jaw overlap
                     # with its shell into a constant force that holds the arm off its target.
                     self._set_jaw_contacts(self.held_bowl, enabled=False)
+        elif gripper_ctrl < self.assist_release_pos and self.held_bowl is not None:  # commanded towards open
+            # The jaws still overlap the carried bowl's wall, and the servo gripper takes a few frames to
+            # open; restoring the contacts now would kick the bowl, so wait until the jaws have opened.
+            self._jaws_clearing = self.held_bowl
+            self.held_bowl = None
+            self.held_rel_pos = None
+            self.held_rel_mat = None
 
-            if self.held_bowl is not None:
-                qadr = int(self.backend.model.jnt_qposadr[self._joint_ids[self.held_bowl]])
-                dofadr = int(self.backend.model.jnt_dofadr[self._joint_ids[self.held_bowl]])
-                target_bpos = site_pos + site_mat @ self.held_rel_pos
-                self.backend.data.qpos[qadr : qadr + 3] = target_bpos
-                # Carry the bowl rigidly: it turns with the gripper, as a held bowl does, so the gripper
-                # never swings into its wall.
-                if self.held_rel_mat is not None:
-                    mujoco.mju_mat2Quat(
-                        self.backend.data.qpos[qadr + 3 : qadr + 7], (site_mat @ self.held_rel_mat).flatten()
-                    )
-                self.backend.data.qvel[dofadr : dofadr + 6] = 0
-        elif gripper_ctrl < self.assist_release_pos:  # commanded towards open
-            if self.held_bowl is not None:
-                # The jaws still overlap the carried bowl's wall, and the servo gripper takes a few frames to
-                # open; restoring the contacts now would kick the bowl, so wait until the jaws have opened.
-                self._jaws_clearing = self.held_bowl
-                self.held_bowl = None
-                self.held_rel_pos = None
-                self.held_rel_mat = None
+        # Between the release and engage thresholds (hysteresis) a held bowl stays held, so it is carried too.
+        if self.held_bowl is not None and self.held_rel_pos is not None:
+            qadr = int(self.backend.model.jnt_qposadr[self._joint_ids[self.held_bowl]])
+            dofadr = int(self.backend.model.jnt_dofadr[self._joint_ids[self.held_bowl]])
+            target_bpos = site_pos + site_mat @ self.held_rel_pos
+            self.backend.data.qpos[qadr : qadr + 3] = target_bpos
+            # Carry the bowl rigidly: it turns with the gripper, as a held bowl does, so the gripper
+            # never swings into its wall.
+            if self.held_rel_mat is not None:
+                mujoco.mju_mat2Quat(
+                    self.backend.data.qpos[qadr + 3 : qadr + 7], (site_mat @ self.held_rel_mat).flatten()
+                )
+            self.backend.data.qvel[dofadr : dofadr + 6] = 0
         if self._jaws_clearing is not None and self._measured_gripper_position() < self.assist_release_pos:
             self._set_jaw_contacts(self._jaws_clearing, enabled=True)
             self._jaws_clearing = None
@@ -339,16 +345,17 @@ class NexArmStackBowlsTask:
     def _bowl_jaw_contacts(self) -> dict[str, set[int]]:
         """Return penetrating jaw contacts grouped by bowl (ignores contact margins)."""
         contacts: dict[str, set[int]] = {color: set() for color in COLORS}
-        jaws = {self._left_jaw_geom_id, self._right_jaw_geom_id}
-        bodies = {body_id: color for color, body_id in self._body_ids.items()}
-        for con in self.backend.data.contact[: self.backend.data.ncon]:
-            if con.dist > 0:
-                continue
-            for jaw, other in ((con.geom1, con.geom2), (con.geom2, con.geom1)):
-                if jaw in jaws:
-                    color = bodies.get(int(self.backend.model.geom_bodyid[other]))
-                    if color is not None:
-                        contacts[color].add(int(jaw))
+        data = self.backend.data
+        n = data.ncon
+        touching = data.contact.dist[:n] <= 0
+        geom1, geom2 = data.contact.geom1[:n][touching], data.contact.geom2[:n][touching]
+        jaws = (self._left_jaw_geom_id, self._right_jaw_geom_id)
+        for jaw, other in ((geom1, geom2), (geom2, geom1)):
+            on_jaw = np.isin(jaw, jaws)
+            colors = self._bowl_color_by_body[self.backend.model.geom_bodyid[other[on_jaw]]]
+            for jaw_id, color_index in zip(jaw[on_jaw], colors, strict=True):
+                if color_index >= 0:
+                    contacts[COLORS[color_index]].add(int(jaw_id))
         return contacts
 
     def _is_gripper_disengaged(self) -> bool:
@@ -456,7 +463,6 @@ class NexArmStackBowlsTask:
         return self.status()
 
     def step(self, action: dict[str, float] | None = None) -> NexArmStackBowlsStatus:
-        if action is None:
-            action = self.backend.joint_positions()
+        """Advance one control period; without an action the servos hold the last command, as in pick-place."""
         self.backend.step(action)
         return self.status()

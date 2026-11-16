@@ -5,6 +5,7 @@
 """Tests for the dataset API (view, curation, edits) and the recording and replay sessions."""
 
 import json
+import os
 import shutil
 import time
 
@@ -17,6 +18,7 @@ pytest.importorskip("serial", reason="pyserial is required (install lerobot[hard
 import cv2  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
+from nexarm_service import dataset_store, record  # noqa: E402
 from nexarm_service.app import API_PREFIX, create_app  # noqa: E402
 from tests.nexarm_service.dataset_factory import make_dataset  # noqa: E402
 from tests.nexarm_service.fakes import FakeHardware  # noqa: E402
@@ -173,9 +175,13 @@ def test_split_by_fraction_merge_and_rename(env):
     assert merged.state == "done", merged.error
     assert client.get(f"{API_PREFIX}/datasets/me/again").json()["summary"]["total_episodes"] == 3
 
+    client.put(f"{API_PREFIX}/datasets/me/again/excluded", json={"episodes": [1]})
     renamed = client.post(f"{API_PREFIX}/datasets/me/again/rename", json={"output_repo_id": "me/renamed"})
     assert renamed.status_code == 200
     assert client.get(f"{API_PREFIX}/datasets/me/again").status_code == 404
+    # the excluded list follows the rename, and the old name keeps none
+    assert client.get(f"{API_PREFIX}/datasets/me/renamed/excluded").json() == [1]
+    assert client.get(f"{API_PREFIX}/datasets/me/again/excluded").status_code == 404
     assert (
         client.post(f"{API_PREFIX}/datasets/me/renamed/rename", json={"output_repo_id": REPO}).status_code
         == 409
@@ -205,6 +211,56 @@ def test_add_and_remove_features(env):
         ),
     )
     assert bad.state == "failed" and "needs 36 values" in bad.error
+
+
+def test_the_fingerprint_changes_with_the_data_not_just_the_counts(tmp_path, template_root):
+    datasets = tmp_path / "datasets"
+    shutil.copytree(template_root / "me", datasets / "me")
+    store = create_app(tmp_path / "home", datasets_root=datasets).state.dataset_store
+    before = store.summary("me/demo")
+    assert len(before.fingerprint) == 64 and before.transferred is False
+    info_path = datasets / "me" / "demo" / "meta" / "info.json"
+    info = json.loads(info_path.read_text())
+    info["description"] = "re-recorded"  # same counts, different content
+    info_path.write_text(json.dumps(info))
+    assert store.summary("me/demo").fingerprint != before.fingerprint
+
+
+def test_the_episode_table_is_read_once_and_again_only_after_it_changes(env, monkeypatch):
+    app, client, hw, root = env
+    store = app.state.dataset_store
+    reads = []
+    read_table = dataset_store.pq.read_table
+    monkeypatch.setattr(
+        dataset_store.pq, "read_table", lambda f, *a, **k: reads.append(f) or read_table(f, *a, **k)
+    )
+    first = store.episodes(REPO)
+    store.joints(REPO, 0)
+    store.frame_jpeg(REPO, 0, "observation.images.front", 0)
+    assert len(reads) == len({str(f) for f in reads}) > 0  # each episodes file read once for all three calls
+    episodes_file = reads[0]
+    dataset_store.pq.write_table(read_table(episodes_file), episodes_file)  # rewritten: the cache is stale
+    later = time.time_ns() + 10**9
+    os.utime(episodes_file, ns=(later, later))  # a new mtime even on a filesystem with coarse timestamps
+    reads.clear()
+    assert store.episodes(REPO) == first
+    assert reads
+
+
+def test_an_interrupted_hub_import_leaves_nothing_behind_so_it_can_be_retried(env, monkeypatch):
+    import huggingface_hub
+
+    app, client, hw, root = env
+
+    def interrupted(repo_id, repo_type, revision, local_dir):
+        (local_dir / "meta").mkdir(parents=True)
+        (local_dir / "meta" / "info.json").write_text("{", encoding="utf-8")
+        raise KeyboardInterrupt  # or a dropped connection: whatever stops it half way
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        app.state.dataset_ops.import_from_hub("someone/data")
+    assert not (root / "someone" / "data").exists()
 
 
 # -- recording ------------------------------------------------------------------------------
@@ -279,6 +335,45 @@ def test_rerecord_discards_the_take(env):
     assert wait_for(lambda: not app.state.sessions._live.worker.alive())
     app.state.sessions.tick()
     assert client.get(f"{API_PREFIX}/datasets/me/new").json()["summary"]["total_episodes"] == 1
+
+
+def test_finish_during_the_reset_ends_the_session_without_an_empty_episode(env, monkeypatch):
+    app, client, hw, root = env
+    published = []
+    publish = app.state.events.publish
+    monkeypatch.setattr(
+        app.state.events,
+        "publish",
+        lambda kind, data=None: published.append((kind, data)) or publish(kind, data),
+    )
+    sid = start_recording(client, num_episodes=3, episode_time_s=0.5, reset_time_s=60).json()["id"]
+    status = lambda: client.get(f"{API_PREFIX}/sessions/current").json()["status"]  # noqa: E731
+    assert wait_for(lambda: status()["phase"] == "resetting")
+    client.post(f"{API_PREFIX}/sessions/{sid}/control", json={"action": "finish"})
+    assert wait_for(lambda: not app.state.sessions._live.worker.alive(), 10)
+    app.state.sessions.tick()
+    assert app.state.sessions.last().state == "stopped", app.state.sessions.last().error
+    assert client.get(f"{API_PREFIX}/datasets/me/new").json()["summary"]["total_episodes"] == 1
+    progress = [d for kind, d in published if kind == "session_changed" and "episodes_recorded" in d]
+    assert progress == [{"id": sid, "kind": "recording", "state": "running", "episodes_recorded": 1}]
+
+
+def test_finish_before_the_first_frame_saves_nothing(env, monkeypatch):
+    app, client, hw, root = env
+    ready = record.RecordingWorker._ready
+
+    def paused_from_the_start(self):
+        ready(self)
+        self._paused.set()  # nothing is recorded while paused, so the first episode stays empty
+
+    monkeypatch.setattr(record.RecordingWorker, "_ready", paused_from_the_start)
+    sid = start_recording(client, num_episodes=3, episode_time_s=0.5, reset_time_s=60).json()["id"]
+    worker = app.state.sessions.current_worker()
+    client.post(f"{API_PREFIX}/sessions/{sid}/control", json={"action": "finish"})
+    assert wait_for(lambda: not worker.alive(), 10)
+    app.state.sessions.tick()
+    assert app.state.sessions.last().state == "stopped", app.state.sessions.last().error
+    assert worker.status()["episodes_recorded"] == 0
 
 
 def test_recording_stop_mid_episode_keeps_saved_episodes_only(env):

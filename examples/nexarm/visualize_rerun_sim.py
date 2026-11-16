@@ -50,13 +50,11 @@ except ImportError:
 
 from lerobot_robot_nexarm.motors.mujoco_mapping import HOME_POSITIONS
 from lerobot_robot_nexarm.motors.nexarm import (
+    DEFAULT_FPS,
     GRIPPER_CLOSED_POS,
     GRIPPER_MID_POS,
     GRIPPER_OPEN_POS,
     JOINT_NAMES,
-    POSITION_MAX,
-    POSITION_MIN,
-    radians_to_raw,
 )
 from lerobot_robot_nexarm.nexarm_sim import (
     NexArmPickPlaceTask,
@@ -239,14 +237,14 @@ NAMED_POSES = [
 ]
 
 
-def deg_to_raw(joint_name: str, val: float) -> float:
-    """Convert joint angle in degrees (or mm opening for gripper) to raw servo units."""
+def deg_to_raw(sim: NexArmSim, joint_name: str, val: float) -> float:
+    """Convert a sim joint angle in degrees (or mm opening for gripper) to raw servo units."""
     if joint_name == "gripper":
         # 0 mm -> closed, 51 mm -> fully open
         ratio = float(np.clip(val / 51.0, 0.0, 1.0))
         return GRIPPER_CLOSED_POS - ratio * (GRIPPER_CLOSED_POS - GRIPPER_OPEN_POS)
-    # Servo constant (TICKS_PER_REVOLUTION around POSITION_CENTER), as in the simulator.
-    return float(np.clip(radians_to_raw(math.radians(val)), POSITION_MIN, POSITION_MAX))
+    # Through the sim's joint mapping, so the arm shows the angle; clamped to the joint range.
+    return sim.backend.control_to_raw(joint_name, math.radians(val))
 
 
 def default_home_action() -> dict[str, float]:
@@ -283,7 +281,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path("sim/nexarm_demo.rrd"),
+        default=Path("outputs/rerun/nexarm_demo.rrd"),
         help="Path to save .rrd file when --view save is used",
     )
     parser.add_argument(
@@ -301,8 +299,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--fps",
         type=int,
-        default=30,
-        help="Visualization update rate in Hz (default: 30)",
+        default=DEFAULT_FPS,
+        help="Simulation and visualization update rate in Hz (default: %(default)s)",
     )
     parser.add_argument(
         "--seed",
@@ -496,7 +494,7 @@ def run_joint_sweep_demo(
             else:
                 current_val = max_val * math.sin(2.0 * math.pi * t_rel)
 
-            raw_action[f"{j_feat}.pos"] = deg_to_raw(j_feat, current_val)
+            raw_action[f"{j_feat}.pos"] = deg_to_raw(sim, j_feat, current_val)
 
             sim.send_action(raw_action)
 
@@ -562,19 +560,21 @@ def run_workspace_demo(
         grip_mm = 25.5 * (1.0 + math.cos(1.0 * t))
 
         raw_action = {
-            "shoulder_pan.pos": deg_to_raw("shoulder_pan", pan_deg),
-            "shoulder_lift.pos": deg_to_raw("shoulder_lift", lift_deg),
-            "elbow_flex.pos": deg_to_raw("elbow_flex", elbow_deg),
-            "wrist_flex.pos": deg_to_raw("wrist_flex", wrist_deg),
-            "wrist_roll.pos": deg_to_raw("wrist_roll", roll_deg),
-            "gripper.pos": deg_to_raw("gripper", grip_mm),
+            "shoulder_pan.pos": deg_to_raw(sim, "shoulder_pan", pan_deg),
+            "shoulder_lift.pos": deg_to_raw(sim, "shoulder_lift", lift_deg),
+            "elbow_flex.pos": deg_to_raw(sim, "elbow_flex", elbow_deg),
+            "wrist_flex.pos": deg_to_raw(sim, "wrist_flex", wrist_deg),
+            "wrist_roll.pos": deg_to_raw(sim, "wrist_roll", roll_deg),
+            "gripper.pos": deg_to_raw(sim, "gripper", grip_mm),
         }
 
         sim.send_action(raw_action)
 
+        # Built apart: pyupgrade 3.21 mangles this line inside the triple-quoted f-string.
+        reach = f"Shoulder `{lift_deg:+.1f}°`, Elbow `{elbow_deg:+.1f}°`"
         status_md = f"""# 🌐 NexArm 3D Workspace Exploration
 - **Base Pan**: `{pan_deg:+.1f}°` (sweeping azimuth across 270°)
-- **Reach Undulation**: Shoulder `{lift_deg:+.1f}°`, Elbow `{elbow_deg:+.1f}°`
+- **Reach Undulation**: {reach}
 - **Wrist Roll**: `{roll_deg:+.1f}°` (coaxial spin along forearm axis)
 - **Gripper Opening**: `{grip_mm:.1f} mm`
 - **Time**: `{t:.1f}s / {duration_s:.1f}s`
@@ -637,7 +637,7 @@ def run_poses_demo(
                 v_start = curr_pose["angles"][j_name]
                 v_end = next_pose["angles"][j_name]
                 v_interp = v_start + alpha * (v_end - v_start)
-                raw_action[f"{j_name}.pos"] = deg_to_raw(j_name, v_interp)
+                raw_action[f"{j_name}.pos"] = deg_to_raw(sim, j_name, v_interp)
 
             sim.send_action(raw_action)
 
@@ -687,11 +687,11 @@ def run_trajectory_demo(
         recording.set_time("simulation_time", duration=t)
 
         raw_action = {
-            "shoulder_pan.pos": deg_to_raw("shoulder_pan", 46.2 * math.sin(1.2 * t)),
-            "shoulder_lift.pos": deg_to_raw("shoulder_lift", 29.3 * math.sin(1.0 * t)),
-            "elbow_flex.pos": deg_to_raw("elbow_flex", 39.6 * math.cos(0.9 * t)),
-            "wrist_flex.pos": deg_to_raw("wrist_flex", 19.5 * math.sin(1.5 * t)),
-            "wrist_roll.pos": deg_to_raw("wrist_roll", 70.3 * math.cos(1.1 * t)),
+            "shoulder_pan.pos": deg_to_raw(sim, "shoulder_pan", 46.2 * math.sin(1.2 * t)),
+            "shoulder_lift.pos": deg_to_raw(sim, "shoulder_lift", 29.3 * math.sin(1.0 * t)),
+            "elbow_flex.pos": deg_to_raw(sim, "elbow_flex", 39.6 * math.cos(0.9 * t)),
+            "wrist_flex.pos": deg_to_raw(sim, "wrist_flex", 19.5 * math.sin(1.5 * t)),
+            "wrist_roll.pos": deg_to_raw(sim, "wrist_roll", 70.3 * math.cos(1.1 * t)),
             "gripper.pos": GRIPPER_MID_POS
             + 0.5 * (GRIPPER_CLOSED_POS - GRIPPER_OPEN_POS) * math.sin(2.0 * t),
         }

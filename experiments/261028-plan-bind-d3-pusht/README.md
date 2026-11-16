@@ -33,7 +33,7 @@ Every cell runs `lerobot-eval --env.type=pusht` with eval seed 1000, so cells sh
 | Call rate        | `onestep`, `planbind` × commit `latency`, `none` × a call every 2 or 8 frames, latency 0                          | 200      |
 | Latency          | `bsp10` through the runtime at latency 0, 100, 200 ms; `onestep`, `planbind` at 100 and 200 ms; commit `latency`  | 200      |
 
-`results.md` reports the paper's two metrics. The score is the mean over episodes of each episode's best target coverage, in percent. The paper's success counts an episode whose best coverage reaches 0.9. The table also gives the env's own success (coverage 0.95).
+`results.md` reports the paper's two metrics on gym-pusht's reward, which is the normalised coverage `min(coverage / 0.95, 1)` (gym-pusht 0.1.8, the version in `uv.lock`). The score is the mean over episodes of each episode's best reward, in percent. The second metric counts an episode whose best reward reaches 0.9, that is a coverage of at least 0.855. The table also gives the env's own success (coverage above 0.95).
 
 ## Run it
 
@@ -61,16 +61,18 @@ HF_REPO=<user>/plan-bind-d3 experiments/261028-plan-bind-d3-pusht/run_all.sh   #
 
 ## Results
 
-Push-T (`lerobot/pusht`, 206 human demonstrations), 100k steps at batch 64, 2 training seeds (1000, 1001), 200 evaluation episodes per cell (seed 1000, same episodes in every cell), last checkpoint. Score is the mean over episodes of the best target coverage, in percent (the paper's metric); `results.md` of the run (Hub: `thanhkt/plan-bind-d3`) has every cell. Eval used synchronous envs, because LeRobot's async workers do not import `gym_pusht`.
+Push-T (`lerobot/pusht` at `b1c3ecbae7f244acc039a3dbc255a00dad1372b9`, 206 human demonstrations), 100k steps at batch 64, 2 training seeds (1000, 1001), 200 evaluation episodes per cell (seed 1000, same episodes in every cell), last checkpoint. Score is the mean over episodes of the best normalised coverage (the env reward, coverage / 0.95 capped at 1), in percent (the paper's metric); `results.md` of the run (Hub: `thanhkt/plan-bind-d3`) has every cell. Eval used synchronous envs, because LeRobot's async workers do not import `gym_pusht`.
 
-| Policy      | Score (seeds) | Coverage >= 0.9 | Env success | Paper score |
-| ----------- | ------------- | --------------- | ----------- | ----------- |
-| `diffusion` | 83.5 (86, 81) | 73%             | 38%         | 72          |
-| `onestep`   | 72.6 (71, 74) | 61%             | 35%         | -           |
-| `bsp10`     | 66.4 (68, 64) | 56%             | 35%         | 75          |
-| `planbind`  | 53.2 (55, 51) | 39%             | 20%         | -           |
+| Policy      | Score (seeds) | Reward >= 0.9 (coverage >= 0.855) | Env success | Paper score |
+| ----------- | ------------- | --------------------------------- | ----------- | ----------- |
+| `diffusion` | 83.5 (86, 81) | 73%                               | 38%         | 72          |
+| `onestep`   | 72.6 (71, 74) | 61%                               | 35%         | -           |
+| `bsp10`     | 66.4 (68, 64) | 56%                               | 35%         | 75          |
+| `planbind`  | 53.2 (55, 51) | 39%                               | 20%         | -           |
 
 Score by latency with latency-aware commit (`bsp10` through the spline runtime): `bsp10` 63 / 62 / 63, `onestep` 73 / 71 / 72, `planbind` 53 / 50 / 50 at 0 / 100 / 200 ms.
+
+The `bsp10` runtime numbers were produced before a fix of 2026-11-11 and depend on the eval batch size (`EVAL_BATCH`, 50 by default): the runtime cut every env's decoded spline at the shortest spline in the batch, so the other envs held an action where their own spline was still valid. The runtime now decodes each env on its own; the cells have not been rerun.
 
 Call rate and commit at latency 0: `onestep` with naive swapping scores 38 with a call every 2 frames and 79 every 8; `planbind` scores 61 and 53. Latency-aware commit gives `onestep` 73 and 72, `planbind` 53 and 49.
 

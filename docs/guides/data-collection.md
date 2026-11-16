@@ -46,7 +46,7 @@ Defaults collect 50 bowl-stacking episodes into a timestamped local session (`th
 ~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_top_20fps
 ```
 
-**The collector never uploads or modifies the Hub dataset.** The screen shows **MERGING DATA...** until completion. Existing root episodes are preserved. The previous local root is kept at the sibling path `nexarm_stack_bowls_top.previous`; session recordings are also retained. If the local root does not exist yet, its Hub version is downloaded once as the starting point; if the Hub has no such dataset either, the first session creates the root. Checking the Hub needs a login (`hf auth login`): without one, a private root looks missing, so the collector stops instead of creating it. Subsequent merges use the local root and work offline.
+**The collector never uploads or modifies the Hub dataset.** The screen shows **MERGING DATA...** until completion. Existing root episodes are preserved. The previous local root is kept at the sibling path `nexarm_stack_bowls_top_20fps.previous`; session recordings are also retained. If the local root does not exist yet, its Hub version is downloaded once as the starting point; if the Hub has no such dataset either, the first session creates the root. Checking the Hub needs a login (`hf auth login`): without one, a private root looks missing, so the collector stops instead of creating it. Subsequent merges use the local root and work offline.
 
 Before recording starts, the session is checked against the root's fps, `robot_type`, camera set and image shapes, so an incompatible session fails immediately instead of after recording. If the root cannot be read from the Hub (network, login or gated repo), the error suggests `--merge-root` (a local copy of the root) or `--no-merge`.
 
@@ -130,7 +130,7 @@ The recorder appends `_YYYYMMDD_HHMMSS` to `--dataset.repo_id` and prints the fi
 | :----------------------------- | :------------------------------------------------------------------------------------------------------------------------------------- |
 | `"fourcc":"MJPG"`              | **Critical for USB bandwidth**: Compresses front camera stream in hardware, preventing USB 2.0 bus contention that causes frame drops. |
 | `--play_sounds=false`          | Prevents audio daemon hangs (`espeak` / `say`) on headless or non-standard Linux audio setups when finishing episodes.                 |
-| `--display_data=false`         | Disables real-time Rerun visualizer logging to give 100% of CPU/thread resources to 30 Hz control and video encoding.                  |
+| `--display_data=false`         | Disables real-time Rerun visualizer logging to give 100% of CPU/thread resources to 20 Hz control and video encoding.                  |
 | `--dataset.episode_time_s=inf` | No recording timeout: record until you press **→**.                                                                                    |
 | `--dataset.reset_time_s=inf`   | No reset timeout: reset the scene, then press **→** again to continue recording.                                                       |
 | `--root_repo_id`               | Merge the finished session into this local root; compatibility is checked before recording starts.                                     |
@@ -146,8 +146,8 @@ Repeat until 50 episodes have been recorded, or press **ESC** to finish early. T
 | Key                                         | Action                                                                                                         |
 | :------------------------------------------ | :------------------------------------------------------------------------------------------------------------- |
 | **Enter**, **`→` (Right Arrow)** or **`n`** | While recording: end the episode and enter reset mode. While resetting: continue with the next episode.        |
-| **`←` (Left Arrow)**                        | **Rerecord / Discard episode**: Discards the current demonstration if you made a mistake or dropped an object. |
-| **`ESC`**                                   | **Finish recording**: Stops the session early, saves all completed episodes, and finalizes video files.        |
+| **`←` (Left Arrow)** or **`r`**             | **Rerecord / Discard episode**: Discards the current demonstration if you made a mistake or dropped an object. |
+| **`ESC`** or **`q`**                        | **Finish recording**: Stops the session early, saves all completed episodes, and finalizes video files.        |
 
 Run in an interactive terminal so keyboard controls are available. On Wayland or over SSH, keep the recording terminal focused. If arrow keys are intercepted, use **`n`** instead; Enter works when `--manual_control=true`. Without that flag, the original timed/arrow flow starts immediately.
 

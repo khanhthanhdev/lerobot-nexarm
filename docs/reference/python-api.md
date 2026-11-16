@@ -38,7 +38,7 @@ print("Gravity torques (Nm):", tau_g)
 
 ## Direct motor bus access
 
-Directly query and command the 6 HX-30HM servos via `NexArmMotorsBus`:
+Directly query and command the six HX-series servos ([per joint](../../hardware/README.md#servo-per-joint)) via `NexArmMotorsBus`:
 
 ```python
 from lerobot_robot_nexarm.motors import NexArmMotorsBus
@@ -46,7 +46,8 @@ from lerobot_robot_nexarm.motors import NexArmMotorsBus
 bus = NexArmMotorsBus(port="/dev/ttyUSB1")
 bus.connect()
 
-# CMD 56: acceleration ramp (0-254) and speed limit (0-3400 raw units/s, 0 = no limit)
+# CMD 56: acceleration (0-254) and speed (0-3400 raw units/s). CMD 97 position writes ignore both,
+# so this does not limit how fast the arm moves.
 bus.write_motion_params(acc=50, speed=0)
 
 # Read 6 servo positions (0-4095 range)
@@ -55,7 +56,7 @@ print("Current positions:", positions)
 
 # Enable / disable torque
 bus.set_torque(False)  # Free movement
-bus.set_torque(True)   # Active hold
+bus.set_torque(True)  # Active hold
 
 bus.disconnect()
 ```

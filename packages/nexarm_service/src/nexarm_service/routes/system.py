@@ -116,7 +116,7 @@ def shutdown(request: Request) -> dict[str, str]:
     it can reach, and nobody else on the network can.
     """
     host = request.client.host if request.client else ""
-    if request.app.state.auth_token is None and host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+    if request.app.state.auth_token is None and host not in ("127.0.0.1", "::1", "localhost"):
         raise HTTPException(403, "shutdown is only accepted from the local machine")
     request.app.state.request_shutdown()
     return {"status": "shutting_down"}

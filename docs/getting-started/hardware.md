@@ -111,23 +111,18 @@ Control the physical arm directly using keyboard Cartesian inputs without needin
 ```bash
 uv run python examples/nexarm/teleoperate_cartesian.py \
     --robot real \
-    --port /dev/ttyUSB1
+    --follower-port /dev/ttyUSB1
 ```
 
-## Vision-guided grasping
+## Scripted pick-and-place demo
 
-Execute autonomous visual object detection (HSV color tracking), 2D-to-3D workspace projection, and smooth pick-and-place trajectories:
+`vision_grasp.py` plans a Cartesian pick-and-place trajectory and follows it with inverse kinematics. It runs in simulation:
 
 ```bash
-# Run on physical hardware
-uv run python examples/nexarm/vision_grasp.py \
-    --robot real \
-    --port /dev/ttyUSB1 \
-    --cam-index 0
-
-# Test in simulation first
 uv run python examples/nexarm/vision_grasp.py --robot sim
 ```
+
+It is not camera-guided grasping. It looks for a red object in the front camera image and prints what it finds, but the trajectory does not use the detection: in simulation it uses the task's cube and target positions. `--robot real` only works with `--dry-run`, which checks the front camera and the detector and plans a path to a fixed pick position (x = 0, y = -0.24 m); it never connects to or moves the arm.
 
 ## Align the cameras with the simulation
 

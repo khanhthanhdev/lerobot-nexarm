@@ -217,19 +217,24 @@ def decode_param_batch(
     time_scale: float,
     n_actions: int,
     speed_up: float = 1.0,
+    truncate: bool = True,
 ) -> torch.Tensor:
     """Decode ``(B, rows, 1 + D)`` parameters into ``(B, n, D)`` actions, one per control step.
 
-    Action ``i`` is the spline at ``t = i * speed_up`` frames from the current frame. The chunk is cut
-    at the shortest valid spline in the batch, so it never extrapolates (``1 <= n <= n_actions``).
+    Action ``i`` is the spline at ``t = i * speed_up`` frames from the current frame. With `truncate` the
+    chunk is cut at the shortest valid spline in the batch, so it never extrapolates
+    (``1 <= n <= n_actions``); this is the action queue's behaviour. Without it every row is decoded for all
+    `n_actions` steps and holds its own last valid action past its spline's end, so a row does not depend on
+    the other rows of the batch.
     """
     params_np = params.detach().to("cpu", torch.float64).numpy().copy()
     params_np[..., 0] = unnormalize_knots(np.clip(params_np[..., 0], -1.0, 1.0), time_scale)
     times = np.arange(n_actions, dtype=np.float64) * speed_up
     n = n_actions
-    for p in params_np:
-        _, t_max = spline_time_range(p, degree)
-        # The tolerance absorbs float32 round-off of the normalized knot column.
-        n = min(n, max(1, int(np.searchsorted(times, t_max + 1e-4, side="right"))))
+    if truncate:
+        for p in params_np:
+            _, t_max = spline_time_range(p, degree)
+            # The tolerance absorbs float32 round-off of the normalized knot column.
+            n = min(n, max(1, int(np.searchsorted(times, t_max + 1e-4, side="right"))))
     decoded = np.stack([decode_params(p, times[:n], degree) for p in params_np])
     return torch.as_tensor(decoded, dtype=params.dtype, device=params.device)

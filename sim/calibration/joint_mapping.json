@@ -1,0 +1,157 @@
+{
+  "formula": "qpos = sign * (raw - 2048) * 2*pi/4096 + offset_rad",
+  "joints": {
+    "shoulder_pan": {
+      "sign": 1,
+      "offset_rad": -0.04141748127291231,
+      "turn_ticks": 1093.0
+    },
+    "shoulder_lift": {
+      "sign": 1,
+      "offset_rad": 0.27406806139104245,
+      "turn_ticks": 998.0
+    },
+    "elbow_flex": {
+      "sign": -1,
+      "offset_rad": 0.1592619195221867,
+      "turn_ticks": 1019.0
+    },
+    "wrist_flex": {
+      "sign": 1,
+      "offset_rad": 0.07844036898050517,
+      "turn_ticks": 1071.0
+    },
+    "wrist_roll": {
+      "sign": -1,
+      "offset_rad": 0.018407769454627694,
+      "turn_ticks": 1055.0
+    }
+  },
+  "upright_raw_ticks": {
+    "shoulder_pan": 2075.0,
+    "shoulder_lift": 1975.0,
+    "elbow_flex": 3071.0,
+    "wrist_flex": 1996.0,
+    "wrist_roll": 2060.0
+  },
+  "sim_upright_qpos": [
+    0.0,
+    0.16208746387539066,
+    -1.4100004264848243,
+    -0.001326631989548173,
+    0.0
+  ],
+  "sim_camera_side_at_upright": "back",
+  "camera_side_at_upright": "back",
+  "warnings": [
+    "shoulder_pan: the upright readings spread over 4.7 deg; its offset is only as good as the upright pose, so repeat the probe with each link levelled",
+    "shoulder_lift: the upright readings spread over 6.9 deg; its offset is only as good as the upright pose, so repeat the probe with each link levelled",
+    "wrist_flex: the upright readings spread over 6.2 deg; its offset is only as good as the upright pose, so repeat the probe with each link levelled"
+  ],
+  "upright_spread_deg": {
+    "shoulder_pan": 4.658203125,
+    "shoulder_lift": 6.85546875,
+    "elbow_flex": 2.373046875,
+    "wrist_flex": 6.15234375,
+    "wrist_roll": 0.966796875
+  },
+  "readings": {
+    "upright": [
+      [
+        2066.0,
+        1975.0,
+        3066.0,
+        1996.0,
+        2060.0,
+        2785.0
+      ],
+      [
+        2034.0,
+        1975.0,
+        3066.0,
+        1996.0,
+        2060.0,
+        2786.0
+      ],
+      [
+        2039.0,
+        2033.0,
+        3050.0,
+        1990.0,
+        2061.0,
+        2785.0
+      ],
+      [
+        2084.0,
+        1957.0,
+        3077.0,
+        1989.0,
+        2059.0,
+        2788.0
+      ],
+      [
+        2086.0,
+        1987.0,
+        3076.0,
+        2044.0,
+        2063.0,
+        2788.0
+      ],
+      [
+        2087.0,
+        1955.0,
+        3076.0,
+        2059.0,
+        2052.0,
+        2788.0
+      ]
+    ],
+    "moved": {
+      "shoulder_pan": [
+        982.0,
+        1975.0,
+        3066.0,
+        1996.0,
+        2060.0,
+        2785.0
+      ],
+      "shoulder_lift": [
+        2041.0,
+        977.0,
+        3047.0,
+        2003.0,
+        2060.0,
+        2786.0
+      ],
+      "elbow_flex": [
+        2078.0,
+        1964.0,
+        2052.0,
+        2000.0,
+        2062.0,
+        2785.0
+      ],
+      "wrist_flex": [
+        2085.0,
+        1987.0,
+        3076.0,
+        3067.0,
+        2061.0,
+        2788.0
+      ],
+      "wrist_roll": [
+        2089.0,
+        1987.0,
+        3076.0,
+        2046.0,
+        1005.0,
+        2788.0
+      ]
+    },
+    "flex_directions": {
+      "shoulder_lift": "front",
+      "elbow_flex": "front",
+      "wrist_flex": "front"
+    }
+  }
+}

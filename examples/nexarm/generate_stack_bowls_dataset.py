@@ -4,8 +4,8 @@
 
 Example:
     uv run python examples/nexarm/generate_stack_bowls_dataset.py \
-        --repo-id local/nexarm_stack_bowls \
-        --root outputs/datasets/nexarm_stack_bowls \
+        --repo-id local/nexarm_stack_bowls_mapped \
+        --root outputs/datasets/nexarm_stack_bowls_mapped \
         --episodes 50 --position-jitter-m 0.02
 
 Calibrated to a real arm (see calibrate_sim.py), sharded over 2 GPUs, held-out eval split:
@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 
 from lerobot.utils.constants import ACTION, OBS_STR
 from lerobot.utils.feature_utils import build_dataset_frame, hw_to_dataset_features
-from lerobot_robot_nexarm.motors.nexarm import GRIPPER_CLOSED_POS, GRIPPER_OPEN_POS, JOINT_NAMES
+from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS, GRIPPER_CLOSED_POS, GRIPPER_OPEN_POS, JOINT_NAMES
 from lerobot_robot_nexarm.nexarm_sim import (
     NexArmSim,
     NexArmSimConfig,
@@ -760,10 +760,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--repo-id", default="local/nexarm_stack_bowls")
-    parser.add_argument("--root", type=Path, default=Path("outputs/datasets/nexarm_stack_bowls"))
+    parser.add_argument("--repo-id", default="local/nexarm_stack_bowls_mapped")
+    parser.add_argument("--root", type=Path, default=Path("outputs/datasets/nexarm_stack_bowls_mapped"))
     parser.add_argument("--episodes", type=int, default=20, help="Number of accepted episodes to write")
-    parser.add_argument("--fps", type=int, default=30)
+    parser.add_argument(
+        "--fps", type=int, default=DEFAULT_FPS, help="Control and dataset rate (default: %(default)s)"
+    )
     parser.add_argument("--camera-width", type=int, default=640)
     parser.add_argument("--camera-height", type=int, default=480)
     parser.add_argument(

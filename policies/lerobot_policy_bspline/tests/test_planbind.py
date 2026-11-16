@@ -3,6 +3,7 @@ import torch
 from lerobot_policy_bspline import BsplineConfig
 from lerobot_policy_bspline.modeling_bspline import BsplineModel, BsplinePolicy
 from lerobot_policy_bspline.planbind import PlanBindModel
+from lerobot_policy_bspline.task_condition import tokenize_tasks
 from lerobot_policy_bspline.uniform_spline import (
     basis_matrix,
     derivative_bounds,
@@ -299,6 +300,53 @@ def test_diffusion_runs_through_the_runtime():
     assert BsplinePolicy(make_config(bspline_mode="diffusion")).runtime is None
 
 
+def test_diffusion_runtime_chunk_of_one_env_ignores_the_others():
+    """A short spline of one env must not cut the window of another env (results must not depend on batch)."""
+    config = make_config(bspline_mode="diffusion", bspline_runtime=True)
+    policy = BsplinePolicy(config).eval()
+    t = torch.linspace(0, 1, WINDOW)[None, :, None]
+    actions = 0.8 * torch.sin(2 * torch.pi * t * torch.arange(1, ACTION_DIM + 1) / 8).expand(2, -1, -1)
+    is_pad = torch.zeros(2, WINDOW, dtype=torch.bool)
+    is_pad[1, 6:] = True  # env 1's spline ends at frame 5: an episode end
+    params = policy.encode_actions(actions.contiguous(), is_pad)
+    # Stand in for the denoiser: global_cond's first column picks the env's spline.
+    policy.diffusion.conditional_sample = lambda batch_size, global_cond: params[global_cond[:, 0].long()]
+
+    alone = policy._diffusion_ctrl(torch.tensor([[0.0]]))
+    together = policy._diffusion_ctrl(torch.tensor([[0.0], [1.0]]))
+    torch.testing.assert_close(together[:1], alone)
+    torch.testing.assert_close(together[1:], policy._diffusion_ctrl(torch.tensor([[1.0]])))
+    # Env 0 follows its own spline to the window's end; env 1 holds its last action after frame 5.
+    traj = torch.einsum("tn,bnd->btd", policy.diffusion.fine_basis, together)
+    torch.testing.assert_close(traj[0, -4:], actions[0, -4:], atol=0.05, rtol=0)
+    assert (traj[0, -4:] - traj[0, 5]).abs().max() > 0.1
+
+
+@pytest.mark.parametrize("latency", [0, 6, 9, 13])
+def test_runtime_reads_a_chunk_up_to_the_validated_bound(latency):
+    """The config bound (2 * latency + call period - 2, or call period - 1 at latency 0) is the longest read."""
+    config = make_config(bspline_mode="onestep", planbind_latency=latency)
+    assert config.call_period == 4
+    policy = BsplinePolicy(config).eval()
+    obs = {OBS_STATE: torch.randn(BATCH, STATE_DIM), IMAGE_KEY: torch.rand(BATCH, 3, 32, 32)}
+    reads = []
+    for _ in range(60):
+        policy.select_action(dict(obs))
+        reads.append(policy.runtime.frame - 1 - policy.runtime.cmd_anchor)
+    assert max(reads) <= config.longest_read < WINDOW
+    # The bound is reached at latency 0 and when the latency is one past a multiple of the call period.
+    if latency in (0, 9, 13):
+        assert max(reads) == config.longest_read
+
+
+def test_latency_bound_rejects_reads_past_the_window():
+    assert make_config(planbind_latency=14).longest_read == 30  # 2 * 14 + 4 - 2 < 32
+    with pytest.raises(ValueError, match="planbind_latency"):
+        make_config(planbind_latency=15)  # 15 + 4 < 32 passed the former bound, but reads frame 32
+    with pytest.raises(ValueError, match="call period"):
+        make_config(planbind_latency=11, planbind_call_every=12)  # 2 * 11 + 12 - 2 = 32
+
+
 def test_plan_expires_at_the_trained_age():
     config = make_config(planbind_max_plan_age=8, planbind_fine_spacing=4)
     policy = BsplinePolicy(config).eval()
@@ -381,3 +429,17 @@ def test_select_action_keeps_the_task_through_the_queues(mode):
     for _ in range(3):
         action = policy.select_action({**obs, "task": ["open the top drawer"] * BATCH})
         assert action.shape == (BATCH, ACTION_DIM)
+
+
+def test_task_tokens_ignore_punctuation_and_case():
+    tokens = tokenize_tasks(
+        ["Put the bowl on the plate.", "put the bowl on the plate", "put_the_bowl, on the plate!"], 4096, 24
+    )
+    assert (tokens[0] > 0).sum() == 6
+    torch.testing.assert_close(tokens[1], tokens[0])
+    torch.testing.assert_close(tokens[2], tokens[0])
+
+
+def test_task_condition_keeps_the_compiled_unet():
+    policy = BsplinePolicy(make_config(bspline_mode="onestep", task_condition="hash", compile_model=True))
+    assert isinstance(policy.diffusion.unet, torch._dynamo.eval_frame.OptimizedModule)

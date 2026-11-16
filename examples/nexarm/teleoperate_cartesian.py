@@ -11,7 +11,7 @@ Usage:
     uv run python examples/nexarm/teleoperate_cartesian.py --robot sim
 
     # 2. Teleoperate physical follower arm
-    uv run python examples/nexarm/teleoperate_cartesian.py --robot real --port /dev/ttyUSB1
+    uv run python examples/nexarm/teleoperate_cartesian.py --robot real --follower-port /dev/ttyUSB1
 
     # 3. Dry-run test (headless validation)
     uv run python examples/nexarm/teleoperate_cartesian.py --robot sim --dry-run
@@ -30,15 +30,29 @@ import numpy as np
 
 from lerobot_robot_nexarm.motors import NexArmKinematicsDynamics
 from lerobot_robot_nexarm.motors.kinematics_dynamics import HOME_POSITIONS, JOINT_NAMES
-from lerobot_robot_nexarm.motors.nexarm import GRIPPER_CLOSED_POS, GRIPPER_MID_POS, GRIPPER_OPEN_POS
+from lerobot_robot_nexarm.motors.mujoco_mapping import DEFAULT_JOINT_MAPPING_PATH, load_joint_mapping
+from lerobot_robot_nexarm.motors.nexarm import (
+    DEFAULT_FPS,
+    GRIPPER_CLOSED_POS,
+    GRIPPER_MID_POS,
+    GRIPPER_OPEN_POS,
+)
 from lerobot_robot_nexarm.nexarm_sim import NexArmSim, NexArmSimConfig
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="NexArm 6-DOF Cartesian Teleoperation")
     parser.add_argument("--robot", choices=["sim", "real"], default="sim", help="Target robot (sim or real)")
-    parser.add_argument("--port", default="/dev/ttyUSB1", help="Serial port for real follower arm")
-    parser.add_argument("--fps", type=int, default=30, help="Control loop rate (Hz)")
+    parser.add_argument(
+        "--follower-port",
+        "--port",
+        dest="follower_port",
+        default="/dev/ttyUSB1",
+        help="Serial port for real follower arm",
+    )
+    parser.add_argument(
+        "--fps", type=int, default=DEFAULT_FPS, help="Control loop rate (Hz, default: %(default)s)"
+    )
     parser.add_argument("--step-mm", type=float, default=5.0, help="Default translation step (mm)")
     parser.add_argument("--step-deg", type=float, default=3.0, help="Default rotation step (degrees)")
     parser.add_argument(
@@ -48,16 +62,19 @@ def parse_args() -> argparse.Namespace:
 
 
 class RawTerminal:
-    """Context manager for non-blocking raw terminal input."""
+    """Context manager for unbuffered key input.
+
+    cbreak, not raw: Ctrl+C still interrupts and newlines still return the cursor, so the HUD draws properly.
+    """
 
     def __init__(self) -> None:
         self.fd = sys.stdin.fileno() if sys.stdin.isatty() else None
-        self.old_settings = None
+        self.old_settings: list | None = None
 
     def __enter__(self) -> RawTerminal:
         if self.fd is not None:
             self.old_settings = termios.tcgetattr(self.fd)
-            tty.setraw(self.fd)
+            tty.setcbreak(self.fd)
         return self
 
     def __exit__(self, *args) -> None:
@@ -118,7 +135,8 @@ def main() -> int:
     args = parse_args()
 
     # 1. Initialize Kinematics & Dynamics solver
-    kd = NexArmKinematicsDynamics()
+    # The standard mapping the sim uses, so raw targets reach the same pose on the sim and the real arm.
+    kd = NexArmKinematicsDynamics(joint_mapping=load_joint_mapping(DEFAULT_JOINT_MAPPING_PATH))
     fk_home = kd.forward_kinematics(HOME_POSITIONS)
 
     target_xyz = fk_home["position"].copy()
@@ -137,7 +155,7 @@ def main() -> int:
     else:
         from lerobot_robot_nexarm.nexarm_follower import NexArmFollower, NexArmFollowerConfig
 
-        config = NexArmFollowerConfig(port=args.port, id="cartesian_teleop")
+        config = NexArmFollowerConfig(port=args.follower_port, id="cartesian_teleop")
         robot = NexArmFollower(config)
         robot.connect()
 
@@ -244,6 +262,8 @@ def main() -> int:
                 sleep_t = max(0.0, (1.0 / args.fps) - elapsed)
                 time.sleep(sleep_t)
 
+    except KeyboardInterrupt:
+        pass
     finally:
         if robot is not None and robot.is_connected:
             robot.disconnect()

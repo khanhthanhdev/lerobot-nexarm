@@ -22,6 +22,8 @@ def test_local_dry_run_preserves_dataset_and_output_paths(monkeypatch, tmp_path,
             "--repo-id",
             "owner/bowls",
             "--dry-run",
+            "--mixed-precision",
+            "bf16",
             "--output_dir=result",
         ],
     )
@@ -41,6 +43,8 @@ def test_local_dry_run_preserves_dataset_and_output_paths(monkeypatch, tmp_path,
     command = capsys.readouterr().out
     assert "--dataset.repo_id=owner/bowls" in command
     assert f"--output_dir={tmp_path / 'result'}" in command
+    # accelerate launch's own flag is ignored: LeRobot passes its config value to Accelerator.
+    assert "--accelerator.mixed_precision=bf16" in command
     run.assert_not_called()
 
 

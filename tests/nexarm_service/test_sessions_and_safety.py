@@ -18,9 +18,11 @@ from fastapi.testclient import TestClient  # noqa: E402
 from lerobot_robot_nexarm.motors.nexarm import GRIPPER_CLOSED_POS, GRIPPER_OPEN_POS, JOINT_NAMES  # noqa: E402
 from nexarm_service import calibration, safety  # noqa: E402
 from nexarm_service.app import API_PREFIX, create_app  # noqa: E402
+from nexarm_service.arm_worker import ArmWorker  # noqa: E402
 from nexarm_service.events import EventHub  # noqa: E402
+from nexarm_service.profiles import RobotProfile  # noqa: E402
 from nexarm_service.session import SessionKind, SessionManager  # noqa: E402
-from tests.nexarm_service.fakes import FakeBus, FakeHardware  # noqa: E402
+from tests.nexarm_service.fakes import FakeBus, FakeFollower, FakeHardware  # noqa: E402
 
 PROFILE = {"name": "bench", "follower_port": "FOLLOWER", "leader_port": "LEADER"}
 REST = [2000, 2100, 1900, 2050, 2048, 2000]
@@ -58,6 +60,14 @@ def test_clamp_action_limits_every_joint():
     assert out["shoulder_pan.pos"] == safety.SOFT_LIMITS["shoulder_pan"][1]
     low = safety.clamp_action({f"{n}.pos": -5.0 for n in JOINT_NAMES})
     assert low["gripper.pos"] == GRIPPER_OPEN_POS
+
+
+def test_clamp_action_refuses_non_finite_values_and_drops_unknown_keys():
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError, match="gripper.pos"):
+            safety.clamp_action({**{f"{n}.pos": 2048.0 for n in JOINT_NAMES}, "gripper.pos": bad})
+    out = safety.clamp_action({**{f"{n}.pos": 2048.0 for n in JOINT_NAMES}, "extra": 1.0})
+    assert set(out) == {f"{n}.pos" for n in JOINT_NAMES}
 
 
 def test_capture_rest_skips_corrupt_reads_and_averages_a_steady_run():
@@ -167,6 +177,47 @@ def test_heartbeat_keeps_the_lease_alive(tmp_path):
             assert client.post(f"{API_PREFIX}/sessions/{sid}/heartbeat").status_code == 200
             app.state.sessions.tick()
         assert app.state.sessions.current() is not None
+
+
+def test_a_leader_that_fails_to_connect_leaves_the_follower_torque_off(tmp_path):
+    hw = FakeHardware(follower_pos=REST)
+
+    def refuse(calibrate=True):
+        raise ConnectionError("no leader on that port")
+
+    hw.leader.connect = refuse
+    app, client = make_client(tmp_path, hw)
+    with client:
+        assert start_teleop(client).status_code == 502
+    assert hw.follower_bus.torque_calls == [True, False]
+
+
+def test_a_camera_that_fails_to_open_still_closes_the_follower_port(tmp_path):
+    class CameraFails(FakeFollower):
+        """Like the real follower: the bus opens first, a camera fails, and is_connected stays false."""
+
+        @property
+        def is_connected(self):
+            return self.bus.connected and self.camera_ok
+
+        def connect(self, calibrate=True):
+            self.camera_ok = False
+            self.bus.connect()
+            raise ConnectionError("camera 0 did not open")
+
+        def disconnect(self):
+            raise AssertionError("disconnect() refuses a follower that is not connected")
+
+    class Worker(ArmWorker):
+        needs_leader = False
+
+    hw = FakeHardware(follower_pos=REST)
+    hw.follower = CameraFails(hw.follower_bus)
+    worker = Worker(RobotProfile(**PROFILE), hw, EventHub())
+    with pytest.raises(ConnectionError, match="camera"):
+        worker.start()
+    assert hw.follower_bus.connected is False
+    assert hw.follower_bus.bridge_calls == [False]  # left the bridge mode on the way out
 
 
 def test_unsettled_arm_fails_the_start_and_releases_the_slot(tmp_path):
@@ -294,7 +345,7 @@ class BlockingWorker:
 
 def test_stop_during_start_waits_for_start_then_stops_the_worker():
     worker = BlockingWorker()
-    manager = SessionManager(EventHub(), {SessionKind.teleoperation: lambda p, params: worker})
+    manager = SessionManager(EventHub(), {SessionKind.teleoperation: lambda p, params, sid: worker})
     results = {}
     starter = threading.Thread(
         target=lambda: results.setdefault("start", manager.start(SessionKind.teleoperation, "bench"))
@@ -323,7 +374,7 @@ def test_stop_after_a_failed_start_is_a_no_op():
             raise RuntimeError("no port")
 
     worker = Failing()
-    manager = SessionManager(EventHub(), {SessionKind.teleoperation: lambda p, params: worker})
+    manager = SessionManager(EventHub(), {SessionKind.teleoperation: lambda p, params, sid: worker})
     starter = threading.Thread(
         target=lambda: pytest.raises(RuntimeError, manager.start, SessionKind.teleoperation, "bench")
     )
@@ -337,3 +388,24 @@ def test_stop_after_a_failed_start_is_a_no_op():
     stopper.join(5)
     assert "stop" not in worker.order and manager.current() is None
     assert manager.last().state == "failed"
+
+
+def test_a_stop_that_races_the_start_never_runs_before_it():
+    worker = BlockingWorker()
+    worker.release_start.set()
+    manager = SessionManager(EventHub(), {SessionKind.teleoperation: lambda p, params, sid: worker})
+    publish, stopper = manager._publish, []
+
+    def publish_then_stop(info):
+        # The first event makes the session visible; a stop arriving right then must wait for start().
+        if not stopper:
+            stopper.append(threading.Thread(target=manager.stop, args=(info.id,)))
+            stopper[0].start()
+            stopper[0].join(0.3)
+        publish(info)
+
+    manager._publish = publish_then_stop
+    manager.start(SessionKind.teleoperation, "bench")
+    stopper[0].join(5)
+    assert worker.order == ["start-begin", "start-end", "stop"]
+    assert manager.current() is None and manager.last().state == "stopped"

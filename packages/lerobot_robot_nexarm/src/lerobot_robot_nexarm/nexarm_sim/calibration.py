@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from lerobot_robot_nexarm.motors.mujoco_mapping import JOINT_MAPPING_VERSION
+from lerobot_robot_nexarm.motors.mujoco_mapping import DEFAULT_JOINT_MAPPING_VERSION
 from lerobot_robot_nexarm.motors.nexarm import JOINT_NAMES
 
 from .mujoco_backend import SIM_DYNAMICS_MODEL, NexArmMujocoBackend
@@ -71,7 +71,7 @@ class SimCalibration:
     source: dict[str, Any] = field(default_factory=dict)
     fps: int | None = None
     fitted_joints: list[str] | None = None
-    joint_mapping: str = JOINT_MAPPING_VERSION
+    joint_mapping: str = DEFAULT_JOINT_MAPPING_VERSION
     # The sim servo model the scales were fitted against; they are corrections to it, so another model voids them.
     dynamics_model: str = SIM_DYNAMICS_MODEL
 
@@ -98,7 +98,9 @@ class SimCalibration:
         path.write_text(json.dumps(asdict(self), indent=2) + "\n", encoding="utf-8")
 
     @classmethod
-    def load(cls, path: Path | str, joint_mapping_version: str = JOINT_MAPPING_VERSION) -> SimCalibration:
+    def load(
+        cls, path: Path | str, joint_mapping_version: str = DEFAULT_JOINT_MAPPING_VERSION
+    ) -> SimCalibration:
         """Load a calibration, refusing one fitted under a joint mapping other than ``joint_mapping_version``."""
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
         joint_mapping = raw.get("joint_mapping")

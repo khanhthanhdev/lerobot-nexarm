@@ -144,7 +144,8 @@ class BsplinePolicy(DiffusionPolicy):
     def _diffusion_ctrl(self, global_cond: Tensor) -> Tensor:
         """Denoise a spline, decode one window and fit it to the fine grid ``(B, n_fine, D)``.
 
-        A spline shorter than the window holds its last action, so the fit never extrapolates.
+        Each row is decoded over the whole window on its own; past its spline's end it holds its own last
+        action, so the fit never extrapolates and a row does not depend on the other envs in the batch.
         """
         model = self.diffusion
         params = model.conditional_sample(global_cond.shape[0], global_cond=global_cond)
@@ -154,10 +155,8 @@ class BsplinePolicy(DiffusionPolicy):
             time_scale=self.config.bspline_time_scale,
             n_actions=self.config.bspline_window,
             speed_up=self.config.bspline_speed_up,
+            truncate=False,
         )
-        hold = self.config.bspline_window - actions.shape[1]
-        if hold:
-            actions = torch.cat([actions, actions[:, -1:].expand(-1, hold, -1)], dim=1)
         return torch.einsum("nt,btd->bnd", model.fine_fit, actions)
 
     @torch.no_grad()

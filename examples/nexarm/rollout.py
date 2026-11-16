@@ -21,7 +21,7 @@
 #   python examples/nexarm/rollout.py \
 #       --leader-port /dev/ttyUSB0 --follower-port /dev/ttyUSB1 \
 #       --policy-path outputs/train/nexarm_act/checkpoints/last/pretrained_model \
-#       --strategy dagger --repo-id YOUR_HF_USERNAME/nexarm_dagger --task "Pick up the cube"
+#       --strategy dagger --repo-id YOUR_HF_USERNAME/rollout_nexarm_dagger --task "Pick up the cube"
 #
 # Alternatively, use the CLI directly:
 #   lerobot-rollout \
@@ -83,7 +83,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--repo-id",
         default=None,
-        help="Dataset destination repository id (required for sentry/highlight/dagger, e.g. YOUR_HF_USERNAME/eval_nexarm)",
+        help="Dataset to record into, named <user>/rollout_<name> (required for sentry/highlight/dagger)",
     )
     parser.add_argument(
         "--task",
@@ -138,6 +138,9 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if args.strategy in ("sentry", "highlight", "dagger") and not args.repo_id:
         parser.error(f"--strategy {args.strategy} requires --repo-id to specify the dataset destination")
+    if args.repo_id and not args.repo_id.split("/", 1)[-1].startswith("rollout_"):
+        # lerobot-rollout refuses other names, but only after it has connected the arm.
+        parser.error("--repo-id must be named <user>/rollout_<name>")
     return args
 
 
@@ -236,7 +239,8 @@ def rollout_command(args: argparse.Namespace) -> list[str]:
     if args.duration > 0:
         cmd.append(f"--duration={args.duration}")
     if args.repo_id:
-        cmd.append(f"--dataset.repo_id={args.repo_id}")
+        # Without it LeRobot stamps the dataset 30 fps whatever rate the loop runs at.
+        cmd += [f"--dataset.repo_id={args.repo_id}", f"--dataset.fps={args.fps}"]
     if args.rerun_save_path:
         cmd.append(f"--rerun_save_path={args.rerun_save_path}")
     return cmd

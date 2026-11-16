@@ -46,7 +46,7 @@ class NexArmFollower(Robot):
     NexArm 6-DOF desktop robot arm (follower/slave).
 
     The follower connects to a slave ESP32 via USB serial at 1 Mbps. The ESP32
-    forwards commands through an AT32F421 co-processor to HX-30HM serial bus
+    forwards commands through an AT32F421 co-processor to HX-series serial bus
     servos. CMD 68 enters LeRobot bridge mode for direct servo access via
     CMD 96 (read positions) and CMD 97 (write positions).
     """
@@ -98,8 +98,19 @@ class NexArmFollower(Robot):
         elif self.calibration_fpath.is_file() and not self.calibration:
             self._load_calibration()
 
-        for cam in self.cameras.values():
-            cam.connect()
+        try:
+            for cam in self.cameras.values():
+                cam.connect()
+        except Exception:
+            # is_connected stays False while a camera is down, so disconnect() would refuse: undo the bus here.
+            for cam in self.cameras.values():
+                with contextlib.suppress(Exception):
+                    if cam.is_connected:
+                        cam.disconnect()
+            with contextlib.suppress(Exception):
+                self.bus.exit_lerobot_mode()
+            self.bus.disconnect()
+            raise
 
         self.configure()
         logger.info(f"{self} connected.")

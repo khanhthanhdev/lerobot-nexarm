@@ -13,7 +13,7 @@ uv run python examples/nexarm/simulate.py
 Optional flags:
 
 - `--model sim/description/mjcf/scene.xml`: Specify a custom MJCF scene model.
-- `--fps 30`: Target simulation frame rate.
+- `--fps 20`: Target simulation frame rate (20 by default, the rate of the real rig and the sim datasets).
 
 ## 6-DOF Cartesian keyboard teleoperation
 
@@ -70,8 +70,10 @@ while training, a policy trained on the real or sim stack-bowls datasets:
 
 ```bash
 uv run lerobot-eval --policy.path=outputs/train/act_stack_bowls/checkpoints/last/pretrained_model \
-    --env.type=nexarm --env.task=NexArmStackBowls-v0 --eval.n_episodes=20
+    --env.type=nexarm --env.task=NexArmStackBowls-v0 --env.stack_order=red,blue,black --eval.n_episodes=20
 ```
+
+`--env.stack_order=red,blue,black` fixes the bowl order for a policy trained on one order, such as the published sim dataset `thanhkt/nexarm_stack_bowls_sim_mapped` or the real stack-bowls data; without it the env cycles all six orders. Like the dataset generators, the env uses the standard joint mapping `sim/calibration/joint_mapping.json` by default.
 
 `--env.bowl_shift_m=0.03` tests reactivity: when the middle bowl is first lifted, the bottom bowl slides 3 cm in a seeded random direction that keeps it clear of the top bowl, once per episode. The default, 0, leaves the bowls in place.
 
@@ -79,6 +81,8 @@ The Isaac Lab twin of this task, for parallel training in Isaac Sim, is describe
 [`sim/isaac_lab/README.md`](../../sim/isaac_lab/README.md).
 
 ## Generate a dataset
+
+For stack bowls you can skip this section: the published sim dataset `thanhkt/nexarm_stack_bowls_sim_mapped` (300 episodes, 20 fps, three cameras, standard joint mapping) is the one to train on; see [Sim training, The published simulation dataset](../guides/sim-training.md#the-published-simulation-dataset). There is no published pick-and-place dataset, so generate it yourself.
 
 Generate scripted pick-and-place demonstrations. Visual, dynamics and object domain randomization (DR) is on by default; `--no-dr` disables it. Each new run needs its own `--root`: a fresh run on an existing root is an error, and `--resume` appends to it.
 
@@ -98,7 +102,7 @@ MUJOCO_GL=egl uv run python examples/nexarm/generate_sim_dataset.py \
     --action-delay-steps 2
 ```
 
-The 3-bowl stacking generator `generate_stack_bowls_dataset.py` takes the same flags. For data meant for the real arm, fit the simulation to your arm first and pass `--calibration`: see [Calibration](../guides/calibration.md). All generation flags, resuming and stale datasets are covered in [the pipeline guide, section 1a](../guides/pipeline.md#1a-simulation-scripted-demonstrations); generating on several GPUs in [Sim training](../guides/sim-training.md).
+Both generators record at 20 fps with the standard joint mapping by default, like the published dataset. The 3-bowl stacking generator `generate_stack_bowls_dataset.py` takes the same flags. For data meant for the real arm, fit the simulation to your arm first and pass `--calibration`: see [Calibration](../guides/calibration.md). All generation flags, resuming and stale datasets are covered in [the pipeline guide, section 1a](../guides/pipeline.md#1a-simulation-scripted-demonstrations); generating on several GPUs in [Sim training](../guides/sim-training.md).
 
 ## Rerun 3D showcase
 
@@ -115,4 +119,4 @@ uv run python examples/nexarm/visualize_rerun_sim.py --mode workspace
 uv run python examples/nexarm/visualize_rerun_sim.py --mode all --view save
 ```
 
-Next: train a policy on the generated data with [the pipeline guide](../guides/pipeline.md#2-training).
+Next: train a policy on the published or generated data with [the pipeline guide](../guides/pipeline.md#2-training).

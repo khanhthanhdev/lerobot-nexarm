@@ -54,11 +54,18 @@ SOFT_LIMITS: dict[str, tuple[int, int]] = _soft_limits()
 
 
 def clamp_action(action: Mapping[str, float]) -> dict[str, float]:
-    """Clamp every ``<joint>.pos`` value to its soft limit; unknown keys are rejected."""
+    """Clamp every ``<joint>.pos`` value to its soft limit; keys other than the six joints are dropped.
+
+    Raises ValueError on a NaN or infinite value: ``min``/``max`` would turn NaN into a limit and send the
+    joint there, so a broken action is refused instead of clamped.
+    """
     out: dict[str, float] = {}
     for name in JOINT_NAMES:
         low, high = SOFT_LIMITS[name]
-        out[f"{name}.pos"] = float(max(low, min(high, action[f"{name}.pos"])))
+        value = float(action[f"{name}.pos"])
+        if not math.isfinite(value):
+            raise ValueError(f"{name}.pos is {value}, not a finite position")
+        out[f"{name}.pos"] = float(max(low, min(high, value)))
     return out
 
 

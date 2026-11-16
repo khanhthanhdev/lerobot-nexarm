@@ -35,8 +35,9 @@ from .scene_spec import USD_DIR, SceneSpec, camera_apertures
 PERMUTATIONS = ((0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0))
 SPEC = SceneSpec.load()
 CONTROL_HZ = SPEC.data["physics"]["control_hz"]
-# Physics steps per control step. MuJoCo runs about 2 ms steps; 17 per 30 Hz frame gives 1.96 ms, as there.
-DECIMATION = 17
+# Physics steps per control step. MuJoCo fits a whole number of its 2 ms steps into a frame; 25 per 20 Hz frame
+# gives exactly 2 ms, as there.
+DECIMATION = 25
 
 
 @configclass

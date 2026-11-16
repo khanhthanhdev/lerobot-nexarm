@@ -149,8 +149,10 @@ def frame(owner: str, name: str, episode: int, camera: str, frame: int, request:
 
 @router.get("/datasets/{owner}/{name}/excluded", tags=["datasets"])
 def get_excluded(owner: str, name: str, request: Request) -> list[int]:
+    store = request.app.state.dataset_store
     try:
-        return request.app.state.dataset_store.excluded(f"{owner}/{name}")
+        store.path(f"{owner}/{name}")  # raises DatasetNotFoundError; excluded() alone never does
+        return store.excluded(f"{owner}/{name}")
     except DatasetNotFoundError as exc:
         raise _not_found(exc) from exc
 
@@ -267,30 +269,36 @@ async def upload_archive(owner: str, name: str, request: Request, replace: bool 
     state.scratch.mkdir(parents=True, exist_ok=True)
     received = state.scratch / f"upload-{uuid.uuid4().hex}.tar.gz"
     incoming = target.parent / f".incoming-{uuid.uuid4().hex[:8]}"
+
+    def install() -> DatasetSummary:
+        # Blocking file work (extract, swap, delete the old copy, hash the summary): off the event loop.
+        extract(received, incoming)
+        if not (incoming / "meta" / "info.json").is_file():
+            raise ArchiveError("the archive is not a LeRobot dataset (no meta/info.json)")
+        (incoming / "meta" / TRANSFER_MARKER).write_text(json.dumps({"transferred": True}), encoding="utf-8")
+        if target.exists():
+            old = target.with_name(f".old-{uuid.uuid4().hex[:8]}")
+            target.rename(old)
+            incoming.rename(target)
+            shutil.rmtree(old, ignore_errors=True)
+        else:
+            incoming.rename(target)
+        return state.dataset_store.summary(repo)
+
+    def clean_up() -> None:
+        received.unlink(missing_ok=True)
+        shutil.rmtree(incoming, ignore_errors=True)
+
     try:
         with open(received, "wb") as f:
             async for chunk in request.stream():
-                f.write(chunk)
+                await run_in_threadpool(f.write, chunk)
         try:
-            await run_in_threadpool(extract, received, incoming)
-            if not (incoming / "meta" / "info.json").is_file():
-                raise ArchiveError("the archive is not a LeRobot dataset (no meta/info.json)")
-            (incoming / "meta" / TRANSFER_MARKER).write_text(
-                json.dumps({"transferred": True}), encoding="utf-8"
-            )
-            if target.exists():
-                old = target.with_name(f".old-{uuid.uuid4().hex[:8]}")
-                target.rename(old)
-                incoming.rename(target)
-                shutil.rmtree(old, ignore_errors=True)
-            else:
-                incoming.rename(target)
-            summary = state.dataset_store.summary(repo)
+            summary = await run_in_threadpool(install)
         except (ArchiveError, DatasetNotFoundError, KeyError) as exc:
             raise HTTPException(422, f"rejected the dataset archive: {exc}") from exc
     finally:
-        received.unlink(missing_ok=True)
-        shutil.rmtree(incoming, ignore_errors=True)
+        await run_in_threadpool(clean_up)
     return summary
 
 

@@ -10,7 +10,7 @@ Everything you need to use and develop the Hiwonder NexArm on LeRobot. Pick the 
 
 1. [Install](getting-started/install.md)
 2. [Simulation quickstart](getting-started/simulation.md): viewer, keyboard teleoperation, gym environments, dataset generation
-3. [Pipeline, section 2](guides/pipeline.md#2-training): train a policy on the generated data and evaluate it in simulation
+3. [Pipeline, section 2](guides/pipeline.md#2-training): train a policy on the published sim dataset `thanhkt/nexarm_stack_bowls_sim_mapped` or on data you generated, and evaluate it in simulation
 
 ### I have the arms and want a first trained policy
 
@@ -51,31 +51,31 @@ Everything you need to use and develop the Hiwonder NexArm on LeRobot. Pick the 
 
 ## Map of the documentation
 
-| Section            | Page                                                                          | What it covers                                                           |
-| ------------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| Commands           | [Running NexArm](running.md)                                                  | Every command on one page: ports, cameras, settings, collection, train   |
-| Getting started    | [Install](getting-started/install.md)                                         | uv, dependency profiles, Git LFS, Hugging Face login, serial permissions |
-|                    | [Simulation](getting-started/simulation.md)                                   | MuJoCo viewer, keyboard teleop, gym environments, dataset generation     |
-|                    | [Hardware](getting-started/hardware.md)                                       | Wiring, ports, cameras, teleoperation, vision grasp, camera alignment    |
-| Guides             | [Pipeline](guides/pipeline.md)                                                | Record, inspect, train, roll out, benchmark                              |
-|                    | [Data collection](guides/data-collection.md)                                  | The stack-bowls collection rig                                           |
-|                    | [Rollout](guides/rollout.md)                                                  | Run policies on the arm and in sim, strategies, DAgger, success rate     |
-|                    | [Stack-bowls rollout](guides/stack-bowls-rollout.md)                          | Download the published models and run them on the rig, step by step      |
-|                    | [Training tips](guides/training-tips.md)                                      | Data quality, policy choice, training length, evaluation                 |
-|                    | [TurboVLA](guides/turbovla.md)                                                | TurboVLA install, training, rollout, checkpoint conversion               |
-|                    | [Sim training](guides/sim-training.md)                                        | Multi-GPU dataset generation and training                                |
-|                    | [Server training](guides/server-training.md)                                  | Remote GPU server and Slurm                                              |
-|                    | [Calibration](guides/calibration.md)                                          | Real to sim to real: arm zeros, joint mapping, dynamics, cameras, deploy |
-|                    | [Desktop app](guides/desktop-app.md)                                          | The `lerobot-nexarm-service` engine                                      |
-| Reference          | [Architecture](reference/architecture.md)                                     | LeRobot basics, plugins, code layout, protocol, conventions              |
-|                    | [Python API](reference/python-api.md)                                         | Kinematics and dynamics, motor bus, idle torque timeout                  |
-|                    | [Troubleshooting](reference/troubleshooting.md)                               | Ports, timeouts, cameras, slow recording, weak policies                  |
-| Vendor tutorials   | [Hiwonder 1-8](hiwonder/1_Getting_Started_NexArm.md)                          | The vendor's getting started, ESP32, motion control, vision, peripherals |
-| Next to their code | [`sim/README.md`](../sim/README.md)                                           | MuJoCo, URDF and Isaac Lab assets and exporters                          |
-|                    | [`examples/nexarm/stack_bowls_act.md`](../examples/nexarm/stack_bowls_act.md) | ACT on the stack-bowls dataset, multi-GPU and resume                     |
-|                    | [`firmware/`](../firmware/README.md), [`hardware/`](../hardware/README.md)    | Controller firmware, protocol documents, mechanical files                |
-|                    | [`docker/`](../docker/README.md)                                              | The CPU image of this repository                                         |
-|                    | [`service/`](service/)                                                        | The engine's API contract (`openapi.json`, `events.json`)                |
+| Section            | Page                                                                          | What it covers                                                                        |
+| ------------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Commands           | [Running NexArm](running.md)                                                  | Every command on one page: ports, cameras, settings, collection, train                |
+| Getting started    | [Install](getting-started/install.md)                                         | uv, dependency profiles, Git LFS, Hugging Face login, serial permissions              |
+|                    | [Simulation](getting-started/simulation.md)                                   | MuJoCo viewer, keyboard teleop, gym environments, dataset generation                  |
+|                    | [Hardware](getting-started/hardware.md)                                       | Wiring, ports, cameras, teleoperation, scripted pick-and-place demo, camera alignment |
+| Guides             | [Pipeline](guides/pipeline.md)                                                | Record, inspect, train, roll out, benchmark                                           |
+|                    | [Data collection](guides/data-collection.md)                                  | The stack-bowls collection rig                                                        |
+|                    | [Rollout](guides/rollout.md)                                                  | Run policies on the arm and in sim, strategies, DAgger, success rate                  |
+|                    | [Stack-bowls rollout](guides/stack-bowls-rollout.md)                          | Download the published models and run them on the rig, step by step                   |
+|                    | [Training tips](guides/training-tips.md)                                      | Data quality, policy choice, training length, evaluation                              |
+|                    | [TurboVLA](guides/turbovla.md)                                                | TurboVLA install, training, rollout, checkpoint conversion                            |
+|                    | [Sim training](guides/sim-training.md)                                        | Multi-GPU dataset generation and training                                             |
+|                    | [Server training](guides/server-training.md)                                  | Remote GPU server and Slurm                                                           |
+|                    | [Calibration](guides/calibration.md)                                          | Real to sim to real: arm zeros, joint mapping, dynamics, cameras, deploy              |
+|                    | [Desktop app](guides/desktop-app.md)                                          | The `lerobot-nexarm-service` engine                                                   |
+| Reference          | [Architecture](reference/architecture.md)                                     | LeRobot basics, plugins, code layout, protocol, conventions                           |
+|                    | [Python API](reference/python-api.md)                                         | Kinematics and dynamics, motor bus, idle torque timeout                               |
+|                    | [Troubleshooting](reference/troubleshooting.md)                               | Ports, timeouts, cameras, slow recording, weak policies                               |
+| Vendor tutorials   | [Hiwonder 1-8](hiwonder/1_Getting_Started_NexArm.md)                          | The vendor's getting started, ESP32, motion control, vision, peripherals              |
+| Next to their code | [`sim/README.md`](../sim/README.md)                                           | MuJoCo, URDF and Isaac Lab assets and exporters                                       |
+|                    | [`examples/nexarm/stack_bowls_act.md`](../examples/nexarm/stack_bowls_act.md) | ACT on the stack-bowls dataset, multi-GPU and resume                                  |
+|                    | [`firmware/`](../firmware/README.md), [`hardware/`](../hardware/README.md)    | Controller firmware, protocol documents, mechanical files                             |
+|                    | [`docker/`](../docker/README.md)                                              | The CPU image of this repository                                                      |
+|                    | [`service/`](service/)                                                        | The engine's API contract (`openapi.json`, `events.json`)                             |
 
 The vendor tutorials, in order: [1 Getting started](hiwonder/1_Getting_Started_NexArm.md), [2 ESP32 development basics](hiwonder/2_ESP32_Development_Basics.md), [3 Motion control](hiwonder/3_Motion_Control.md), [4 AI vision features](hiwonder/4_AI_Vision_Features.md), [5 WonderMK large AI model features](hiwonder/5_WonderMK_Large_AI_Model_Features.md), [6 External controller integration](hiwonder/6_External_Controller_Integration.md), [7 Peripheral control basics](hiwonder/7_Peripheral_Control_Basics.md), [8 Imitation learning tutorial](hiwonder/8_Imitation_Learning_Tutorial.md).
 

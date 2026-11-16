@@ -4,6 +4,8 @@
 # Rig defaults, as in collect.sh: follower /dev/ttyUSB1, front and wrist cameras by stable /dev/v4l/by-id
 # paths, top RealSense auto-detected. The weights come from outputs/models/stack_bowls/<policy>, downloaded
 # on the first run. Any flag passed here overrides these, e.g. --follower-port /dev/ttyUSB0 or --duration 60.
+# --strategy sentry --repo-id <hf_user>/rollout_<name> records the trials as a dataset (rollout.py's --repo-id);
+# --model-repo <repo> runs another Hub repo of the same kind of model instead of the preset's.
 # TASK sets the prompt (TurboVLA reads it; B-spline and Plan-Bind always stack red, blue, black).
 set -euo pipefail
 policy="${1:?usage: $0 planbind|bspline|turbovla [rollout.py flags...]}"

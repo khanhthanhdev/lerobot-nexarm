@@ -133,6 +133,7 @@ class DatasetOps:
         target = self._require_new(new_repo_id)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(self._store.path(repo_id)), str(target))
+        self._store.move_curation(repo_id, new_repo_id)
         return {"repo_id": new_repo_id}
 
     # -- Hub -----------------------------------------------------------------------------------
@@ -149,7 +150,11 @@ class DatasetOps:
         target = self._store.root / repo_id
         if target.exists():
             raise DatasetEditError(f"{repo_id} already exists locally")
-        snapshot_download(repo_id, repo_type="dataset", revision=revision, local_dir=target)
+        try:
+            snapshot_download(repo_id, repo_type="dataset", revision=revision, local_dir=target)
+        except BaseException:
+            shutil.rmtree(target, ignore_errors=True)  # a partial download would block every retry
+            raise
         try:
             self._store.path(repo_id)
         except DatasetNotFoundError as exc:

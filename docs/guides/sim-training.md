@@ -1,16 +1,18 @@
 # Train NexArm policies on simulation data with several GPUs
 
 This guide goes from an empty machine to trained TurboVLA, ACT and B-spline Policy checkpoints, using datasets
-generated in the MuJoCo simulation. Run every command from the repository root on a Linux machine with NVIDIA GPUs.
+from the MuJoCo simulation: the published stack-bowls dataset
+[`thanhkt/nexarm_stack_bowls_sim_mapped`](#the-published-simulation-dataset), or data you generate yourself. Run
+every command from the repository root on a Linux machine with NVIDIA GPUs.
 
-The steps:
+Set up the machine first ([Before you start](#before-you-start)). Then the steps:
 
-1. Set up the machine.
-2. Generate the simulation datasets (rendering spread across GPUs).
-3. Train TurboVLA with Accelerate.
-4. Train ACT with Accelerate.
-5. Train B-spline Policy with Accelerate.
-6. Evaluate the checkpoints in simulation.
+1. Get the simulation data: the published dataset, or generate your own (rendering spread across GPUs).
+2. Train TurboVLA with Accelerate.
+3. Train ACT with Accelerate.
+4. Train B-spline Policy with Accelerate.
+5. Evaluate the checkpoints in simulation.
+6. Check the points to settle before running on the real arm.
 
 For single-GPU training, real-robot collection and rollout, see [the pipeline guide](pipeline.md).
 
@@ -20,17 +22,49 @@ For single-GPU training, real-robot collection and rollout, see [the pipeline gu
 
 | Task           | Generator                                         | Prompt                                                                                                 | Typical length |
 | -------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------- |
-| Stack bowls    | `examples/nexarm/generate_stack_bowls_dataset.py` | One of six bowl orders, e.g. _"Stack the bowls with red on bottom, blue in middle, and black on top."_ | ~340 frames    |
+| Stack bowls    | `examples/nexarm/generate_stack_bowls_dataset.py` | One of six bowl orders, e.g. _"Stack the bowls with red on bottom, blue in middle, and black on top."_ | ~440 frames    |
 | Pick and place | `examples/nexarm/generate_sim_dataset.py`         | _"Pick up the red cube, place it in the green target zone, and release it."_                           | ~375 frames    |
 
-Every episode records the `front`, `wrist` and `top` cameras (640 x 480, 30 FPS), the six joint positions as
+Every episode records the `front`, `wrist` and `top` cameras (640 x 480, one frame per 20 fps step), the six joint positions as
 state, and the six joint targets as action, in raw servo units. Sim datasets use `robot_type="nexarm_follower"`,
 the same as real datasets, so the same trainers read both.
 
-Raw 2048 on every arm servo is the real arm's Home pose in the simulation too: the upper arm vertical, the
-forearm and closed gripper horizontal. Each dataset's `generation_report.json` records this as
-`joint_mapping: servo_4096_v2`. Sim datasets or calibrations made before this mapping (`servo_4096_v1` or no
-`joint_mapping` at all) describe a different pose for the same numbers. Regenerate them; do not mix them in.
+The simulation turns raw servo values into joint angles with the standard joint mapping,
+[`sim/calibration/joint_mapping.json`](../../sim/calibration/joint_mapping.json): the per-joint sign and zero offset
+measured on the owner's follower with `tools/nexarm/probe_joint_mapping.py`. The sim robot, the gym env, both
+generators and `calibrate_sim.py` use it by default, so the same raw numbers put the sim arm in the same pose as the
+real one. Each dataset's `generation_report.json` records the mapping it was made with (`joint_mapping`, for the
+standard file `servo_4096_v2+probe-607a0f442b09`). Data made under another mapping, such as the earlier sim datasets
+generated without it (the identity mapping, `servo_4096_v2`, many of them at 30 fps) or before the servo-constant formula
+(`servo_4096_v1` or no `joint_mapping` at all), describes a different pose for the same numbers: do not train on it
+or mix it in. Re-measure the mapping only for another arm or after re-assembly ([Calibration, Step
+0](calibration.md#step-0-before-you-start)).
+
+### The published simulation dataset
+
+[`thanhkt/nexarm_stack_bowls_sim_mapped`](https://huggingface.co/datasets/thanhkt/nexarm_stack_bowls_sim_mapped)
+(public) is the simulation dataset to train on. Use it unless you need another task, bowl order or calibration.
+
+| Property      | Value                                                                                                    |
+| ------------- | -------------------------------------------------------------------------------------------------------- |
+| Size          | 300 episodes, 132,902 frames, 20 fps                                                                     |
+| Robot         | `robot_type="nexarm_follower"`, six joint positions as state, six joint targets as action (raw units)    |
+| Cameras       | `front`, `wrist`, `top`, 640 x 480                                                                       |
+| Task          | Stack bowls in one fixed order: red (bottom), blue, black (top). One prompt for every episode            |
+| Generation    | `generate_stack_bowls_dataset.py`, physical grasp mode, domain randomization on, no sim calibration file |
+| Joint mapping | `servo_4096_v2+probe-607a0f442b09`, the standard mapping                                                 |
+| Provenance    | `generation_report.json` in the Hub dataset repo                                                         |
+
+Pass it as `--dataset.repo_id=thanhkt/nexarm_stack_bowls_sim_mapped` with no `--dataset.root`: LeRobot downloads it
+once into `~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_sim_mapped`. `train_stack_bowls_act.py` takes
+`--repo-id thanhkt/nexarm_stack_bowls_sim_mapped` with no `--dataset-root` and pins the Hub revision it downloads.
+
+Because every episode stacks red, blue, black, a policy trained on it learns that order only. Evaluate it with
+`--env.stack_order=red,blue,black`; without it the env cycles all six orders, and the policy can succeed at most one
+time in six.
+
+Data you add to it, such as more generated episodes or a merge with real data, must use the same joint mapping
+(the default), 20 fps and the same cameras.
 
 ### How the stack-bowls generator grasps bowls
 
@@ -71,21 +105,30 @@ uv run python examples/nexarm/setup_turbovla.py --download-pretrained   # option
 Check the setup before spending GPU hours:
 
 ```bash
-uv run python sim/test_sim_models.py
+uv run pytest tests/test_sim_exports.py
 uv run python sim/isaac_lab/build_isaac_assets.py --check
 ```
 
-## 1. Generate the datasets
+## 1. Get the data
+
+For stack bowls, train on the [published dataset](#the-published-simulation-dataset) and skip to section 2; the
+commands below use it. Generate your own data for pick and place, for another bowl order or all six, or with your
+own sim calibration. The generators use the standard joint mapping and 20 fps by default, so their data matches the
+published dataset; keep those defaults (pass `--joint-mapping` only with a mapping re-measured for another arm, and
+then use it for all data and evaluation of that arm).
 
 ### Stack bowls
 
 ```bash
 MUJOCO_GL=egl uv run python examples/nexarm/generate_stack_bowls_dataset.py \
-    --repo-id local/nexarm_stack_bowls \
-    --root outputs/datasets/nexarm_stack_bowls \
+    --repo-id local/nexarm_stack_bowls_mapped \
+    --root outputs/datasets/nexarm_stack_bowls_mapped \
     --episodes 300 \
     --gpus 0,1,2,3
 ```
+
+This cycles the six bowl orders, one prompt each. Add `--order red,blue,black` for the single order of the published
+dataset.
 
 ### Pick and place
 
@@ -113,7 +156,7 @@ Useful flags (both generators):
 | `--split eval`          | Write a held-out set. Eval seeds start at 1,000,000 and never overlap the training seeds.                                             |
 | `--resume`              | Add episodes to an existing `--root`. Refused if the existing data used another joint mapping.                                        |
 | `--calibration PATH`    | Apply a fitted sim calibration ([Calibration](calibration.md)), including its action delay.                                           |
-| `--joint-mapping PATH`  | Use a joint mapping measured on your follower with `probe_joint_mapping.py`.                                                          |
+| `--joint-mapping PATH`  | Another joint mapping than the standard `sim/calibration/joint_mapping.json`, re-measured with `probe_joint_mapping.py`.              |
 | `--no-video`            | Store PNG frames instead of video (larger on disk, faster to decode).                                                                 |
 
 A fresh run on an existing `--root` stops with an error; delete the folder or pass `--resume`.
@@ -124,17 +167,19 @@ help sim-to-real more than more training steps do.
 ### Check what you generated
 
 ```bash
-cat outputs/datasets/nexarm_stack_bowls/generation_report.json       # counts, rejects, joint_mapping
+cat outputs/datasets/nexarm_stack_bowls_mapped/generation_report.json   # counts, rejects, joint_mapping
 uv run python examples/nexarm/train_stack_bowls_act.py \
-    --repo-id local/nexarm_stack_bowls --dataset-root outputs/datasets/nexarm_stack_bowls --check-data
+    --repo-id local/nexarm_stack_bowls_mapped --dataset-root outputs/datasets/nexarm_stack_bowls_mapped --check-data
 uv run python tools/nexarm/export_episode_video.py --help           # side-by-side video of one episode
 ```
 
 `--check-data` decodes episode 0 and checks the cameras, state, action chunks and episode-end padding. It works
-for any NexArm dataset, not only stack bowls.
+for any NexArm dataset, not only stack bowls; `--repo-id thanhkt/nexarm_stack_bowls_sim_mapped` without
+`--dataset-root` checks the published dataset. `joint_mapping` in the report must read
+`servo_4096_v2+probe-607a0f442b09` (the standard mapping) for data that goes with the published dataset.
 
 Optionally generate a held-out eval set the same way with `--split eval --episodes 30 --root
-outputs/datasets/nexarm_stack_bowls_eval`.
+outputs/datasets/nexarm_stack_bowls_mapped_eval`.
 
 ## 2. Train TurboVLA on several GPUs
 
@@ -147,7 +192,7 @@ averaged. The main process prints logs and writes checkpoints.
 ```bash
 CUDA_VISIBLE_DEVICES=0,1,2,3 uv run accelerate launch --multi_gpu --num_processes=4 --main_process_port=29500 \
     -m lerobot.scripts.lerobot_train --policy.type=turbovla \
-    --dataset.repo_id=local/nexarm_stack_bowls --dataset.root=outputs/datasets/nexarm_stack_bowls \
+    --dataset.repo_id=thanhkt/nexarm_stack_bowls_sim_mapped \
     --policy.device=cuda --policy.push_to_hub=false \
     --policy.chunk_size=16 --policy.optimizer_lr=5e-5 --policy.optimizer_vision_lr=5e-5 \
     --policy.vision_compute_precision=bf16_autocast --policy.interaction_compute_precision=bf16_autocast \
@@ -156,8 +201,13 @@ CUDA_VISIBLE_DEVICES=0,1,2,3 uv run accelerate launch --multi_gpu --num_processe
     --output_dir=outputs/train/turbovla_stack_bowls_4gpu
 ```
 
+For a dataset you generated, pass `--dataset.repo_id=local/nexarm_stack_bowls_mapped
+--dataset.root=outputs/datasets/nexarm_stack_bowls_mapped` instead.
+
 `scripts/nexarm/train_turbovla_multi_gpu.sh DATASET_ROOT OUTPUT_DIR BATCH MAX_STEPS SAVE_STEPS` runs the same
-command on every visible GPU (`NUM_GPUS=4` to choose); extra `lerobot-train` flags go after the five arguments.
+command on every visible GPU (`NUM_GPUS=4` to choose); extra `lerobot-train` flags go after the five arguments. It
+always passes a root: for the published dataset, set `REPO_ID=thanhkt/nexarm_stack_bowls_sim_mapped` and give
+`~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_sim_mapped` as `DATASET_ROOT` (LeRobot downloads into it).
 
 ### Pick and place
 
@@ -205,8 +255,7 @@ so it trains on both sim tasks despite its name. Do not wrap it in `accelerate l
 
 ```bash
 CUDA_VISIBLE_DEVICES=0,1,2,3 uv run python examples/nexarm/train_stack_bowls_act.py \
-    --repo-id local/nexarm_stack_bowls \
-    --dataset-root outputs/datasets/nexarm_stack_bowls \
+    --repo-id thanhkt/nexarm_stack_bowls_sim_mapped \
     --num-gpus 4 --mixed-precision bf16 \
     --output-dir outputs/train/act_stack_bowls_4gpu \
     --batch_size=8 --accelerator.gradient_accumulation.steps=1 --num_workers=4
@@ -228,15 +277,16 @@ CUDA_VISIBLE_DEVICES=0,1,2,3 uv run python examples/nexarm/train_stack_bowls_act
 
 ### Settings
 
-- The base settings are in `examples/nexarm/stack_bowls_act.yaml`: 100-action chunks (3.3 s at 30 FPS),
+- The base settings are in `examples/nexarm/stack_bowls_act.yaml`: 100-action chunks (5 s at 20 fps),
   100,000 steps, a checkpoint every 5,000 steps, and the last 10 % of episodes held out for loss evaluation.
   Any `--key=value` flag after the launcher's own flags overrides the YAML (for example `--steps=50000`).
 - Effective batch = `batch_size x accelerator.gradient_accumulation.steps x GPUs`. The YAML's single-GPU value is 2 x 8 = 16;
   the 4-GPU example uses 8 x 1 x 4 = 32. Raise `batch_size` and lower accumulation on large GPUs.
 - `--mixed-precision bf16` needs Ampere or newer; use `fp16` on older GPUs.
 - `--num_workers` is per GPU.
-- ACT does not read the prompt. A stack-bowls ACT policy sees six bowl orders without being told which one, so it
-  learns them only from the image. Use TurboVLA when the instruction matters.
+- ACT does not read the prompt. The published dataset has one bowl order, so that is no problem there; on data
+  with all six orders an ACT policy is not told which one, so it learns them only from the image. Use TurboVLA
+  when the instruction matters.
 - `--pretrained PATH_OR_HUB_ID` starts from an existing NexArm ACT checkpoint with the same cameras.
 
 ### Resume
@@ -262,12 +312,17 @@ GPU waits for it. `--policy.bspline_fit_workers=N` spreads it over N processes p
 ### Stack bowls, 4 GPUs
 
 The experiment config [`train_bspline.yaml`](../../experiments/261024-bspline-vs-diffusion-stack-bowls/train_bspline.yaml)
-trains at batch 64, which does not fit an 8 GB GPU. Four GPUs at 16 each reproduce it:
+trains at batch 64, which does not fit an 8 GB GPU. Four GPUs at 16 each reproduce it. That config points at the
+earlier local sim data, so the command replaces the dataset with the published one (the root is where LeRobot
+downloads it) and writes to its own folder:
 
 ```bash
 CUDA_VISIBLE_DEVICES=0,1,2,3 uv run accelerate launch --multi_gpu --num_processes=4 --main_process_port=29500 \
     -m lerobot.scripts.lerobot_train \
     --config_path=experiments/261024-bspline-vs-diffusion-stack-bowls/train_bspline.yaml \
+    --dataset.repo_id=thanhkt/nexarm_stack_bowls_sim_mapped \
+    --dataset.root=$HOME/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_sim_mapped \
+    --output_dir=outputs/train/bspline_stack_bowls_4gpu --job_name=bspline_stack_bowls \
     --batch_size=16 --policy.bspline_fit_workers=4 --num_workers=4
 ```
 
@@ -294,12 +349,14 @@ EMA or mixed precision, so its runs stay comparable with a plain `diffusion` run
 ```bash
 MUJOCO_GL=egl uv run lerobot-eval \
     --policy.path=outputs/train/turbovla_stack_bowls_4gpu/checkpoints/last/pretrained_model_ema \
-    --env.type=nexarm --env.task=NexArmStackBowls-v0 --eval.n_episodes=50 \
+    --env.type=nexarm --env.task=NexArmStackBowls-v0 --env.stack_order=red,blue,black --eval.n_episodes=50 \
     --output_dir=outputs/eval/turbovla_stack_bowls_4gpu
 ```
 
 The cameras, image size and normalization come from the checkpoint. In the stack-bowls scene the environment
-gives each episode the prompt of its sampled bowl order. Up to 10 episode videos are saved under `--output_dir`.
+gives each episode the prompt of its bowl order. `--env.stack_order=red,blue,black` keeps the one order of the
+published dataset; drop it for a checkpoint trained on all six orders. The env uses the standard joint mapping by
+default, like the dataset. Up to 10 episode videos are saved under `--output_dir`.
 `lerobot-eval` reports `pc_success`. For how far the failed episodes got, run `lerobot-nexarm-eval` with the
 same flags: it adds `pc_<stage>` (`pc_picked_middle`, `pc_nested_middle`, ...) to the log and to
 `eval_info.json`, and each episode's stage flags to its task's metrics. It logs seeded episodes only, so keep `--seed` set (1000 by default).
@@ -320,7 +377,9 @@ MUJOCO_GL=egl uv run lerobot-nexarm-sim-benchmark \
 ```
 
 It reports success rate, failure reasons and inference latency on fixed seeds. It covers pick and place only;
-check stack-bowls ACT policies with a `sentry` rollout ([the pipeline guide, section 3](pipeline.md#3-rollout)).
+check stack-bowls ACT policies with `lerobot-eval --env.type=nexarm --env.task=NexArmStackBowls-v0
+--env.stack_order=red,blue,black`
+([Rollout, Run it in simulation](rollout.md#run-it-in-simulation)).
 
 Held-out loss tells you training is working, not that the arm succeeds. Judge checkpoints by simulated success
 rate, then on the real arm.
@@ -329,8 +388,8 @@ rate, then on the real arm.
 
 Follow [Calibration, Part 3](calibration.md#part-3-sim-to-real): it checks the joint mapping, cameras, scene and
 follower settings before the first run, gives the rollout command, and maps each kind of real failure back to
-the calibration step that fixes it. Without a measured joint mapping, sim-trained policies can move some joints
-the wrong way.
+the calibration step that fixes it. The standard joint mapping was measured on the owner's follower; on another
+arm, or after re-assembly, measure yours first, or sim-trained policies can move some joints the wrong way.
 
 ## Troubleshooting
 
@@ -338,7 +397,7 @@ the wrong way.
 | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Generation fails to create an OpenGL context, or images are black | `MUJOCO_GL=egl` is not set, or the driver has no EGL. Check `nvidia-smi` and that `libegl1` is installed.                                                       |
 | Generator: `Dataset already exists: <root>`                       | Delete the folder or pass `--resume`.                                                                                                                           |
-| Generator: `--resume` refused because of `joint_mapping`          | The folder was made with another mapping (e.g. before `servo_4096_v2`). Generate a new dataset in a new folder.                                                 |
+| Generator: `--resume` refused because of `joint_mapping`          | The folder was made with another mapping (e.g. the identity mapping, before the standard one became the default). Generate a new dataset in a new folder.       |
 | Many `quality_*` or `ik_failed_*` rejects                         | The reasons are listed in `generation_report.json`. A fresh checkout of the models usually accepts 90–100 %; a big drop means the sim assets changed.           |
 | `accelerate launch`: `Address already in use`                     | Another run uses port 29500. Pass a different `--main_process_port`.                                                                                            |
 | NCCL hangs at start                                               | Try `NCCL_P2P_DISABLE=1`; on cloud machines also check `NCCL_SOCKET_IFNAME`.                                                                                    |

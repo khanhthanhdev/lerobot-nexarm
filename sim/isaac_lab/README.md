@@ -63,7 +63,7 @@ run exists yet.
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | Action             | 6 follower features in raw servo ticks; `action_mode="normalized"` maps [-1, 1] over each raw range                             | same (`control_mode="raw"` or `"normalized"`)                      |
 | Raw tick → joint   | affine map from `nexarm_scene.json`, tested equal to the MuJoCo backend                                                         | `raw_to_joint_position`                                            |
-| Control / physics  | 30 Hz, 17 steps of 1.96 ms                                                                                                      | same                                                               |
+| Control / physics  | 20 Hz, 25 steps of 2 ms                                                                                                         | same                                                               |
 | Drives             | MJCF `kp`; damping = MJCF `kv` + joint damping; MJCF force range and armature                                                   | position actuators                                                 |
 | Grasp              | contact assist: gripper commanded past 2400 ticks with both jaws on one bowl carries it rigidly; below 1600 releases            | same                                                               |
 | Success            | concentric (< 35 mm), nested (20–38 mm apart), released, still, upright, for 0.5 s                                              | same                                                               |
@@ -73,7 +73,7 @@ run exists yet.
 
 Known differences:
 
-- PhysX joints have no friction loss (MuJoCo `frictionloss`, 0.02–0.08 N·m). The JSON records it.
+- PhysX joints have no friction loss (MuJoCo `frictionloss`, 0.04–0.052 N·m on the arm joints and 2.56 N per jaw). The JSON records it.
 - Contacts are rigid in PhysX and soft in MuJoCo. The robot links keep PhysX's default friction; the bowls and
   table use the MJCF values with `max` combining, as MuJoCo does.
 - Calibrated action latency and domain randomization exist only in the MuJoCo env.

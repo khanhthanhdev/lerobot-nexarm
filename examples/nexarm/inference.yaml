@@ -1,5 +1,5 @@
 # Supply the trained policy separately with --policy.path=... when launching.
-# Update the serial port, camera indexes, and repo_id for your machine.
+# Update the serial port, camera paths (ls -l /dev/v4l/by-id/), and repo_id for your machine.
 robot:
   type: nexarm_follower
   port: /dev/ttyUSB1
@@ -9,16 +9,18 @@ robot:
   cameras:
     front:
       type: opencv
-      index_or_path: 0
+      index_or_path: /dev/v4l/by-id/usb-046d_C270_HD_WEBCAM_E49C2640-video-index0
       width: 640
       height: 480
       fps: 30
+      fourcc: MJPG
     wrist:
       type: opencv
-      index_or_path: 1
+      index_or_path: /dev/v4l/by-id/usb-icSpring_icspring_camera-video-index0
       width: 640
       height: 480
       fps: 30
+      fourcc: YUYV
     # RealSense D435i top camera (on by default). The name works when exactly one D435i is
     # connected; otherwise use its serial number. Delete this block to run without a top camera.
     top:
