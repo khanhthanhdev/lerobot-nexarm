@@ -23,8 +23,10 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import time
 from functools import cached_property
+from typing import NoReturn
 
 from lerobot.cameras import make_cameras_from_configs
 from lerobot.lerobot_types import RobotAction, RobotObservation
@@ -129,6 +131,15 @@ class NexArmFollower(Robot):
                 break
             prev = positions
         self._prev_positions = positions
+        # Rollout safety state (see the guards in NexArmFollowerConfig); reconnecting clears a safety stop.
+        self._fault: str | None = None
+        self._reference: list[float] = [float(p) for p in positions]  # newest observed or commanded pose
+        self._last_goal: list[int] | None = None
+        self._last_requested: list[float] | None = None
+        self._jump_count = 0
+        self._stall_count = 0
+        self._tracking_error = 0
+        self._clipping = False
 
     # Velocity watchdog: warn when a joint jumps more than this per tick.
     _MAX_POS_DELTA = 300
@@ -178,6 +189,18 @@ class NexArmFollower(Robot):
         )
 
         self._prev_positions = positions
+        self._reference = [float(p) for p in positions]
+        if (
+            self.config.max_tracking_error is not None
+            and self._last_goal is not None
+            and not self._is_idle_relaxed
+        ):
+            # Arm joints only: a gripper holding an object stays short of its target.
+            self._tracking_error = max(
+                abs(p - g) for p, g in zip(positions[:-1], self._last_goal[:-1], strict=True)
+            )
+            stalled = self._tracking_error > self.config.max_tracking_error
+            self._stall_count = self._stall_count + 1 if stalled else 0
         obs_dict: RobotObservation = {
             f"{name}.pos": float(positions[i]) for i, name in enumerate(JOINT_NAMES)
         }
@@ -208,17 +231,30 @@ class NexArmFollower(Robot):
     def send_action(self, action: RobotAction) -> RobotAction:
         """Command arm to move to a target joint configuration.
 
+        The safety guards in the config clip the target or stop the arm; a stop raises ``RuntimeError``
+        and refuses every later command until the follower reconnects.
+
         Args:
             action (RobotAction): The goal positions for the motors.
 
         Returns:
-            RobotAction: The action sent to the motors.
+            RobotAction: The action sent to the motors, after clipping.
         """
-        goal = []
-        for name in JOINT_NAMES:
-            val = float(action[f"{name}.pos"])
-            clamped = max(POSITION_MIN, min(POSITION_MAX, int(round(val))))
-            goal.append(clamped)
+        if self._fault is not None:
+            raise RuntimeError(f"NexArm safety stop ({self._fault}); reconnect the follower to resume")
+        requested = [float(action[f"{name}.pos"]) for name in JOINT_NAMES]
+        if not all(math.isfinite(value) for value in requested):
+            # Stop sending: the servos keep holding the last finite target.
+            self._safety_stop(f"non-finite action {requested}")
+        self._check_erratic_actions(requested)
+        if self._stall_count >= self.config.stall_steps:
+            self._safety_stop(
+                f"an arm joint stayed {self._tracking_error:.0f} ticks from its target for "
+                f"{self._stall_count} observations (collision or stalled servo)",
+                hold=self._prev_positions,
+            )
+
+        goal = self._safe_goal(requested)
 
         self._last_action_time = time.time()
         if self._is_idle_relaxed:
@@ -228,7 +264,53 @@ class NexArmFollower(Robot):
                 self._is_idle_relaxed = False
 
         self.bus.write_positions(goal)
+        self._last_goal = goal
+        self._reference = [float(g) for g in goal]
         return {f"{name}.pos": float(goal[i]) for i, name in enumerate(JOINT_NAMES)}
+
+    def _safe_goal(self, requested: list[float]) -> list[int]:
+        """Clamp to the joint limits, then clip each joint's move from the reference pose."""
+        cap = self.config.max_relative_target
+        limits = self.config.joint_limits or {}
+        goal = []
+        clipped = []
+        for i, name in enumerate(JOINT_NAMES):
+            low, high = limits.get(name, (POSITION_MIN, POSITION_MAX))
+            target = min(max(requested[i], low), high)
+            max_step = cap.get(name) if isinstance(cap, dict) else cap
+            if max_step is not None:
+                ref = self._reference[i]
+                step = min(max(target - ref, -max_step), max_step)
+                if ref + step != target:
+                    clipped.append(name)
+                target = ref + step
+            goal.append(max(POSITION_MIN, min(POSITION_MAX, int(round(target)))))
+        if clipped and not self._clipping:
+            logger.warning("Targets exceed max_relative_target on %s; moving there in capped steps", clipped)
+        self._clipping = bool(clipped)
+        return goal
+
+    def _check_erratic_actions(self, requested: list[float]) -> None:
+        """Stop after ``jump_steps`` consecutive large changes of an arm joint's requested target."""
+        previous, self._last_requested = self._last_requested, requested
+        if self.config.max_requested_jump is None or previous is None:
+            return
+        jump = max(abs(a - b) for a, b in zip(requested[:-1], previous[:-1], strict=True))
+        self._jump_count = self._jump_count + 1 if jump > self.config.max_requested_jump else 0
+        if self._jump_count >= self.config.jump_steps:
+            self._safety_stop(
+                f"requested arm targets jumped by more than {self.config.max_requested_jump:.0f} ticks "
+                f"{self._jump_count} commands in a row (last jump {jump:.0f})"
+            )
+
+    def _safety_stop(self, reason: str, hold: list[int] | None = None) -> NoReturn:
+        """Latch a safety stop, optionally command ``hold`` so the servos stop pushing, and raise."""
+        self._fault = reason
+        logger.error("NexArm safety stop: %s", reason)
+        if hold is not None:
+            with contextlib.suppress(Exception):
+                self.bus.write_positions(list(hold))
+        raise RuntimeError(f"NexArm safety stop: {reason}")
 
     @check_if_not_connected
     def disconnect(self) -> None:

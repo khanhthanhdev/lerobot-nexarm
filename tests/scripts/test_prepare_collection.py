@@ -2,10 +2,13 @@
 """Shared NexArm camera flags and collection defaults, without hardware."""
 
 import argparse
+import json
 import sys
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
+from safetensors.numpy import save_file
 
 from examples.nexarm import rollout
 from lerobot_robot_nexarm import camera_config
@@ -145,6 +148,18 @@ def test_rollout_command_is_a_valid_lerobot_rollout_config(monkeypatch, tmp_path
         output_features={"action": PolicyFeature(type=FeatureType.ACTION, shape=(6,))},
         device="cpu",
     ).save_pretrained(tmp_path)
+    # The action unnormalizer's stats, as lerobot-train saves them next to the policy.
+    stats_file = "policy_postprocessor_step_0_unnormalizer_processor.safetensors"
+    (tmp_path / "policy_postprocessor.json").write_text(
+        json.dumps({"steps": [{"registry_name": "unnormalizer_processor", "state_file": stats_file}]})
+    )
+    save_file(
+        {
+            "action.min": np.array([1600, 30, 500, 2000, 1000, 1100], dtype=np.float32),
+            "action.max": np.array([2500, 2100, 2600, 4080, 3000, 2900], dtype=np.float32),
+        },
+        str(tmp_path / stats_file),
+    )
     dataset_args = ["--repo-id", "local/nexarm_dagger"] if strategy == "dagger" else []
     args = rollout.parse_args(
         ["--policy-path", str(tmp_path), "--no-top-cam", "--leader-port", "COM18", "--follower-port", "COM19"]
@@ -160,6 +175,21 @@ def test_rollout_command_is_a_valid_lerobot_rollout_config(monkeypatch, tmp_path
     cfg = load()
     assert (cfg.robot.type, cfg.robot.port) == ("nexarm_follower", "COM19")
     assert cfg.fps == 20
+    # The follower's rollout safety guards are on, with joint limits from the training actions plus a
+    # 50-tick margin, kept inside 0..4095 and the gripper's open..closed travel.
+    assert (cfg.robot.max_relative_target, cfg.robot.max_requested_jump, cfg.robot.max_tracking_error) == (
+        100.0,
+        300.0,
+        200.0,
+    )
+    assert cfg.robot.joint_limits == {
+        "shoulder_pan": (1550.0, 2550.0),
+        "shoulder_lift": (0.0, 2150.0),
+        "elbow_flex": (450.0, 2650.0),
+        "wrist_flex": (1950.0, 4095.0),
+        "wrist_roll": (950.0, 3050.0),
+        "gripper": (1195.0, 2833.0),
+    }
     assert {camera.fps for camera in cfg.robot.cameras.values()} == {30}
     if strategy == "dagger":
         # DAgger hands control to the leader arm for corrections; LeRobot refuses it without one.

@@ -137,6 +137,87 @@ def test_send_action_clamps_rounds_and_returns_command(follower) -> None:
     bus.read_positions.assert_not_called()
 
 
+def action_of(values: list[float]) -> dict[str, float]:
+    return {f"{name}.pos": value for name, value in zip(JOINT_NAMES, values, strict=True)}
+
+
+def test_send_action_caps_each_move_and_clamps_to_joint_limits(follower) -> None:
+    robot, bus = follower
+    bus.read_positions.return_value = [2000, 1000, 2048, 2048, 2048, 1500]
+    robot.config.max_relative_target = 100.0
+    robot.config.joint_limits = {"elbow_flex": (1500.0, 2010.0), "gripper": (1195.0, 2833.0)}
+    connect(robot)
+    robot.get_observation()
+
+    # Pan +1000 and lift -1000 are capped to 100 ticks in their own direction; elbow is clamped to its
+    # limit first (2010, within the cap); the gripper's out-of-range target is clamped, then capped.
+    first = robot.send_action(action_of([3000, 0, 2500, 2050, 2048, 4000]))
+    assert list(first.values()) == [2100, 900, 2010, 2050, 2048, 1600]
+    # Without a new observation the next step starts from the last command, so moves keep progressing.
+    second = robot.send_action(action_of([3000, 0, 2500, 2050, 2048, 4000]))
+    assert list(second.values()) == [2200, 800, 2010, 2050, 2048, 1700]
+    # A new observation becomes the reference again: the arm has not moved, so neither does the goal.
+    robot.get_observation()
+    third = robot.send_action(action_of([3000, 0, 2500, 2050, 2048, 4000]))
+    assert list(third.values()) == [2100, 900, 2010, 2050, 2048, 1600]
+
+
+def test_erratic_actions_stop_the_arm_until_reconnect(follower) -> None:
+    robot, bus = follower
+    robot.config.max_requested_jump = 300.0
+    robot.config.jump_steps = 3
+    connect(robot)
+    # A single large change (a new action chunk) and gripper toggles do not stop the arm.
+    for values in ([2048] * 6, [2500, 2048, 2048, 2048, 2048, 2048], [2500, 2048, 2048, 2048, 2048, 1195]):
+        robot.send_action(action_of(values))
+    bus.write_positions.reset_mock()
+
+    robot.send_action(action_of([2000, 2048, 2048, 2048, 2048, 1195]))
+    robot.send_action(action_of([2500, 2048, 2048, 2048, 2048, 1195]))
+    with pytest.raises(RuntimeError, match="safety stop"):
+        robot.send_action(action_of([2000, 2048, 2048, 2048, 2048, 1195]))
+    assert bus.write_positions.call_count == 2  # the tripping target is never sent
+    with pytest.raises(RuntimeError, match="reconnect"):
+        robot.send_action(action_of([2048] * 6))
+
+    robot.disconnect()
+    connect(robot)
+    robot.send_action(action_of([2048] * 6))
+
+
+def test_stalled_arm_stops_and_holds_where_it_is(follower) -> None:
+    robot, bus = follower
+    blocked = [2048, 2048, 2048, 2048, 2048, 2833]
+    bus.read_positions.return_value = blocked
+    robot.config.max_tracking_error = 200.0
+    robot.config.stall_steps = 3
+    connect(robot)
+    # The gripper is 1000 ticks short of its target (holding an object): not a stall.
+    for _ in range(4):
+        robot.get_observation()
+        robot.send_action(action_of([2048, 2048, 2048, 2048, 2048, 3833]))
+
+    target = [2048, 2048, 2300, 2048, 2048, 2833]  # the elbow cannot get there
+    robot.send_action(action_of(target))
+    for _ in range(2):
+        robot.get_observation()
+        robot.send_action(action_of(target))
+    robot.get_observation()
+    bus.write_positions.reset_mock()
+    with pytest.raises(RuntimeError, match="stalled servo"):
+        robot.send_action(action_of(target))
+    bus.write_positions.assert_called_once_with(blocked)
+
+
+def test_non_finite_action_stops_without_sending(follower) -> None:
+    robot, bus = follower
+    connect(robot)
+
+    with pytest.raises(RuntimeError, match="non-finite"):
+        robot.send_action(action_of([2048, float("nan"), 2048, 2048, 2048, 2048]))
+    bus.write_positions.assert_not_called()
+
+
 def test_disconnect_holds_position_before_disabling_torque(follower) -> None:
     robot, bus = follower
     positions = [100, 200, 300, 400, 500, 600]
@@ -163,6 +244,11 @@ def test_config_defaults() -> None:
     assert (config.motion_acc, config.motion_speed) == (100, 2000)
     assert config.idle_timeout_s == 20.0
     assert config.cameras == {}
+    # Rollout safety guards are off unless asked for, so teleoperation and recording are unchanged.
+    assert config.max_relative_target is None
+    assert config.joint_limits is None
+    assert config.max_requested_jump is None
+    assert config.max_tracking_error is None
 
 
 def test_idle_torque_protection(follower) -> None:
