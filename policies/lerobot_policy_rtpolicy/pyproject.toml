@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=71.0.0,<82.0.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lerobot_policy_rtpolicy"
+version = "0.1.0"
+description = "RTPolicy (D-Robotics-AI-Lab/RTPolicy) as a LeRobot policy plugin: DINOv3 ConvNeXt, multi-view fusion, visual compression and a flow-matching DiT."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+    # transformers for the DINOv3 ConvNeXt backbone, timm for the DiT attention blocks.
+    "lerobot[transformers-dep,timm-dep]",
+]
+
+[project.optional-dependencies]
+# `vision_runtime="tensorrt"`: export the backbone to ONNX and build a TensorRT engine from it.
+tensorrt = ["tensorrt-cu12>=10.8", "onnx>=1.17", "onnxscript>=0.3"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

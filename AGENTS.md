@@ -18,7 +18,7 @@ NexArm code is LeRobot plugins in `packages/` (uv workspace members, installed b
 - `lerobot_teleoperator_nexarm/`: `NexArmLeader` + config (`nexarm_leader`), leader→follower mapping
 - `lerobot_env_nexarm/`: `NexArmEnv` (`--env.type=nexarm`), gym envs, `lerobot-nexarm-eval`, `lerobot-nexarm-sim-benchmark`
 - `nexarm_service/`: desktop-app engine (`lerobot-nexarm-service`, `--extra service`)
-- `policies/`: Policy plugins: `lerobot_policy_{turbovla,dem,bspline}`; tests in `policies/*/tests/`
+- `policies/`: Policy plugins: `lerobot_policy_{turbovla,dem,bspline,rtpolicy,act_mask}`; tests in `policies/*/tests/`
 - `sim/`: MuJoCo MJCF, URDF description, Isaac Lab configs, meshes, exporters
 - `sim/mobile_nexarm/`: mobile bimanual assets, ManiSkill/Isaac configs, video2sim
 - `examples/nexarm/`: teleoperate, record, rollout, sim demos, sim dataset generators, ACT/TurboVLA launchers

@@ -32,7 +32,7 @@ Everything you need to use and develop the Hiwonder NexArm on LeRobot. Pick the 
 - [Server training](guides/server-training.md): TurboVLA on a remote GPU server or a Slurm cluster
 - [Calibration](guides/calibration.md): every calibration in one place, real arm → sim → real arm: servo zeros, joint mapping, latency and dynamics, cameras, scene, and running sim-trained policies on the arm
 - [`experiments/`](../experiments/README.md): one folder per experiment, with its configs and results
-- Policy plugins: [`lerobot_policy_turbovla`](../policies/lerobot_policy_turbovla/README.md), [`lerobot_policy_bspline`](../policies/lerobot_policy_bspline/README.md), [`lerobot_policy_dem`](../policies/lerobot_policy_dem/README.md)
+- Policy plugins: [`lerobot_policy_turbovla`](../policies/lerobot_policy_turbovla/README.md), [`lerobot_policy_bspline`](../policies/lerobot_policy_bspline/README.md), [`lerobot_policy_dem`](../policies/lerobot_policy_dem/README.md), [`lerobot_policy_rtpolicy`](../policies/lerobot_policy_rtpolicy/README.md)
 
 ### I want a policy trained in simulation to work on the real arm
 

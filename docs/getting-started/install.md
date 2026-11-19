@@ -29,6 +29,7 @@ Add extras to that line instead of syncing a smaller set:
 | -------------------------------------- | ---------------------------------- |
 | TurboVLA (`--policy.type=turbovla`)    | `--extra turbovla`                 |
 | DEM (`--policy.type=dem`)              | `--extra dem`                      |
+| RTPolicy (`--policy.type=rtpolicy`)    | `--extra rtpolicy`                 |
 | Benchmarking pi0 / SmolVLA checkpoints | `--extra pi --extra smolvla`       |
 | Diffusion policy                       | `--extra diffusion`                |
 | LIBERO benchmark                       | `--extra libero`                   |

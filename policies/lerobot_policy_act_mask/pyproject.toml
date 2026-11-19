@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=71.0.0,<82.0.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lerobot_policy_act_mask"
+version = "0.1.0"
+description = "LeRobot's ACT with training-time camera masking (MaskVLA, M3) and downscaled camera inputs, as a policy plugin."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = ["lerobot"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

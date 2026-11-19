@@ -45,6 +45,12 @@ turbovla = ["lerobot[transformers-dep]", "turbovla", "lerobot_policy_turbovla"]
 # DEM (Decoupled Embodiment Model): the `dem` package from the paper's repo, pinned by commit in
 # [tool.uv.sources], and the workspace plugin `policies/lerobot_policy_dem` (`--policy.type=dem`).
 dem = ["lerobot[transformers-dep]", "dem", "lerobot_policy_dem"]
+# RTPolicy (D-Robotics-AI-Lab/RTPolicy): the workspace plugin `policies/lerobot_policy_rtpolicy`
+# (`--policy.type=rtpolicy`). It carries RTPolicy's model code, because the `rtpolicy` package pins
+# lerobot 0.3.3 and transformers 4.56 and does not import on transformers 5.
+rtpolicy = ["lerobot_policy_rtpolicy"]
+# TensorRT for RTPolicy's vision backbone at inference (`--policy.vision_runtime=tensorrt`); NVIDIA GPUs only.
+rtpolicy_tensorrt = ["lerobot_policy_rtpolicy[tensorrt]"]
 
 # cu128 wheels keep broad hardware reach; the driver floor is 570.86.
 # To use a different CUDA variant, reinstall torch with an explicit index, e.g.:
@@ -66,7 +72,7 @@ members = ["policies/*", "packages/*"]
 
 # Plain `uv sync` installs the workspace policy and NexArm plugins through these default groups.
 [dependency-groups]
-policies = ["lerobot_policy_bspline"]
+policies = ["lerobot_policy_bspline", "lerobot_policy_act_mask"]
 nexarm = ["lerobot_robot_nexarm", "lerobot_teleoperator_nexarm", "lerobot_env_nexarm"]
 
 [tool.uv]
@@ -80,8 +86,10 @@ override-dependencies = ["transformers>=5.4.0,<5.6.0"]
 [tool.uv.sources]
 # Upstream LeRobot. To upgrade: bump `rev`, run `uv lock`, then the tests (see CONTRIBUTING.md).
 lerobot = { git = "https://github.com/huggingface/lerobot", rev = "d3793b7e36522321c1c455f0dc4826db3793dceb" }
+lerobot_policy_act_mask = { workspace = true }
 lerobot_policy_bspline = { workspace = true }
 lerobot_policy_dem = { workspace = true }
+lerobot_policy_rtpolicy = { workspace = true }
 lerobot_policy_turbovla = { workspace = true }
 lerobot_env_nexarm = { workspace = true }
 lerobot_robot_nexarm = { workspace = true }
@@ -182,6 +190,7 @@ default.extend-ignore-identifiers-re = [
     "seperated_timestep",
     "nd",  # einsum output axes "...nd" in the vendored FLUX 3 Action transformer
     "EmbedND",
+    "q4w4b0iy",  # W&B run id in experiments/261118-dem-history-libero-plus-pro
 ]
 
 [tool.pytest.ini_options]
