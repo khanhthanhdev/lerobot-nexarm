@@ -198,3 +198,84 @@ def test_rollout_command_is_a_valid_lerobot_rollout_config(monkeypatch, tmp_path
         assert cfg.dataset.fps == cfg.fps  # LeRobot's dataset default is 30 whatever the loop rate
     else:
         assert cfg.teleop is None
+
+
+def test_dem_inference_flags_reach_the_dem_config(monkeypatch, tmp_path):
+    pytest.importorskip("lerobot_policy_dem", reason="install the `dem` extra")
+    from lerobot_policy_dem import DEMConfig
+
+    from lerobot.cameras.opencv import OpenCVCameraConfig  # noqa: F401  # registers the "opencv" camera type
+    from lerobot.configs import parser
+    from lerobot.configs.types import FeatureType, PolicyFeature
+    from lerobot.rollout.configs import RolloutConfig
+    from lerobot.utils import register_third_party_plugins
+
+    register_third_party_plugins()
+    DEMConfig(
+        input_features={
+            "observation.state": PolicyFeature(type=FeatureType.STATE, shape=(6,)),
+            "observation.images.front": PolicyFeature(type=FeatureType.VISUAL, shape=(3, 480, 640)),
+            "observation.images.wrist": PolicyFeature(type=FeatureType.VISUAL, shape=(3, 480, 640)),
+        },
+        output_features={"action": PolicyFeature(type=FeatureType.ACTION, shape=(6,))},
+        device="cpu",
+    ).save_pretrained(tmp_path)
+    args = rollout.parse_args(
+        ["--policy-path", str(tmp_path), "--no-top-cam", "--no-joint-limits", "--hide-cameras", "front"]
+        + ["--inference-noise", "fixed", "--temporal-ensemble", "0.01", "--interpolation-multiplier", "3"]
+    )
+
+    @parser.wrap()
+    def load(cfg: RolloutConfig) -> RolloutConfig:
+        return cfg
+
+    monkeypatch.setattr(sys, "argv", ["lerobot-rollout", *rollout.rollout_command(args)[3:]])
+    cfg = load()
+    assert cfg.policy.hidden_camera_keys == ["observation.images.front"]
+    assert (cfg.policy.inference_noise, cfg.policy.temporal_ensemble_coeff) == ("fixed", 0.01)
+    assert cfg.policy.n_action_steps == 1  # the ensemble needs a chunk every step
+    assert cfg.interpolation_multiplier == 3
+
+
+def test_move_to_start_steps_to_the_pose_and_keeps_torque_on(monkeypatch, tmp_path, caplog):
+    pytest.importorskip("serial", reason="pyserial is required (install lerobot[hardware])")
+    from unittest.mock import MagicMock, patch
+
+    from lerobot.robots import robot as lerobot_robot
+    from lerobot_robot_nexarm.nexarm_follower import nexarm_follower
+
+    monkeypatch.setattr(lerobot_robot, "HF_LEROBOT_CALIBRATION", tmp_path)  # keep the test out of ~/.cache
+    start = [2793, 1644, 1813, 2386, 1950, 2188]  # the half-open start of a failed real trial
+    pose = [2890.0, 1601.0, 1677.0, 2216.0, 1812.0, 2833.0]
+    servos = list(start)
+    goals = []
+
+    def write_positions(goal):
+        goals.append(list(goal))
+        servos[:] = goal
+        servos[5] = min(servos[5], 2760)  # the gripper closes on a bowl, 73 ticks short of its target
+
+    bus = MagicMock(name="NexArmMotorsBus", is_connected=False)
+    bus.connect.side_effect = lambda: setattr(bus, "is_connected", True)
+    bus.disconnect.side_effect = lambda: setattr(bus, "is_connected", False)
+    bus.read_positions.side_effect = lambda: list(servos)
+    bus.write_positions.side_effect = write_positions
+    with (
+        patch.object(nexarm_follower, "NexArmMotorsBus", return_value=bus),
+        patch.object(nexarm_follower.time, "sleep"),
+        patch.object(rollout.time, "sleep"),
+    ):
+        caplog.set_level("WARNING")
+        rollout.move_to_start("/dev/null", pose, fps=20, max_step=15.0)
+
+    # Arm joints move in capped steps; the gripper goes straight to its target, as in the rollout.
+    previous = start
+    for goal in goals:
+        assert max(abs(g - p) for g, p in zip(goal[:5], previous[:5], strict=True)) <= 15
+        assert goal[5] == 2833
+        previous = goal
+    assert "max_relative_target" not in caplog.text  # capping is the plan here, not a warning
+    assert all(abs(s - p) <= rollout.START_TOLERANCE for s, p in zip(servos[:5], pose[:5], strict=True))
+    assert len(goals) >= (2386 - 2216 - rollout.START_TOLERANCE) / 15  # wrist_flex is 170 ticks away
+    # The rollout connects next; the arm must still hold the pose.
+    assert ((False,), {}) not in bus.set_torque.call_args_list

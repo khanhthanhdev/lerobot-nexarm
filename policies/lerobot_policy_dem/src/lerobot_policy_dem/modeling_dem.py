@@ -14,6 +14,7 @@ from dem.head import MeanFlowTokenHead
 from dem.language.neobert import load_tokenizer
 from torch import Tensor
 
+from lerobot.policies.act.modeling_act import ACTTemporalEnsembler
 from lerobot.policies.pretrained import PreTrainedPolicy
 from lerobot.utils.constants import ACTION, OBS_STATE
 
@@ -88,7 +89,13 @@ class DEMPolicy(PreTrainedPolicy):
                 depth=depth,
                 heads=heads,
                 num_language_queries=config.num_language_queries,
+                num_history_buckets=config.history_buckets,
             )
+        self._ensembler = (
+            None
+            if config.temporal_ensemble_coeff is None
+            else ACTTemporalEnsembler(config.temporal_ensemble_coeff, config.chunk_size)
+        )
         self.reset()
 
     @classmethod
@@ -109,8 +116,75 @@ class DEMPolicy(PreTrainedPolicy):
         )
 
     def reset(self) -> None:
-        """Clear the action queue; call when the environment resets."""
+        """Clear the action queue, the ensemble, the episode's noise and the action history.
+
+        Call when the environment resets.
+        """
         self._action_queue: deque[Tensor] = deque([], maxlen=self.config.n_action_steps)
+        self._past_actions: deque[Tensor] = deque([], maxlen=self.config.history_frames)
+        self._episode_noise: Tensor | None = None
+        if self._ensembler is not None:
+            self._ensembler.reset()
+
+    def _initial_noise(self, batch_size: int) -> Tensor | None:
+        """MeanFlow start noise `[B, chunk, A]` for `inference_noise`; None draws fresh noise."""
+        mode = self.config.inference_noise
+        if mode == "random":
+            return None
+        shape = (batch_size, self.model.config.chunk, self.model.config.action_dim)
+        if mode == "zero":
+            return torch.zeros(shape, device=self.model.device)
+        if self._episode_noise is None or self._episode_noise.shape != shape:
+            self._episode_noise = torch.randn(shape, device=self.model.device)
+        return self._episode_noise
+
+    def _history_buckets(self, past: Tensor, is_pad: Tensor) -> dict[str, Tensor]:
+        """Bucket means `[B, K, A]` of normalized past actions `[B, H, A]`, and which buckets hold any."""
+        batch, frames, dim = past.shape
+        buckets = self.config.history_buckets
+        valid = (~is_pad).to(past.dtype).view(batch, buckets, frames // buckets, 1)
+        count = valid.sum(dim=2)
+        means = (past.view(batch, buckets, -1, dim) * valid).sum(dim=2) / count.clamp_min(1.0)
+        dtype = self.model.compute_dtype
+        return {"history": means.to(dtype), "history_mask": count.squeeze(-1) > 0}
+
+    def _recorded_history(self, batch_size: int) -> dict[str, Tensor]:
+        """History of the actions `select_action` returned since `reset()`, padded before the first one."""
+        frames, dim, device = self.config.history_frames, self.model.config.action_dim, self.model.device
+        past = torch.zeros(batch_size, frames, dim, device=device)
+        is_pad = torch.ones(batch_size, frames, dtype=torch.bool, device=device)
+        if self._past_actions:
+            recorded = torch.stack(list(self._past_actions), dim=1).to(device)
+            past[:, frames - recorded.shape[1] :] = recorded
+            is_pad[:, frames - recorded.shape[1] :] = False
+        return self._history_buckets(past, is_pad)
+
+    def _training_masks(self, cond: dict[str, Tensor], batch_size: int, num_vis_tokens: int) -> None:
+        """Hide the whole history and the `camera_dropout_keys` views in random training samples."""
+        device = self.model.device
+        if self.config.history_buckets and self.config.history_dropout > 0:
+            drop = torch.rand(batch_size, device=device) < self.config.history_dropout
+            cond["history_mask"] = cond["history_mask"] & ~drop[:, None]
+        if self.config.camera_dropout_keys:
+            prob = self.config.camera_dropout_prob
+            hidden = {
+                key: torch.rand(batch_size, device=device) < prob for key in self.config.camera_dropout_keys
+            }
+            cond["vis_mask"] = self._vis_mask(hidden, batch_size, num_vis_tokens)
+
+    def _vis_mask(self, hidden: dict[str, Tensor], batch_size: int, num_vis_tokens: int) -> Tensor:
+        """Vision-token mask `[B, Nv]` (False = hidden) that hides camera `key` in the samples `hidden[key]`."""
+        keys = self.config.ordered_camera_keys
+        per_camera = num_vis_tokens // len(keys)
+        vis_mask = torch.ones(batch_size, len(keys), per_camera, dtype=torch.bool, device=self.model.device)
+        for key, drop in hidden.items():
+            vis_mask[:, keys.index(key)] &= ~drop[:, None]
+        return vis_mask.flatten(1)
+
+    def _cond(self, batch: dict[str, Any], states: Tensor, vis_tokens: Tensor) -> dict[str, Tensor]:
+        """The head's conditioning dict for an observation batch (instruction from `task`)."""
+        tokens, mask = self.model.encode_language(self._instructions(batch, states.shape[0]))
+        return self.model.build_cond(vis_tokens, tokens, mask, states)
 
     def _instructions(self, batch: dict[str, Any], batch_size: int) -> list[str]:
         tasks = batch.get("task")
@@ -154,22 +228,44 @@ class DEMPolicy(PreTrainedPolicy):
         states = self._states(batch)
         vis_tokens = self._vision_tokens(batch)
         with torch.autocast(self.model.device.type, enabled=False):
-            return self.model.act(
-                None,
-                states,
-                texts=self._instructions(batch, states.shape[0]),
-                vis_tokens=vis_tokens,
+            cond = self._cond(batch, states, vis_tokens)
+            if self.config.history_buckets:
+                cond.update(self._recorded_history(states.shape[0]))
+            if self.config.hidden_camera_keys:
+                batch_size = states.shape[0]
+                every = torch.ones(batch_size, dtype=torch.bool, device=self.model.device)
+                hidden = dict.fromkeys(self.config.hidden_camera_keys, every)
+                cond["vis_mask"] = self._vis_mask(hidden, batch_size, vis_tokens.shape[1])
+            model = self.model
+            z = model.objective.sample(
+                model.head,
+                cond,
+                model.config.chunk,
+                model.config.action_dim,
                 nfe=self.config.num_inference_steps,
+                z0=self._initial_noise(states.shape[0]),
             )
+            return model.action_norm.unnormalize(z.float())
 
     @torch.no_grad()
     def select_action(self, batch: dict[str, Any], **kwargs: Any) -> Tensor:
-        """Next normalized action of shape (batch, action_dim), predicting a new chunk when the queue is empty."""
+        """Next normalized action of shape (batch, action_dim), predicting a new chunk when the queue is empty.
+
+        With `temporal_ensemble_coeff`, a chunk is predicted on every call and the action is the ensemble
+        of every chunk's prediction for this step. With `history_buckets`, the returned action is also
+        remembered as history for later chunks.
+        """
         self.eval()
-        if len(self._action_queue) == 0:
-            actions = self.predict_action_chunk(batch)[:, : self.config.n_action_steps]
-            self._action_queue.extend(actions.transpose(0, 1))
-        return self._action_queue.popleft()
+        if self._ensembler is not None:
+            action = self._ensembler.update(self.predict_action_chunk(batch))
+        else:
+            if len(self._action_queue) == 0:
+                actions = self.predict_action_chunk(batch)[:, : self.config.n_action_steps]
+                self._action_queue.extend(actions.transpose(0, 1))
+            action = self._action_queue.popleft()
+        if self.config.history_buckets:
+            self._past_actions.append(action)
+        return action
 
     def forward(self, batch: dict[str, Any]) -> tuple[Tensor, dict[str, Any]]:
         """MeanFlow loss on a preprocessed batch with normalized `action` chunks of `chunk_size` steps.
@@ -179,7 +275,8 @@ class DEMPolicy(PreTrainedPolicy):
         covers every step of the chunk: steps past the episode end repeat its last action.
         """
         actions = batch[ACTION]
-        expected = (self.config.chunk_size, self.model.config.action_dim)
+        past_frames = self.config.history_frames
+        expected = (past_frames + self.config.chunk_size, self.model.config.action_dim)
         if actions.ndim != 3 or tuple(actions.shape[1:]) != expected:
             raise ValueError(
                 f"Expected `{ACTION}` chunks of shape (batch, {expected[0]}, {expected[1]}), got "
@@ -188,13 +285,17 @@ class DEMPolicy(PreTrainedPolicy):
         states = self._states(batch)
         vis_tokens = self._vision_tokens(batch)
         with torch.autocast(self.model.device.type, enabled=False):
-            loss, aux = self.model.loss(
-                None,
-                states,
-                actions,
-                texts=self._instructions(batch, states.shape[0]),
-                vis_tokens=vis_tokens,
-            )
+            model = self.model
+            cond = self._cond(batch, states, vis_tokens)
+            if past_frames:
+                is_pad = batch.get(f"{ACTION}_is_pad")
+                if is_pad is None:
+                    is_pad = torch.zeros(actions.shape[:2], dtype=torch.bool, device=actions.device)
+                cond.update(self._history_buckets(actions[:, :past_frames].float(), is_pad[:, :past_frames]))
+            if self.training:
+                self._training_masks(cond, states.shape[0], vis_tokens.shape[1])
+            target = model.action_norm.normalize(actions[:, past_frames:].to(model.device).float())
+            loss, aux = model.objective.loss(model.head, target.to(model.compute_dtype), cond)
         return loss, {
             "meanflow_mse": aux["raw_mse"],
             **({"dispersive": aux["disp"]} if "disp" in aux else {}),

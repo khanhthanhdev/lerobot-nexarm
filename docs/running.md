@@ -44,7 +44,7 @@ ls /dev/ttyUSB* /dev/serial/by-id/                                  # Linux
 uv run python -m serial.tools.list_ports -v                         # any OS
 ```
 
-On Windows, Device Manager → Ports (COM & LPT) also lists them; install the CH340 driver if no port appears. Details: [Hardware quickstart, Find the serial ports](getting-started/hardware.md#find-the-serial-ports).
+`ttyUSB0`/`ttyUSB1` follow plug-in order, so check which arm is which after every replug; [`No position reply`](reference/troubleshooting.md#timeouterror-no-position-reply-from-nexarm) shows how to tell them apart in one command. On Windows, Device Manager → Ports (COM & LPT) also lists them; install the CH340 driver if no port appears. Details: [Hardware quickstart, Find the serial ports](getting-started/hardware.md#find-the-serial-ports).
 
 ## 3. Find and test the cameras
 
@@ -168,6 +168,7 @@ uv run lerobot-dataset-viz --repo-id <repo_id> --episode-index 0
 uv run lerobot-replay --robot.type=nexarm_follower --robot.port=/dev/ttyUSB1 --dataset.repo_id=<repo_id> --dataset.episode=0
 uv run python tools/nexarm/export_episode_video.py --repo-id <repo_id> --root ~/.cache/huggingface/lerobot/<repo_id> --episodes 0
 uv run python tools/nexarm/audit_real_dataset.py --repo-id <repo_id>
+uv run python tools/nexarm/trim_idle_start.py --root <root> --new-root <root>_trimmed --new-repo-id <repo_id>_trimmed
 uv run python tools/nexarm/upload_dataset.py --repo-id "${HF_USER}/<dataset_name>"
 uv run python tools/nexarm/merge_hub_datasets.py --source-repo-ids <repo_id_1> <repo_id_2> \
     --output-repo-id "${HF_USER}/<dataset_name>"
@@ -197,6 +198,9 @@ TurboVLA, other policies, training length and multi-GPU: [Pipeline, 2](guides/pi
 ## 9. Roll out and evaluate
 
 ```bash
+# Stack-bowls rig: place the bowls where the real demos had them (top camera in a Rerun viewer; Ctrl-C quits)
+uv run python tools/nexarm/bowl_placement_view.py
+
 # Real robot
 uv run python examples/nexarm/rollout.py --follower-port /dev/ttyUSB1 --front-cam 0 --wrist-cam 1 \
     --policy-path outputs/train/nexarm_act/checkpoints/last/pretrained_model
@@ -206,7 +210,7 @@ MUJOCO_GL=egl uv run lerobot-eval --policy.path=<checkpoint> \
     --env.type=nexarm --env.task=NexArmStackBowls-v0 --env.stack_order=red,blue,black --eval.n_episodes=20
 ```
 
-The published TurboVLA, B-spline and Plan-Bind stack-bowls models run by name: `./scripts/nexarm/rollout_stack_bowls.sh planbind --fps 30` on the rig ([Stack-bowls rollout](guides/stack-bowls-rollout.md)). They predate the standard joint mapping and the 20 fps sim dataset ([Rollout, Models already on the Hub](guides/rollout.md#models-already-on-the-hub-turbovla-b-spline-policy-plan-bind)).
+The published TurboVLA, B-spline and Plan-Bind stack-bowls models run by name: `./scripts/nexarm/rollout_stack_bowls.sh planbind --fps 30` on the rig ([Stack-bowls rollout](guides/stack-bowls-rollout.md)). They predate the standard joint mapping and the 20 fps sim dataset ([Rollout, Models already on the Hub](guides/rollout.md#models-already-on-the-hub-turbovla-b-spline-policy-plan-bind)). For smooth DEM motion add `--inference-noise fixed --temporal-ensemble 0.01 --interpolation-multiplier 2` ([Stack-bowls rollout, DEM](guides/stack-bowls-rollout.md#dem-real-demonstrations-smooth-motion)).
 
 Give the policy exactly the cameras it was trained on (`--no-top-cam` for 2-camera checkpoints) and the same task prompt. Keep a hand near the power the first time you run a new checkpoint. Record rollouts as evaluation datasets with `--strategy sentry --repo-id "${HF_USER}/rollout_<name>"` (`lerobot-rollout` only accepts names starting with `rollout_`). Rollout runs at 20 fps; a checkpoint trained on older 30 fps data, such as the published stack-bowls models, needs `--fps 30` ([Control rate](guides/rollout.md#control-rate)). Strategies, `lerobot-rollout` options, DAgger, measuring the success rate and troubleshooting: [Rolling out a trained policy](guides/rollout.md).
 

@@ -7,6 +7,7 @@ from lerobot.optim import AdamWConfig, CosineDecayWithWarmupSchedulerConfig
 
 VISION_ENCODERS = ("dinov3_convnext_base", "dinov3_vit_base")
 HEAD_SIZES = ("small", "new100m", "large")
+INFERENCE_NOISE = ("random", "fixed", "zero")
 
 
 @PreTrainedConfig.register_subclass("dem")
@@ -49,9 +50,32 @@ class DEMConfig(PreTrainedConfig):
         dispersive_weight: Weight of the dispersive regularizer on the mid-head hidden state.
         dispersive_tau: Temperature of the dispersive regularizer.
         num_inference_steps: MeanFlow steps per action chunk (the paper uses 1).
+        inference_noise: Initial noise of each sampled chunk. `random` (the paper) draws fresh noise per
+            chunk, so consecutive chunks can land in different modes and the arm jumps where one chunk
+            hands over to the next. `fixed` draws one noise per episode (at `reset()`) and reuses it, and
+            `zero` starts from the mean of the noise; both make the chunk a function of the observation
+            alone. An inference option: set it at rollout, no retraining.
+        temporal_ensemble_coeff: ACT-style temporal ensembling (`ACTTemporalEnsembler`): predict a chunk on
+            every step and execute the exponentially weighted mean of every chunk's prediction for that
+            step (weights `exp(-coeff * i)`, `i = 0` the oldest; 0.01 in ACT). None turns it off; on needs
+            `n_action_steps=1`. An inference option, like `inference_noise`.
         global_conditioning: Also condition every head block on the instruction and the state through
             AdaLN. Checkpoints trained without it need `false`.
         num_language_queries: Learned queries pooling the instruction tokens for `global_conditioning`.
+        history_buckets: Past-action context (TEMPO-ACT): the last `history_buckets * history_bucket_frames`
+            actions, averaged per bucket of `history_bucket_frames`, enter the head as extra cross-attention
+            tokens and through AdaLN. 0 turns it off. Needs `global_conditioning`. In a rollout the policy
+            remembers the actions `select_action` returned since `reset()`, so it needs the synchronous engine.
+        history_bucket_frames: Frames averaged into one history bucket (20 = 1 s at 20 fps).
+        history_dropout: Fraction of training samples whose whole history is hidden, so the policy still
+            acts without it and cannot lean on it alone.
+        camera_dropout_keys: Cameras whose tokens are hidden from the head in a random fraction of training
+            samples (whole-view masking, M3). Needs `global_conditioning`.
+        camera_dropout_prob: Probability, per sample and camera in `camera_dropout_keys`, of hiding that view.
+        hidden_camera_keys: Cameras hidden from the head at every inference call, such as a view whose camera
+            has moved since the data was recorded. Set it at rollout (`--policy.hidden_camera_keys=[...]`) on
+            a checkpoint that had these views in `camera_dropout_keys`, so it learned to act without them.
+            The camera still has to be connected. Needs `global_conditioning`.
         default_task: Instruction used when a batch has no task.
         optimizer_lr: Learning rate of the action head.
         optimizer_vision_lr: Learning rate of the vision encoder (and of the language encoder if trained).
@@ -83,8 +107,16 @@ class DEMConfig(PreTrainedConfig):
     dispersive_weight: float = 0.25
     dispersive_tau: float = 0.5
     num_inference_steps: int = 1
+    inference_noise: str = "random"
+    temporal_ensemble_coeff: float | None = None
     global_conditioning: bool = True
     num_language_queries: int = 4
+    history_buckets: int = 0
+    history_bucket_frames: int = 20
+    history_dropout: float = 0.2
+    camera_dropout_keys: list[str] = field(default_factory=list)
+    camera_dropout_prob: float = 0.3
+    hidden_camera_keys: list[str] = field(default_factory=list)
 
     default_task: str | None = None
 
@@ -122,12 +154,37 @@ class DEMConfig(PreTrainedConfig):
             raise ValueError(f"`head_size` must be one of {HEAD_SIZES}. Got {self.head_size!r}.")
         if self.num_inference_steps < 1:
             raise ValueError(f"`num_inference_steps` must be positive. Got {self.num_inference_steps}.")
+        if self.inference_noise not in INFERENCE_NOISE:
+            raise ValueError(
+                f"`inference_noise` must be one of {INFERENCE_NOISE}. Got {self.inference_noise!r}."
+            )
+        if self.temporal_ensemble_coeff is not None and self.n_action_steps != 1:
+            raise ValueError(
+                "`temporal_ensemble_coeff` needs `n_action_steps=1`: the ensemble needs a chunk every step. "
+                f"Got n_action_steps={self.n_action_steps}."
+            )
         if self.num_language_queries < 1:
             raise ValueError(f"`num_language_queries` must be positive. Got {self.num_language_queries}.")
         if not 0.0 <= self.ratio_r_eq_t <= 1.0:
             raise ValueError(f"`ratio_r_eq_t` must be in [0, 1]. Got {self.ratio_r_eq_t}.")
         if self.scheduler_warmup_steps < 0 or self.scheduler_decay_steps < 1:
             raise ValueError("`scheduler_warmup_steps` must be >= 0 and `scheduler_decay_steps` >= 1.")
+        if self.history_buckets < 0 or self.history_bucket_frames < 1:
+            raise ValueError("`history_buckets` must be >= 0 and `history_bucket_frames` >= 1.")
+        for name in ("history_dropout", "camera_dropout_prob"):
+            if not 0.0 <= getattr(self, name) <= 1.0:
+                raise ValueError(f"`{name}` must be in [0, 1]. Got {getattr(self, name)}.")
+        if (
+            self.history_buckets or self.camera_dropout_keys or self.hidden_camera_keys
+        ) and not self.global_conditioning:
+            raise ValueError(
+                "`history_buckets`, `camera_dropout_keys` and `hidden_camera_keys` need `global_conditioning=true`."
+            )
+
+    @property
+    def history_frames(self) -> int:
+        """Past actions loaded per sample for the history buckets."""
+        return self.history_buckets * self.history_bucket_frames
 
     @property
     def ordered_camera_keys(self) -> list[str]:
@@ -145,6 +202,10 @@ class DEMConfig(PreTrainedConfig):
         unknown = [key for key in self.camera_keys if key not in self.image_features]
         if unknown:
             raise ValueError(f"`camera_keys` {unknown} are not image features: {list(self.image_features)}")
+        for name in ("camera_dropout_keys", "hidden_camera_keys"):
+            unused = [key for key in getattr(self, name) if key not in self.ordered_camera_keys]
+            if unused:
+                raise ValueError(f"`{name}` {unused} are not in the cameras {self.ordered_camera_keys}")
 
     @property
     def observation_delta_indices(self) -> None:
@@ -153,8 +214,8 @@ class DEMConfig(PreTrainedConfig):
 
     @property
     def action_delta_indices(self) -> list[int]:
-        """The current action and the next `chunk_size - 1`: lerobot-train loads `chunk_size`-step chunks."""
-        return list(range(self.chunk_size))
+        """The `history_frames` past actions, then the current action and the next `chunk_size - 1`."""
+        return list(range(-self.history_frames, self.chunk_size))
 
     @property
     def reward_delta_indices(self) -> None:

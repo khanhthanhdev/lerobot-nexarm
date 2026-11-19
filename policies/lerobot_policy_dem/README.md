@@ -59,6 +59,19 @@ Differences from the paper code:
 
 The total loss can go below zero: the dispersive term is a log-mean-exp, which is at most 0. It also hides trouble, because the adaptive weight divides out large errors: watch `meanflow_mse`, and on a checkpoint check that the chunk changes with the instruction (the v1 run's changed by 0.3 raw units across the six stacking orders, against 25 between noise draws).
 
+## Action history and view masking
+
+Both are off by default and need `global_conditioning` (the default).
+
+**Action history** (TEMPO-ACT, [TEMPO](https://github.com/tempo-robot/TEMPO)): one frame does not tell DEM which step of a long task it is on, which is how the single-order run picked the top bowl first. `--policy.history_buckets=10 --policy.history_bucket_frames=20` gives the head the mean normalized action of each of the last 10 s at 20 fps:
+
+- Training loads the `history_buckets * history_bucket_frames` past actions with the chunk (`action_delta_indices` starts that far back); frames before the episode start are left out of the means, and a bucket with none is masked.
+- The buckets enter the head twice: as cross-attention tokens with a learned position each, and through a zero-initialised MLP into the AdaLN conditioning.
+- `history_dropout` (0.2) hides the whole history in that fraction of training samples, so the policy still acts at the start of an episode and cannot lean on the history alone (copying its own past motion).
+- In a rollout the policy remembers the actions `select_action` returned since `reset()`. The synchronous engine (`lerobot-rollout`'s default, and `lerobot-eval`) calls `select_action`; the RTC engine calls `predict_action_chunk` and would roll out with an empty history.
+
+**View masking** (M3 whole-view dropout): `--policy.camera_dropout_keys='["observation.images.front","observation.images.top"]' --policy.camera_dropout_prob=0.3` hides each listed camera's tokens from the head's cross-attention in that fraction of training samples, so the policy does not depend on a view that the arm can occlude. Inference sees every view unless `hidden_camera_keys` lists some: those views are hidden on every inference call, for a camera that has moved since recording. Set it at rollout (`rollout.py --hide-cameras front`, or `--policy.hidden_camera_keys='["observation.images.front"]'`) on a checkpoint trained with that view in `camera_dropout_keys`; the camera stays connected.
+
 ## Processing
 
 | Step   | What it does                                                                                                                                                                                                  |
@@ -71,6 +84,15 @@ The total loss can go below zero: the dispersive term is a log-mean-exp, which i
 `select_action` predicts a `chunk_size` chunk and executes the first `n_action_steps` (default 8).
 
 A checkpoint holds every weight, frozen NeoBERT included (1.6 GB), so `from_pretrained` builds the towers without downloading the Hub weights and only fetches the NeoBERT tokenizer.
+
+## Smoother rollouts
+
+Each chunk is a one-step sample from fresh noise, and nothing ties it to the chunk still executing, so the arm can jump every `n_action_steps` where the next chunk lands in another mode. Two inference options, set at rollout without retraining (`rollout.py` flags in brackets), make consecutive chunks agree:
+
+- `--policy.inference_noise=fixed` (`--inference-noise fixed`) draws one noise per episode at `reset()` and reuses it; `zero` starts every chunk from the noise mean. Either way the chunk depends on the observation alone. `random` (default) is the paper.
+- `--policy.temporal_ensemble_coeff=0.01 --policy.n_action_steps=1` (`--temporal-ensemble 0.01`) predicts a chunk every step and executes the exponentially weighted mean of every chunk's prediction for that step (LeRobot's `ACTTemporalEnsembler`). The policy then runs every control step, so its inference time must fit one step (22 ms for three cameras on an RTX 5050). The RTC engine calls `predict_action_chunk` and skips the ensemble.
+
+`rollout.py --interpolation-multiplier N` also sends interpolated servo targets between actions.
 
 ## Tests
 

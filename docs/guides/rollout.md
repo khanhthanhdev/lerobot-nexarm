@@ -31,21 +31,26 @@ uv run python examples/nexarm/rollout.py --follower-port /dev/ttyUSB1 --front-ca
 
 `rollout.py` flags:
 
-| Flag                                                             | Default             | Use                                                                                                   |
-| ---------------------------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------- |
-| `--follower-port`                                                | `/dev/ttyUSB1`      | Follower serial port                                                                                  |
-| `--leader-port`                                                  | `/dev/ttyUSB0`      | Leader serial port; connected only with `--strategy dagger`                                           |
-| `--policy-path`                                                  | required            | Checkpoint folder or Hub repo id                                                                      |
-| `--front-cam`, `--wrist-cam`, `--front-fourcc`, `--wrist-fourcc` | `0`, `1`, auto      | Camera index or device path, pixel format (`MJPG` when frames drop)                                   |
-| `--top-cam`, `--no-top-cam`                                      | auto-detect         | RealSense serial when several are connected; disable for 2-camera checkpoints                         |
-| `--task`                                                         | empty               | Prompt for language-conditioned policies                                                              |
-| `--duration`                                                     | `0` (no limit)      | Stop after this many seconds                                                                          |
-| `--fps`                                                          | `20`                | Control loop rate; keep the training dataset's rate, see [Control rate](#control-rate)                |
-| `--strategy`, `--repo-id`                                        | `base`              | Record the rollout as a dataset; see [Strategies](#strategies)                                        |
-| `--inference-type`                                               | `sync`              | `rtc` for real-time chunking with policies that support it; others fail at startup with a clear error |
-| `--rerun-save-path`                                              | none                | Save the session to an `.rrd` file you can replay with `uv run rerun <file>`                          |
-| `--max-step`, `--max-jump`, `--max-tracking-error`               | `100`, `300`, `200` | Safety guards in raw ticks; `0` turns one off. See [Safety guards](#safety-guards)                    |
-| `--joint-limit-margin`, `--no-joint-limits`                      | `50`                | Margin around the training actions' joint range, or no joint limits                                   |
+| Flag                                                             | Default             | Use                                                                                                                                                                                                              |
+| ---------------------------------------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--follower-port`                                                | `/dev/ttyUSB1`      | Follower serial port                                                                                                                                                                                             |
+| `--leader-port`                                                  | `/dev/ttyUSB0`      | Leader serial port; connected only with `--strategy dagger`                                                                                                                                                      |
+| `--policy-path`                                                  | required            | Checkpoint folder or Hub repo id                                                                                                                                                                                 |
+| `--front-cam`, `--wrist-cam`, `--front-fourcc`, `--wrist-fourcc` | `0`, `1`, auto      | Camera index or device path, pixel format (`MJPG` when frames drop)                                                                                                                                              |
+| `--top-cam`, `--no-top-cam`                                      | auto-detect         | RealSense serial when several are connected; disable for 2-camera checkpoints                                                                                                                                    |
+| `--task`                                                         | empty               | Prompt for language-conditioned policies                                                                                                                                                                         |
+| `--duration`                                                     | `0` (no limit)      | Stop after this many seconds                                                                                                                                                                                     |
+| `--fps`                                                          | `20`                | Control loop rate; keep the training dataset's rate, see [Control rate](#control-rate)                                                                                                                           |
+| `--strategy`, `--repo-id`                                        | `base`              | Record the rollout as a dataset; see [Strategies](#strategies)                                                                                                                                                   |
+| `--inference-type`                                               | `sync`              | `rtc` for real-time chunking with policies that support it; others fail at startup with a clear error                                                                                                            |
+| `--rerun-save-path`                                              | none                | Save the session to an `.rrd` file you can replay with `uv run rerun <file>`                                                                                                                                     |
+| `--max-step`, `--max-jump`, `--max-tracking-error`               | `100`, `300`, `200` | Safety guards in raw ticks; `0` turns one off. See [Safety guards](#safety-guards)                                                                                                                               |
+| `--joint-limit-margin`, `--no-joint-limits`                      | `50`                | Margin around the training actions' joint range, or no joint limits                                                                                                                                              |
+| `--start-pose`, `--start-step`                                   | none, `15`          | Six raw ticks (pan, lift, elbow, wrist flex, wrist roll, gripper): drive the arm to the demos' start pose before the rollout, in steps of at most `--start-step`; the torque stays on until the rollout connects |
+| `--hide-cameras`                                                 | none                | DEM only: hide these views (`front`, `wrist`, `top`) from the policy, e.g. a camera that moved since recording; it stays connected. Use views the checkpoint was trained to lose (`camera_dropout_keys`)         |
+| `--interpolation-multiplier`                                     | `1`                 | Send `N` linearly interpolated servo commands per policy action (`fps × N` Hz); the policy still runs at `--fps`. The stall guard then counts `fps × N` observations per second                                  |
+| `--inference-noise`                                              | checkpoint's        | DEM only: `fixed` (one noise per episode) or `zero` instead of fresh noise per chunk, so consecutive chunks agree and the arm does not jump where one chunk hands over to the next                               |
+| `--temporal-ensemble`                                            | off                 | DEM only: predict a chunk every step and execute the weighted mean of the overlapping chunks (ACT's 0.01 is a start); sets `n_action_steps=1`, so inference runs every step. Sync engine only                    |
 
 ### Safety guards
 
@@ -77,11 +82,11 @@ A policy must run at the fps of its training dataset (`fps` in the dataset's `me
 
 [`examples/nexarm/infer_hub_policy.py`](../../examples/nexarm/infer_hub_policy.py) runs the published stack-bowls models by name. The first time, it downloads only the chosen checkpoint into a plain folder, `outputs/models/stack_bowls/<preset>` (`--models-dir` moves it, `--download-only` stops there), converting the TurboVLA checkpoint into a LeRobot policy; then it runs the model from that folder in the MuJoCo stack-bowls env (default) or on the arm. On the collection rig, follow [Rolling out the stack-bowls models](stack-bowls-rollout.md) step by step:
 
-| Preset     | Hub repo                                          | Model                                                                                                                         | Trained on                                                                        |
-| ---------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `turbovla` | `thanhkt/nexarm_stack_bowls_turbovla`             | TurboVLA, `final_ema_pytorch_model.pt` (former `train_turbovla.py` format)                                                    | Stack bowls, prompt-conditioned, 3 cameras (the repo does not record its dataset) |
-| `bspline`  | `thanhkt/bspline-nexarm-stack-bowls-single-order` | B-spline Policy (diffusion), 100k steps                                                                                       | Sim, red-blue-black only, 3 cameras                                               |
-| `planbind` | `thanhkt/plan-bind-d1`                            | B-spline Plan-Bind, `train_planbind/checkpoints/060000` ([experiment](../../experiments/261027-plan-bind-two-step/README.md)) | Sim, red-blue-black only, 3 cameras                                               |
+| Preset     | Hub repo                                          | Model                                                                      | Trained on                                                                        |
+| ---------- | ------------------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `turbovla` | `thanhkt/nexarm_stack_bowls_turbovla`             | TurboVLA, `final_ema_pytorch_model.pt` (former `train_turbovla.py` format) | Stack bowls, prompt-conditioned, 3 cameras (the repo does not record its dataset) |
+| `bspline`  | `thanhkt/bspline-nexarm-stack-bowls-single-order` | B-spline Policy (diffusion), 100k steps                                    | Sim, red-blue-black only, 3 cameras                                               |
+| `planbind` | `thanhkt/plan-bind-d1`                            | B-spline Plan-Bind, `train_planbind/checkpoints/060000`                    | Sim, red-blue-black only, 3 cameras                                               |
 
 ```bash
 # In simulation: success rate and per-stage rates over 20 episodes, videos in outputs/eval/hub_<preset>
@@ -234,19 +239,19 @@ What to expect and how to read the result: [Training tips, section 4](training-t
 
 ## Troubleshooting
 
-| Symptom                                            | Fix                                                                                                                         |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `Rollout setup failed: ...` naming cameras         | The opened cameras differ from the checkpoint's. Add or remove `--no-top-cam`, or fix `--front-cam` / `--wrist-cam`         |
-| The arm does not move, or the loop runs at 5 Hz    | Follower not powered or not in bridge mode: check the 12V supply and restart                                                |
-| The arm moves, but aimlessly or to the wrong place | Wrong camera index (front and wrist swapped), a moved camera, a different scene, or a `--task` that differs from training   |
-| Jerky motion                                       | Try `--interpolation_multiplier=2`; check the logged control rate stays near the `--fps` you set (20 by default)            |
-| `NexArm safety stop: ...` ends the rollout         | A [safety guard](#safety-guards) stopped the arm. Check the reason; raise that guard's limit only if the motion was correct |
-| The arm moves much slower than the policy          | `Targets exceed max_relative_target` in the log: raise `--max-step`                                                         |
-| Control rate well below `--fps`                    | Slow inference: run on a GPU, use `--display_data=false`, and add `--front-fourcc MJPG` if camera frames drop               |
-| `--strategy sentry requires --repo-id`             | Recording strategies need a dataset id                                                                                      |
-| `dagger strategy requires --teleop.type to be set` | `lerobot-rollout` needs `--teleop.type=nexarm_leader --teleop.port=...`; `rollout.py` adds them from `--leader-port`        |
-| Upload fails during `sentry`                       | Log in with `uv run hf auth login`, or keep the dataset local with `lerobot-rollout --dataset.push_to_hub=false`            |
-| Freeze on exit                                     | Add `--play_sounds=false`                                                                                                   |
-| TurboVLA: `No module named 'turbovla'`             | Add `--extra turbovla` to your `uv sync` line                                                                               |
+| Symptom                                            | Fix                                                                                                                                                        |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Rollout setup failed: ...` naming cameras         | The opened cameras differ from the checkpoint's. Add or remove `--no-top-cam`, or fix `--front-cam` / `--wrist-cam`                                        |
+| The arm does not move, or the loop runs at 5 Hz    | Follower not powered or not in bridge mode: check the 12V supply and restart                                                                               |
+| The arm moves, but aimlessly or to the wrong place | Wrong camera index (front and wrist swapped), a moved camera, a different scene, or a `--task` that differs from training                                  |
+| Jerky motion                                       | Try `--interpolation-multiplier 2`; for DEM also `--inference-noise fixed` or `--temporal-ensemble 0.01`. Check the logged control rate stays near `--fps` |
+| `NexArm safety stop: ...` ends the rollout         | A [safety guard](#safety-guards) stopped the arm. Check the reason; raise that guard's limit only if the motion was correct                                |
+| The arm moves much slower than the policy          | `Targets exceed max_relative_target` in the log: raise `--max-step`                                                                                        |
+| Control rate well below `--fps`                    | Slow inference: run on a GPU, use `--display_data=false`, and add `--front-fourcc MJPG` if camera frames drop                                              |
+| `--strategy sentry requires --repo-id`             | Recording strategies need a dataset id                                                                                                                     |
+| `dagger strategy requires --teleop.type to be set` | `lerobot-rollout` needs `--teleop.type=nexarm_leader --teleop.port=...`; `rollout.py` adds them from `--leader-port`                                       |
+| Upload fails during `sentry`                       | Log in with `uv run hf auth login`, or keep the dataset local with `lerobot-rollout --dataset.push_to_hub=false`                                           |
+| Freeze on exit                                     | Add `--play_sounds=false`                                                                                                                                  |
+| TurboVLA: `No module named 'turbovla'`             | Add `--extra turbovla` to your `uv sync` line                                                                                                              |
 
 Other hardware problems: [Troubleshooting](../reference/troubleshooting.md).

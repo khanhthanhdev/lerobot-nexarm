@@ -35,8 +35,10 @@
 
 import argparse
 import json
+import logging
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from lerobot_robot_nexarm.camera_config import (
@@ -56,6 +58,11 @@ from lerobot_robot_nexarm.motors.nexarm import (
 )
 
 IMAGE_PREFIX = "observation.images."
+# --start-pose is reached when every arm joint is this close to it (raw ticks). The gripper may stop short,
+# for example closed on nothing (2786 for a 2779 target), so it only has to come within START_GRIPPER_TOLERANCE.
+START_TOLERANCE = 30.0
+START_GRIPPER_TOLERANCE = 100.0
+START_TIMEOUT_S = 20.0
 
 
 def parse_args(argv=None):
@@ -72,6 +79,14 @@ def parse_args(argv=None):
         type=int,
         default=DEFAULT_FPS,
         help="Control loop rate; use the fps of the policy's training dataset (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--interpolation-multiplier",
+        type=int,
+        default=1,
+        help="Servo commands per policy action: values above 1 send linearly interpolated targets at "
+        "fps x N Hz while the policy still runs at --fps, so the servos do not jump to each 20 Hz target "
+        "at full speed (default: %(default)s)",
     )
     add_camera_args(parser)
     parser.add_argument(
@@ -106,6 +121,42 @@ def parse_args(argv=None):
         "--rerun-save-path",
         help="Optional .rrd path to save camera frames, observations, and policy actions",
     )
+    parser.add_argument(
+        "--hide-cameras",
+        nargs="+",
+        default=[],
+        choices=["front", "wrist", "top"],
+        metavar="CAMERA",
+        help="Hide these views from the policy (DEM only), e.g. a camera that moved since recording. The camera "
+        "stays connected. Pick views the policy was trained to lose (its camera_dropout_keys)",
+    )
+    parser.add_argument(
+        "--inference-noise",
+        choices=["random", "fixed", "zero"],
+        help="DEM only: start noise of each chunk. random (the checkpoint's default) draws fresh noise per chunk; "
+        "fixed reuses one draw per episode and zero starts from the mean, so consecutive chunks agree",
+    )
+    parser.add_argument(
+        "--temporal-ensemble",
+        type=float,
+        metavar="COEFF",
+        help="DEM only: predict a chunk every step and execute the weighted mean of the overlapping chunks, "
+        "weights exp(-COEFF * i) with i = 0 the oldest (ACT uses 0.01). Sets n_action_steps to 1",
+    )
+    parser.add_argument(
+        "--start-pose",
+        nargs=6,
+        type=float,
+        metavar=tuple(name.upper() for name in JOINT_NAMES),
+        help="Before the rollout, drive the follower to this raw pose: the start pose of the training "
+        "demonstrations, gripper included",
+    )
+    parser.add_argument(
+        "--start-step",
+        type=float,
+        default=15.0,
+        help="Largest move per command, at --fps, while driving to --start-pose (default: %(default)s ticks)",
+    )
     safety = parser.add_argument_group("safety guards (raw servo ticks, 4096 per turn; 0 disables one)")
     safety.add_argument(
         "--max-step",
@@ -136,6 +187,8 @@ def parse_args(argv=None):
         "--no-joint-limits", action="store_true", help="Do not clamp targets to the training actions' range"
     )
     args = parser.parse_args(argv)
+    if args.interpolation_multiplier < 1:
+        parser.error("--interpolation-multiplier must be at least 1")
     if args.strategy in ("sentry", "highlight", "dagger") and not args.repo_id:
         parser.error(f"--strategy {args.strategy} requires --repo-id to specify the dataset destination")
     if args.repo_id and not args.repo_id.split("/", 1)[-1].startswith("rollout_"):
@@ -144,15 +197,62 @@ def parse_args(argv=None):
     return args
 
 
-def policy_camera_names(policy_path: str) -> list[str]:
-    """Camera names (``front``, ``wrist``, ``top``) the policy expects as image inputs."""
+def policy_config(policy_path: str):
+    """The policy's ``PreTrainedConfig``."""
     import lerobot.policies  # noqa: F401  # registers the policy config types (act, smolvla, ...)
     from lerobot.configs import PreTrainedConfig
     from lerobot.utils import register_third_party_plugins
 
-    register_third_party_plugins()  # plugin policy types (bspline, turbovla)
-    config = PreTrainedConfig.from_pretrained(policy_path)
-    return [key.removeprefix(IMAGE_PREFIX) for key in config.image_features]
+    register_third_party_plugins()  # plugin policy types (bspline, turbovla, dem)
+    return PreTrainedConfig.from_pretrained(policy_path)
+
+
+def policy_camera_names(policy_path: str) -> list[str]:
+    """Camera names (``front``, ``wrist``, ``top``) the policy expects as image inputs."""
+    return [key.removeprefix(IMAGE_PREFIX) for key in policy_config(policy_path).image_features]
+
+
+def move_to_start(
+    port: str, pose: list[float], fps: int, max_step: float, timeout_s: float = START_TIMEOUT_S
+) -> None:
+    """Drive the arm joints to ``pose`` in steps of at most ``max_step`` ticks, then leave the torque on.
+
+    The gripper goes straight to its target, as in the rollout. The rollout connects to the follower again
+    right after, so the arm holds the pose meanwhile.
+    """
+    from lerobot_robot_nexarm.nexarm_follower import NexArmFollower, NexArmFollowerConfig, nexarm_follower
+
+    caps = dict.fromkeys(JOINT_NAMES[:-1], max_step)
+    robot = NexArmFollower(
+        NexArmFollowerConfig(port=port, max_relative_target=caps, disable_torque_on_disconnect=False)
+    )
+    # Capped steps are how this moves, so the follower's "Targets exceed max_relative_target" warning is noise.
+    follower_log = logging.getLogger(nexarm_follower.__name__)
+    level = follower_log.level
+    follower_log.setLevel(logging.ERROR)
+    target = {f"{name}.pos": value for name, value in zip(JOINT_NAMES, pose, strict=True)}
+    tolerances = [START_TOLERANCE] * (len(JOINT_NAMES) - 1) + [START_GRIPPER_TOLERANCE]
+    robot.connect()
+    try:
+        deadline = time.monotonic() + timeout_s
+        while True:
+            observation = robot.get_observation()
+            errors = [abs(observation[key] - target[key]) for key in target]
+            if all(error <= tolerance for error, tolerance in zip(errors, tolerances, strict=True)):
+                print(f"Follower at the start pose (largest error {max(errors):.0f} ticks).")
+                return
+            if time.monotonic() > deadline:
+                far = {
+                    name: round(e) for name, e in zip(JOINT_NAMES, errors, strict=True) if e > START_TOLERANCE
+                }
+                raise SystemExit(
+                    f"The follower did not reach --start-pose in {timeout_s:.0f} s; ticks off: {far}"
+                )
+            robot.send_action(target)
+            time.sleep(1 / fps)
+    finally:
+        robot.disconnect()
+        follower_log.setLevel(level)
 
 
 def policy_joint_limits(policy_path: str, margin: float) -> dict[str, tuple[float, float]] | None:
@@ -226,6 +326,7 @@ def rollout_command(args: argparse.Namespace) -> list[str]:
         f"--robot.port={args.follower_port}",
         f"--robot.cameras={cameras_json}",
         f"--fps={args.fps}",
+        f"--interpolation_multiplier={args.interpolation_multiplier}",
         f"--inference.type={args.inference_type}",
         "--display_data=true",
         *safety_flags(args),
@@ -243,12 +344,31 @@ def rollout_command(args: argparse.Namespace) -> list[str]:
         cmd += [f"--dataset.repo_id={args.repo_id}", f"--dataset.fps={args.fps}"]
     if args.rerun_save_path:
         cmd.append(f"--rerun_save_path={args.rerun_save_path}")
+    if args.hide_cameras:
+        hidden = [IMAGE_PREFIX + name for name in args.hide_cameras]
+        cmd.append(f"--policy.hidden_camera_keys={json.dumps(hidden)}")
+    if args.inference_noise:
+        cmd.append(f"--policy.inference_noise={args.inference_noise}")
+    if args.temporal_ensemble is not None:
+        cmd += [f"--policy.temporal_ensemble_coeff={args.temporal_ensemble}", "--policy.n_action_steps=1"]
     return cmd
 
 
 def main():
     args = parse_args()
-    check_policy_cameras(camera_names(args), policy_camera_names(args.policy_path), args.policy_path)
+    config = policy_config(args.policy_path)
+    expected = [key.removeprefix(IMAGE_PREFIX) for key in config.image_features]
+    check_policy_cameras(camera_names(args), expected, args.policy_path)
+    dem_flags = {
+        "--hide-cameras": args.hide_cameras,
+        "--inference-noise": args.inference_noise,
+        "--temporal-ensemble": args.temporal_ensemble is not None,
+    }
+    used = [flag for flag, value in dem_flags.items() if value]
+    if used and config.type != "dem":
+        raise SystemExit(f"{', '.join(used)} need a DEM policy; {args.policy_path} is {config.type!r}.")
+    if args.start_pose:
+        move_to_start(args.follower_port, args.start_pose, args.fps, args.start_step)
     subprocess.run(rollout_command(args), check=True)
 
 
