@@ -35,7 +35,18 @@ Then keep `--dataset.repo_id="${HF_USER}/nexarm_stack_bowls"` in your normal com
 
 ## `TimeoutError: No position reply from NexArm`
 
-The leader firmware may emit debug lines over Serial that interrupt protocol frames. The driver automatically retries up to 3 times. The leader sketch in `firmware/esp32/leader/Nex_Arm` stops these prints in LeRobot mode; reflash it for a permanent fix.
+The arm on that port did not answer the position request (CMD 96) within three tries. Check these causes in order:
+
+1. **The ports are swapped.** `/dev/ttyUSB0` and `/dev/ttyUSB1` follow the order in which the arms were plugged in or enumerated, not which arm is which, and both CH340 adapters report the same `/dev/serial/by-id` name. The leader is the port that prints text lines such as `[POS] 2448 2856 2574 2919 232 2180` on its own; the follower prints no text:
+
+   ```bash
+   for p in /dev/ttyUSB0 /dev/ttyUSB1; do stty -F $p 1000000 raw -echo; echo "== $p"; timeout 1 cat -v $p | head -c 200; echo; done
+   ```
+
+   For names that survive replugging, use `/dev/serial/by-path/*` (one per USB socket) instead of `ttyUSB*`.
+
+2. **The follower ESP32 is stuck** and keeps streaming telemetry but ignores every command, including CMD 68. Press the reset button on the follower controller or power-cycle it, wait about five seconds, then rerun the command.
+3. **The leader firmware printed debug lines** into a reply frame. The driver retries for that; the leader sketch in `firmware/esp32/leader/Nex_Arm` stops these prints in LeRobot mode, so reflash it for a permanent fix.
 
 ## Checksum errors
 
@@ -51,7 +62,19 @@ The vendor leader firmware restarts its frame parser on every USB read, so a com
 - Close other applications using the camera (OBS, browser, Zoom).
 - Re-scan after unplugging and replugging USB devices.
 
+## `ModuleNotFoundError: No module named 'cv2'`
+
+`lerobot` installs OpenCV as `opencv-python-headless`. The `libero`, `pusht` and other benchmark extras add `opencv-python`, which writes the same `cv2/` folder, so when `uv sync` later removes one of them it deletes `cv2/` and leaves the other one's metadata behind. Reinstall it with your usual sync line plus:
+
+```bash
+uv sync --locked <your --extra flags> --reinstall-package opencv-python-headless
+```
+
+Do not add `cv2` to `pyproject.toml` (no package has that name) or `pip install opencv-python` into the environment: two OpenCV wheels in one environment break the next sync the same way.
+
 ## Camera display errors (`cv2.error` or headless SSH)
+
+The `opencv-python-headless` build has no GUI, so `cv2.imshow` fails with `The function is not implemented` even on a desktop. Only `calibrate_camera_alignment.py` opens OpenCV windows; the recording, teleoperation and rollout scripts display through Rerun.
 
 Use `--dry-run` or `--save-snapshot`:
 

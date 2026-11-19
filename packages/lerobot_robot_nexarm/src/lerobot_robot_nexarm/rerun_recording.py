@@ -5,6 +5,7 @@
 """
 
 import functools
+import os
 import sys
 from pathlib import Path
 
@@ -12,6 +13,8 @@ from lerobot.utils import rerun_visualization, visualization_utils
 
 # The port rr.spawn() starts the local viewer on.
 SPAWNED_VIEWER_PORT = 9876
+# Set to 1 to write the Rerun stream to the --rerun_save_path file only, without a live viewer.
+FILE_ONLY_ENV = "NEXARM_RERUN_FILE_ONLY"
 
 
 def init_rerun(
@@ -21,10 +24,19 @@ def init_rerun(
     save_path: str | Path | None = None,
 ) -> None:
     """LeRobot's ``init_rerun``, then, with ``save_path``, a copy of everything logged in that file."""
+    import rerun as rr
+
+    if save_path is not None and os.environ.get(FILE_ONLY_ENV) == "1":
+        # No live viewer: a viewer that is missing or stops reading blocks every log call, and with it the
+        # control loop, once Rerun's send buffer is full. Open the file afterwards with `rerun <file>`.
+        rr.init(session_name)
+        output_path = Path(save_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        rr.save(str(output_path))
+        return
     rerun_visualization.init_rerun(session_name=session_name, ip=ip, port=port)
     if save_path is None:
         return
-    import rerun as rr
 
     # A FileSink alone would replace the viewer connection, so set both sinks.
     url = (

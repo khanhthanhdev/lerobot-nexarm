@@ -179,6 +179,18 @@ uv run lerobot-dataset-viz \
 
 Use `--repo-id thanhkt/nexarm_stack_bowls_top_20fps` (or `--dataset.repo_id=` for replay) to inspect the merged root.
 
+### 4.3 Trim the still start of each episode
+
+Recording starts before the leader moves: the stack-bowls real episodes open with about 1.5 s (a median of 29 frames at 20 fps, 12% of all frames) in which the scene and the state do not change. A policy trained on them learns both "stay at the rest pose" and "move" from the same observation, and can hesitate at the start of a rollout. Write a copy that starts each episode 3 frames before the leader first moves more than 10 ticks:
+
+```bash
+uv run python tools/nexarm/trim_idle_start.py \
+    --root outputs/datasets/<dataset> --new-root outputs/datasets/<dataset>_trimmed \
+    --new-repo-id <repo_id>_trimmed
+```
+
+The end of each episode is kept (holding still once the task is done is the behaviour to learn). Nothing is re-encoded: the videos are hard links to the source's, and the source is left unchanged.
+
 ---
 
 ## 5. Troubleshooting

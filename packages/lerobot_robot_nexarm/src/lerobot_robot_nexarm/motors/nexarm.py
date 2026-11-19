@@ -275,7 +275,11 @@ class NexArmMotorsBus:
                     ]
             if attempt < retries - 1:
                 time.sleep(0.005)
-        raise TimeoutError("No position reply from NexArm")
+        raise TimeoutError(
+            f"No position reply from NexArm on {self.port}. Check that the leader and follower ports are "
+            "not swapped (USB numbering follows plug-in order), then press the controller's reset button "
+            "or power-cycle the arm."
+        )
 
     def write_positions(self, positions: list[int]) -> None:
         """Write 6 servo positions via CMD 97 (sync write, no reply)."""
