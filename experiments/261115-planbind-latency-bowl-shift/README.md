@@ -10,7 +10,7 @@ If latency matters on NexArm, a stale plan should hurt most when the scene chang
 
 ## Data and checkpoint
 
-No training. The checkpoint is the `planbind` preset of `examples/nexarm/infer_hub_policy.py`: Hub `thanhkt/plan-bind-d1`, `train_planbind/checkpoints/060000/pretrained_model` (Plan-Bind D1, trained on `thanhkt/nexarm-stack-bowls-sim-red-blue-black-500`, single order red,blue,black, 30 fps, three cameras; see [D1](../261027-plan-bind-two-step/README.md)).
+No training. The checkpoint is the `planbind` preset of `examples/nexarm/infer_hub_policy.py`: Hub `thanhkt/plan-bind-d1`, `train_planbind/checkpoints/060000/pretrained_model` (Plan-Bind D1, trained on `thanhkt/nexarm-stack-bowls-sim-red-blue-black-500`, single order red,blue,black, 30 fps, three cameras).
 
 | Field             | Value                                                                    |
 | ----------------- | ------------------------------------------------------------------------ |

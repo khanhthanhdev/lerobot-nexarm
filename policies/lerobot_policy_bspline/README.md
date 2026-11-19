@@ -70,7 +70,7 @@ Upstream is built on the original `diffusion_policy` codebase. Its policy classe
 
 ## One-step and Plan-Bind modes (research)
 
-`--policy.bspline_mode` selects how the policy generates splines. The default, `diffusion`, is B-spline Policy as described above; nothing else in this README changes for it. The other two modes are research variants (a one-step control and the two-step Plan-Bind policy), run by [`experiments/261027-plan-bind-two-step`](../../experiments/261027-plan-bind-two-step/README.md):
+`--policy.bspline_mode` selects how the policy generates splines. The default, `diffusion`, is B-spline Policy as described above; nothing else in this README changes for it. The other two modes are research variants (a one-step control and the two-step Plan-Bind policy), run by the Plan-Bind experiments:
 
 | Mode       | What one network call produces                                                                                                                                                                                                                                                                                                                      |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -89,7 +89,7 @@ At inference, `SplineRuntime` calls the network once per fine knot span and simu
 
 `planbind_replan_threshold` re-plans when Bind's largest residual exceeds it. Override the runtime options at evaluation, for example `lerobot-eval --policy.path=... --policy.planbind_latency=6 --policy.planbind_commit=none`.
 
-`--policy.bspline_runtime=true` runs a `diffusion` checkpoint through the same runtime: each call denoises a spline, decodes `bspline_window` actions for each env on its own (holding the spline's end point if it is shorter, whatever the other envs in the batch predicted) and fits them to the cubic fine grid, which then goes through the same latency, commit and limits. It is an evaluation option for comparing B-spline Policy with the one-step modes under one set of rules; training is unchanged. [`experiments/261028-plan-bind-d2-latency`](../../experiments/261028-plan-bind-d2-latency/README.md) uses it and times each mode's inference call.
+`--policy.bspline_runtime=true` runs a `diffusion` checkpoint through the same runtime: each call denoises a spline, decodes `bspline_window` actions for each env on its own (holding the spline's end point if it is shorter, whatever the other envs in the batch predicted) and fits them to the cubic fine grid, which then goes through the same latency, commit and limits. It is an evaluation option for comparing B-spline Policy with the one-step modes under one set of rules; training is unchanged. The Plan-Bind latency study used it and timed each mode's inference call.
 
 ## Tests
 
