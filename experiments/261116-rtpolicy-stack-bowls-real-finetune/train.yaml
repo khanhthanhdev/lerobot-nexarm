@@ -1,0 +1,35 @@
+# RTPolicy 261115 (sim + real mix, 60k steps, EMA weights) fine-tuned on the 164 real episodes only (see README.md).
+# The policy comes from --policy.path, so its settings are CLI flags, not a `policy:` section:
+#   CUDA_VISIBLE_DEVICES=0 uv run --no-sync lerobot-train \
+#       --config_path experiments/261116-rtpolicy-stack-bowls-real-finetune/train.yaml \
+#       --policy.path experiments/261115-rtpolicy-stack-bowls-sim-real/outputs/train_rtpolicy/checkpoints/060000/pretrained_model_ema \
+#       --policy.push_to_hub false --policy.optimizer_lr 3e-5 \
+#       --policy.scheduler_warmup_steps 500 --policy.scheduler_decay_steps 15000
+dataset:
+  # Episodes 0-163 of thanhkt/nexarm_stack_bowls_sim_real, cut out with lerobot-edit-dataset (as for 261116-act):
+  # fine-tuning from --policy.path normalizes with this dataset's stats, not the mix's.
+  repo_id: thanhkt/nexarm_stack_bowls_sim_real_realonly
+  root: outputs/datasets/nexarm_stack_bowls_sim_real_realonly
+  eval_split: 0.1
+
+ema:
+  enable: true
+  decay: 0.999
+
+output_dir: experiments/261116-rtpolicy-stack-bowls-real-finetune/outputs/train_rtpolicy
+job_name: 261116-rtpolicy-stack-bowls-real-finetune
+seed: 1000
+batch_size: 32
+num_workers: 8
+# 15k x 32 = 480k samples, about 13 passes over the 36.4k training frames (147 episodes after the 10 % hold-out).
+steps: 15000
+# One checkpoint, at the end: only the last one is kept.
+save_freq: 15000
+log_freq: 100
+eval_steps: 1000
+max_eval_samples: 512
+env_eval_freq: 0
+
+wandb:
+  enable: true
+  project: lerobot-nexarm

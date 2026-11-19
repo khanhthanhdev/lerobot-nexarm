@@ -1,0 +1,35 @@
+# RTPolicy on single-order NexArm stack-bowls (1000 episodes, red bottom, blue middle, black top), from
+# scratch with RTPolicy's RoboTwin2 recipe on all three cameras (see README.md):
+#   CUDA_VISIBLE_DEVICES=0 uv run lerobot-train --config_path experiments/261114-rtpolicy-stack-bowls-single-order/train.yaml
+dataset:
+  repo_id: local/nexarm_stack_bowls_red_blue_black_1k
+  root: outputs/datasets/nexarm_stack_bowls_red_blue_black_1k
+
+policy:
+  type: rtpolicy
+  push_to_hub: false
+  device: cuda
+  # RTPolicy's three views at the paper's 480 x 640: 3 x 300 ConvNeXt tokens, compressed to 12.
+  camera_keys: [observation.images.front, observation.images.wrist, observation.images.top]
+  # Cosine over the whole run with 5 % warmup, as RTPolicy schedules it. Everything else is the plugin default.
+  scheduler_warmup_steps: 5000
+  scheduler_decay_steps: 100000
+
+ema:
+  enable: true
+  decay: 0.999
+
+output_dir: experiments/261114-rtpolicy-stack-bowls-single-order/outputs/train_rtpolicy
+job_name: 261114-rtpolicy-stack-bowls-single-order
+seed: 1000
+# RTPolicy trains at batch 256; 32 is what the DEM run fit on a 24 GB card. Memory and speed not yet measured.
+batch_size: 32
+num_workers: 8
+steps: 100000
+save_freq: 25000
+log_freq: 100
+env_eval_freq: 0
+
+wandb:
+  enable: true
+  project: lerobot-nexarm

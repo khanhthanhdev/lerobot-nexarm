@@ -1,0 +1,49 @@
+# DEM on the 164 real episodes of the stack-bowls sim + real mix (20 fps, order red,blue,black)
+# (see README.md):
+#   CUDA_VISIBLE_DEVICES=0 uv run lerobot-train --config_path experiments/261117-dem-stack-bowls-real/train.yaml
+dataset:
+  # Episodes 0-163 of thanhkt/nexarm_stack_bowls_sim_real, cut out with lerobot-edit-dataset so the
+  # normalization stats are the real data's (see experiments/261116-act-stack-bowls-real/README.md).
+  repo_id: thanhkt/nexarm_stack_bowls_sim_real_realonly
+  root: outputs/datasets/nexarm_stack_bowls_sim_real_realonly
+  # The same 17 held-out episodes as the ACT and RTPolicy real runs.
+  eval_split: 0.1
+
+policy:
+  type: dem
+  push_to_hub: false
+  device: cuda
+  # All three views, as ACT and RTPolicy on this data: the checkpoint's image inputs are the dataset's three
+  # cameras whatever camera_keys says, so rollout.py opens all three anyway.
+  camera_keys: [observation.images.front, observation.images.wrist, observation.images.top]
+  # global_conditioning=true and lr 5e-5 head / 2.5e-5 vision are the plugin defaults. The schedule counts
+  # micro-batches: 4000 warmup and 40000 decay micro-batches are 2000 and 20000 updates.
+  scheduler_warmup_steps: 4000
+  scheduler_decay_steps: 40000
+
+ema:
+  enable: true
+  decay: 0.999
+
+output_dir: experiments/261117-dem-stack-bowls-real/outputs/train_dem
+job_name: 261117-dem-stack-bowls-real
+seed: 1000
+# Three cameras at batch 32 run out of memory on a 24 GB RTX A5000 (23.5 GB); batch 16 with two accumulated
+# micro-batches keeps 32 samples per update.
+batch_size: 16
+accelerator:
+  gradient_accumulation:
+    steps: 2
+num_workers: 8
+# 40k micro-batches of 16 = 20k updates of 32 = 640k samples, about 17.6 passes over the 36.4k training
+# frames (as 261116-act).
+steps: 40000
+save_freq: 10000
+log_freq: 200
+eval_steps: 4000
+max_eval_samples: 512
+env_eval_freq: 0
+
+wandb:
+  enable: true
+  project: lerobot-nexarm

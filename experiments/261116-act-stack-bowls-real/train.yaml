@@ -1,0 +1,36 @@
+# Quick ACT baseline on the 164 real episodes of the stack-bowls sim + real mix (20 fps, three cameras)
+# (see README.md):
+#   CUDA_VISIBLE_DEVICES=0 uv run lerobot-train --config_path experiments/261116-act-stack-bowls-real/train.yaml
+dataset:
+  # Episodes 0-163 of thanhkt/nexarm_stack_bowls_sim_real, cut out with lerobot-edit-dataset so the
+  # normalization stats are the real data's, not the sim + real mix's.
+  repo_id: thanhkt/nexarm_stack_bowls_sim_real_realonly
+  root: outputs/datasets/nexarm_stack_bowls_sim_real_realonly
+  eval_split: 0.1
+
+policy:
+  type: act
+  device: cuda
+  push_to_hub: false
+
+output_dir: experiments/261116-act-stack-bowls-real/outputs/train_act
+job_name: 261116-act-stack-bowls-real
+seed: 1000
+batch_size: 32
+num_workers: 8
+# bf16 autocast: 1.75 steps/s on one RTX A5000 against 1.44 in fp32, with the same loss curve. The GPU is the
+# bottleneck (data loading takes 0.01 s of each step), so more loader workers do not help.
+accelerator:
+  mixed_precision: bf16
+# 20k x 32 = 640k samples, about 17.6 passes over the 36.4k training frames (147 episodes after the 10 %
+# hold-out), about 3.2 hours.
+steps: 20000
+save_freq: 5000
+log_freq: 100
+eval_steps: 2000
+max_eval_samples: 512
+env_eval_freq: 0
+
+wandb:
+  enable: true
+  project: lerobot-nexarm

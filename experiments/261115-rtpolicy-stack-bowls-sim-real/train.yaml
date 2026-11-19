@@ -1,0 +1,37 @@
+# RTPolicy on the single-order stack-bowls sim + real mix (164 real and 300 sim episodes, 20 fps), three cameras
+# (see README.md):
+#   CUDA_VISIBLE_DEVICES=0 uv run lerobot-train --config_path experiments/261115-rtpolicy-stack-bowls-sim-real/train.yaml
+dataset:
+  repo_id: thanhkt/nexarm_stack_bowls_sim_real
+  root: outputs/datasets/nexarm_stack_bowls_sim_real
+
+policy:
+  type: rtpolicy
+  push_to_hub: false
+  device: cuda
+  camera_keys: [observation.images.front, observation.images.wrist, observation.images.top]
+  # 4 x 4 tokens per view instead of RTPolicy's 2 x 2: the 261114 run reached the rim but closed the jaws a few
+  # millimetres off it, and 2 x 2 pools each 480 x 640 view into four 240 x 320 cells.
+  adapter_shape_out: [4, 4]
+  # Cosine over the whole run with 5 % warmup, as RTPolicy schedules it.
+  scheduler_warmup_steps: 3000
+  scheduler_decay_steps: 60000
+
+ema:
+  enable: true
+  decay: 0.999
+
+output_dir: experiments/261115-rtpolicy-stack-bowls-sim-real/outputs/train_rtpolicy
+job_name: 261115-rtpolicy-stack-bowls-sim-real
+seed: 1000
+batch_size: 32
+num_workers: 8
+# 60k x 32 = 1.9M samples, about 11.5 passes over the 166,375 frames (the 261114 run made 7.5 over 428k).
+steps: 60000
+save_freq: 20000
+log_freq: 100
+env_eval_freq: 0
+
+wandb:
+  enable: true
+  project: lerobot-nexarm

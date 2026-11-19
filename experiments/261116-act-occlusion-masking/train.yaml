@@ -1,0 +1,34 @@
+# ACT from scratch on the 164 real stack-bowls episodes, with one masking or input-size variant per run
+# (see README.md). The settings are 261116-act's; `act_mask` with no extra flags is upstream ACT:
+#   CUDA_VISIBLE_DEVICES=0 uv run lerobot-train \
+#       --config_path experiments/261116-act-occlusion-masking/train.yaml \
+#       --output_dir experiments/261116-act-occlusion-masking/outputs/<variant> --job_name 261116-act-occlusion-<variant> \
+#       <variant flags from README.md>
+dataset:
+  # Episodes 0-163 of thanhkt/nexarm_stack_bowls_sim_real, cut as in 261116-act (real-data normalization stats).
+  repo_id: thanhkt/nexarm_stack_bowls_sim_real_realonly
+  root: outputs/datasets/nexarm_stack_bowls_sim_real_realonly
+  eval_split: 0.1
+
+policy:
+  type: act_mask
+  device: cuda
+  push_to_hub: false
+
+seed: 1000
+batch_size: 32
+num_workers: 8
+accelerator:
+  mixed_precision: bf16
+# As 261116-act: 20k x 32 = 640k samples, about 17.6 passes over the 36.4k training frames, about 3.2 h on one
+# RTX A5000.
+steps: 20000
+save_freq: 5000
+log_freq: 100
+eval_steps: 2000
+max_eval_samples: 512
+env_eval_freq: 0
+
+wandb:
+  enable: true
+  project: lerobot-nexarm
