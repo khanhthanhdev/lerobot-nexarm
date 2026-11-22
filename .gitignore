@@ -191,6 +191,9 @@ sim/*
 # Sim calibrations fitted to the real follower (tools/nexarm/calibrate_sim.py).
 !sim/calibration/
 !sim/calibration/**
+# cuRobo robot config (examples/nexarm/compare_curobo_ik.py).
+!sim/curobo/
+!sim/curobo/**
 !sim/mobile_nexarm/
 !sim/mobile_nexarm/**
 # Not a duplicate of __pycache__/ above: the !sim/<dir>/** re-includes un-ignore it.

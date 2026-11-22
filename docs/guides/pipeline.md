@@ -41,6 +41,7 @@ MUJOCO_GL=egl uv run python examples/nexarm/generate_stack_bowls_dataset.py \
 - A fresh run on an existing `--root` is an error. `--resume` appends to it (also with `--workers`/`--gpus`), continuing after the last logged seed; it requires `generation_episodes.jsonl` and a `generation_report.json` whose `joint_mapping` matches the current mapping, and refuses to resume otherwise.
 - Datasets generated under another mapping are stale: those made before the standard mapping became the default (identity mapping, `joint_mapping: servo_4096_v2`) and those made before the servo-constant formula `rad = (raw - 2048) * 2π / 4096` (no `joint_mapping`). `--resume` refuses them; regenerate them in a new `--root`.
 - Sim datasets record `robot_type="nexarm_follower"`, the same as real datasets. Provenance is in `<root>/generation_report.json` and `<root>/generation_episodes.jsonl`.
+- `--planner curobo` (stack bowls only) plans the moves between bowls with [cuRobo](https://github.com/NVlabs/curobo) instead of rising to a fixed transit height over every bowl: the expert hovers 3 cm above the bowl it works on, and the approach, the carry (with the held bowl as part of the arm) and the return home follow collision-free paths swept at the same speeds as the straight segments. It needs Linux, an NVIDIA GPU and `uv sync --extra curobo --extra dataset`; with `--gpus`, each worker plans on its own GPU. The robot model is `sim/curobo/nexarm.yml` ([sim README](../../sim/README.md)).
 
 ```bash
 # Append 100 new episodes without deleting existing data

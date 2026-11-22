@@ -142,6 +142,15 @@ Every model loads from one tree, with no symlinks, from any working directory:
 - `isaac_lab/nexarm_scene.json` describes the scene around the robot (workcell,
   cameras, bowls, task) for Isaac Lab. `isaac_lab/build_isaac_assets.py` derives it
   and the URDF collisions from the MJCF.
+- `curobo/nexarm.yml` is the [cuRobo](https://github.com/NVlabs/curobo) robot
+  config built from the URDF: collision spheres fitted to its collision boxes, the
+  jaws locked open, and the jaw pad center as the `pinch_frame` tool. Its header
+  lists how it was made. `../examples/nexarm/compare_curobo_ik.py` checks its IK
+  against the bowl generator's `solve_ik_jaw` on the stack-bowls grasp targets
+  (`uv sync --extra curobo`, Linux and an NVIDIA GPU only). Its `attached_object`
+  link holds a carried bowl's spheres for `../examples/nexarm/curobo_planning.py`,
+  the planner behind `generate_stack_bowls_dataset.py --planner curobo`. Refit it
+  when the URDF collision boxes change.
 - `assets/meshes/visual/` is the only mesh folder. The MJCF points at it with
   `meshdir="../../assets/meshes/visual"` and the URDF with relative mesh paths.
   The meshes are visual-only because using the complete meshes for contact

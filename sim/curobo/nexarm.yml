@@ -1,0 +1,199 @@
+# cuRobo robot config for the NexArm arm (sim/description/urdf/nexarm.urdf), checked by
+# examples/nexarm/compare_curobo_ik.py. Paths are relative to this file: load it through that script's
+# load_robot_config, or make urdf_path and asset_root_path absolute, since cuRobo otherwise resolves them
+# inside its own assets folder.
+#
+# - base_link is the URDF base frame, which sits at (0, 0, 0.033) in the MuJoCo sim world.
+# - pinch_frame is the jaw pad center (gripper_frame + JAW_CENTER_OFFSET of the bowl generator).
+# - The gripper is locked wide open (right_jaw_slide_joint 0.0255 m, which left_jaw_slide_joint mimics), the
+#   conservative shape for approaches.
+# - Collision spheres were fitted by curobo.robot_builder to the URDF collision boxes, the same boxes the
+#   MuJoCo model collides with (use_collision_mesh=True). The pinion gear has no collision box, so no spheres.
+# - self_collision_ignore holds the joint neighbours plus cam_mount/link_6_gripper_base (both rigid on link_5),
+#   the only pairs that overlap in every one of 300 random poses; the rest overlap in at most 16% and stay
+#   checked.
+# - attached_object (on pinch_frame) has 40 sphere slots for a carried bowl, which the planner fills while
+#   carrying; it is not checked against the jaws, gripper base, wrist or camera mount it sits among.
+# - default_joint_position is raw 2048 on every arm servo through sim/calibration/joint_mapping.json.
+# Real-arm planning: the upright calibration spreads 5-7 degrees on three joints, so add collision margin.
+robot_cfg:
+  kinematics:
+    format_version: 2.0
+    urdf_path: ../description/urdf/nexarm.urdf
+    asset_root_path: ../description/urdf
+    base_link: base_link
+    tool_frames: [pinch_frame]
+    extra_links:
+      pinch_frame:
+        parent_link_name: gripper_frame
+        link_name: pinch_frame
+        joint_name: pinch_frame_joint
+        joint_type: FIXED
+        fixed_transform: [0.0, 0.033, 0.0, 1.0, 0.0, 0.0, 0.0]
+      attached_object:
+        parent_link_name: pinch_frame
+        link_name: attached_object
+        joint_name: attached_object_joint
+        joint_type: FIXED
+        fixed_transform: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+    # Sphere slots for a held bowl, filled by the planner (examples/nexarm/curobo_planning.py) while carrying.
+    extra_collision_spheres: {attached_object: 40}
+    lock_joints: {right_jaw_slide_joint: 0.0255}
+    collision_link_names: [base_link, cam_mount, link_1, link_2, link_3, link_4, link_5, link_6_gripper_base, link_6_left_jaw,
+      link_6_right_jaw, attached_object]
+    mesh_link_names: [base_link, cam_mount, link_1, link_2, link_3, link_4, link_5, link_6_gripper_base, link_6_left_jaw,
+      link_6_right_jaw]
+    collision_sphere_buffer: 0.0
+    self_collision_buffer: {base_link: 0.0, cam_mount: 0.0, link_1: 0.0, link_2: 0.0, link_3: 0.0, link_4: 0.0,
+      link_5: 0.0, link_6_gripper_base: 0.0, link_6_left_jaw: 0.0, link_6_right_jaw: 0.0, attached_object: 0.0}
+    # A held bowl sits in the (locked-open) jaws and right under the wrist, so it is not checked against them.
+    self_collision_ignore:
+      base_link: [link_1]
+      link_1: [link_2]
+      link_2: [link_3]
+      link_3: [link_4]
+      link_4: [link_5]
+      link_5: [link_6_gripper_base, cam_mount, attached_object]
+      link_6_gripper_base: [link_6_left_jaw, link_6_right_jaw, cam_mount, attached_object]
+      link_6_left_jaw: [attached_object]
+      link_6_right_jaw: [attached_object]
+      cam_mount: [attached_object]
+    collision_spheres:
+      base_link:
+      - center: [-0.04925, 0.04952, 0.06037]
+        radius: 0.00646
+      - center: [-0.02082, -0.02283, 0.03104]
+        radius: 0.04666
+      - center: [-0.01953, 0.02152, 0.02972]
+        radius: 0.04757
+      - center: [0.02259, -0.02624, 0.02953]
+        radius: 0.04828
+      - center: [-0.05034, 0.04823, 0.00036]
+        radius: 0.00679
+      - center: [-0.04999, -0.05021, 0.00204]
+        radius: 0.00724
+      - center: [0.05087, -0.05152, 0.06116]
+        radius: 0.00507
+      - center: [0.02324, 0.02272, 0.02751]
+        radius: 0.04814
+      - center: [-0.04584, -0.04505, 0.05418]
+        radius: 0.01296
+      - center: [-0.05419, -0.01693, 0.06254]
+        radius: 0.00382
+      - center: [-0.03713, 0.05153, 0.06213]
+        radius: 0.00339
+      - center: [0.0469, 0.04779, 0.05751]
+        radius: 0.0095
+      cam_mount:
+      - center: [0.01098, -0.02288, 0.05932]
+        radius: 0.02657
+      - center: [-0.01406, -0.02056, 0.05404]
+        radius: 0.02136
+      - center: [-0.01564, -0.02522, 0.06705]
+        radius: 0.01972
+      - center: [0.00082, -0.03329, 0.01611]
+        radius: 0.01547
+      link_1:
+      - center: [0.01679, 0.01791, 0.03445]
+        radius: 0.04715
+      - center: [0.03261, -0.02979, 0.04623]
+        radius: 0.026
+      - center: [-0.03485, 0.03191, 0.05326]
+        radius: 0.02169
+      - center: [-0.01329, -0.01279, 0.03289]
+        radius: 0.05434
+      - center: [0.03258, -0.02964, 0.00843]
+        radius: 0.02227
+      - center: [-0.04388, -0.04545, -0.00225]
+        radius: 0.00532
+      - center: [0.00107, 0.04254, -0.00038]
+        radius: 0.01406
+      - center: [0.03783, -0.00134, 0.00301]
+        radius: 0.01297
+      - center: [-0.03153, 0.03314, 0.01204]
+        radius: 0.02332
+      - center: [0.03197, 0.03676, 0.00818]
+        radius: 0.01767
+      link_2:
+      - center: [-0.03496, -0.02516, 0.22015]
+        radius: 0.03674
+      - center: [-0.03689, -0.00169, 0.18603]
+        radius: 0.03008
+      - center: [-0.03564, 0.01142, 0.19833]
+        radius: 0.02961
+      - center: [-0.00834, 0.00052, 0.00787]
+        radius: 0.02036
+      - center: [-0.03174, 0.00019, 0.0025]
+        radius: 0.01576
+      - center: [-0.06145, 2.0e-05, 0.0072]
+        radius: 0.01991
+      - center: [-0.03486, -0.00059, 0.04047]
+        radius: 0.01675
+      - center: [-0.00901, -0.00067, 0.04463]
+        radius: 0.01836
+      - center: [-0.0616, 0.00024, 0.04223]
+        radius: 0.01847
+      - center: [-0.03393, -0.00089, 0.13778]
+        radius: 0.02003
+      - center: [-0.03522, 0.0005, 0.10403]
+        radius: 0.01707
+      - center: [-0.03561, 0.00072, 0.07576]
+        radius: 0.01774
+      link_3:
+      - center: [0.02045, -0.0874, 0.00159]
+        radius: 0.02912
+      - center: [0.02076, -0.04841, -0.0005]
+        radius: 0.02609
+      - center: [0.03825, -0.03394, 0.01594]
+        radius: 0.00206
+      - center: [0.01908, -0.00887, -0.00038]
+        radius: 0.03084
+      - center: [0.02138, -0.13355, 0.00026]
+        radius: 0.02928
+      link_4:
+      - center: [0.02085, -0.02552, -0.00434]
+        radius: 0.03302
+      - center: [0.00069, -0.04333, 0.01692]
+        radius: 0.00403
+      - center: [0.03999, -0.04463, 0.01675]
+        radius: 0.00261
+      - center: [0.00814, 0.00206, -0.0163]
+        radius: 0.0136
+      - center: [0.03187, 0.00038, 0.00891]
+        radius: 0.01481
+      - center: [0.03102, -0.00104, -0.0128]
+        radius: 0.016
+      - center: [0.01014, -0.00122, 0.00817]
+        radius: 0.01626
+      link_5:
+      - center: [-0.00788, -0.01848, -0.00954]
+        radius: 0.02742
+      - center: [0.00899, -0.01432, -0.00718]
+        radius: 0.02777
+      link_6_gripper_base:
+      - center: [-0.03586, -0.04102, -0.00377]
+        radius: 0.02364
+      - center: [-0.01618, -0.04233, -0.01938]
+        radius: 0.00934
+      - center: [0.03775, -0.04049, -0.00467]
+        radius: 0.0227
+      - center: [0.00566, -0.04274, -0.00477]
+        radius: 0.02318
+      link_6_left_jaw:
+      - center: [-0.00849, -0.0296, -0.00624]
+        radius: 0.01348
+      - center: [-0.0102, -0.02756, 0.0085]
+        radius: 0.01599
+      link_6_right_jaw:
+      - center: [0.00665, -0.03031, -0.00713]
+        radius: 0.01496
+      - center: [0.00873, -0.02822, 0.00559]
+        radius: 0.01345
+    cspace:
+      joint_names: [joint_1_base_to_link_1, joint_2_link_1_to_link_2, joint_3_link_2_to_link_3, joint_4_link_3_to_link_4,
+        joint_5_link_4_to_link_5, right_jaw_slide_joint]
+      default_joint_position: [-0.04142, 0.27407, 0.15926, 0.07844, 0.01841, 0.0255]
+      null_space_weight: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+      cspace_distance_weight: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+      max_acceleration: 10.0
+      max_jerk: 500.0

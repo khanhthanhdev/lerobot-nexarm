@@ -17,6 +17,8 @@ Domain randomization (visual, dynamics and every bowl's friction/mass/color) is 
 disables it. Grasps are physical by default: the jaws hold each bowl by friction alone. Use
 --grasp-mode contact_assisted to carry a bowl rigidly once both jaws touch it, and proximity_assisted only
 to reproduce the legacy shortcut.
+--planner curobo plans the moves between bowls with cuRobo (sim/curobo/nexarm.yml) instead of rising to a fixed
+transit height; it needs Linux, an NVIDIA GPU and ``uv sync --extra curobo``.
 Provenance goes to ``generation_report.json`` and one line per attempt to ``generation_episodes.jsonl``
 at the dataset root, as in generate_sim_dataset.py.
 """
@@ -45,6 +47,8 @@ except ModuleNotFoundError:
     import sim_dataset_utils as utils  # type: ignore[no-redef]
 
 if TYPE_CHECKING:
+    from curobo_planning import CuroboPlanner
+
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
 from lerobot.utils.constants import ACTION, OBS_STR
@@ -116,6 +120,10 @@ JAW_TIP_BELOW_CENTER_M = 0.015  # Open jaw tips below the jaw pad center
 CARTESIAN_SPACING_M = 0.02  # IK waypoint spacing along a straight segment
 # Carried bowl center above the bowl it goes onto at release.
 RELEASE_HEIGHT_M = 0.025
+# With --planner curobo the expert hovers this far above the one bowl it works on (open jaw tips above its rim,
+# or a carried bowl's bottom above the target's rim, or the carried bowl above where it rested) and cuRobo plans
+# the collision-free moves between hovers, instead of rising to TRANSIT_CLEARANCE_M over every bowl.
+PLANNED_CLEARANCE_M = 0.03
 
 
 def _frames(robot: NexArmSim, seconds: float) -> int:
@@ -426,13 +434,16 @@ def _follow_path(
     *,
     steps: int,
     settle_steps: int = 2,
+    end_gripper: float | None = None,
     record_frame: Callable[[dict[str, object], dict[str, float]], None] | None = None,
 ) -> bool:
     """Sweep through joint waypoints in one minimum-jerk move, without stopping at the intermediate ones.
 
     Real operators lift a grasped bowl and swing it toward the target in a single motion; stopping at each
-    waypoint would look robotic. Progress is spread along the path by joint distance.
+    waypoint would look robotic. Progress is spread along the path by joint distance. ``end_gripper`` moves the
+    gripper command from ``gripper`` to it along the way.
     """
+    end_gripper = gripper if end_gripper is None else end_gripper
     start = robot.backend.joint_positions()
     keys = [key for key in start if key != "gripper.pos"]
     points = [np.array([start[key] for key in keys])]
@@ -451,7 +462,7 @@ def _follow_path(
         local = (distance - cumulative[segment]) / max(lengths[segment], 1e-9)
         joints = points[segment] + np.clip(local, 0.0, 1.0) * (points[segment + 1] - points[segment])
         action = {key: float(value) for key, value in zip(keys, joints, strict=True)}
-        action["gripper.pos"] = gripper
+        action["gripper.pos"] = float((1 - alpha) * gripper + alpha * end_gripper)
         observation = robot.get_observation() if record_frame is not None else {}
         sent = robot.send_action(action)
         if record_frame is not None:
@@ -459,7 +470,7 @@ def _follow_path(
         if _timed_out(task):
             return True
     final = {key: float(value) for key, value in zip(keys, points[-1], strict=True)}
-    final["gripper.pos"] = gripper
+    final["gripper.pos"] = end_gripper
     for _ in range(settle_steps):
         observation = robot.get_observation() if record_frame is not None else {}
         sent = robot.send_action(final)
@@ -530,6 +541,49 @@ def _move_straight(
     return solutions[-1]
 
 
+def _hover_height(task: NexArmStackBowlsTask, color: str, *, held: bool) -> float:
+    """Jaw center height (or, when ``held``, carried bowl center height) that clears ``color``'s rim by
+    PLANNED_CLEARANCE_M."""
+    below = BOWL_RIM_Z_OFFSET if held else JAW_TIP_BELOW_CENTER_M
+    return task.bowl_position(color)[2] + BOWL_RIM_Z_OFFSET + below + PLANNED_CLEARANCE_M
+
+
+def _planned_move(
+    robot: NexArmSim,
+    task: NexArmStackBowlsTask,
+    planner: CuroboPlanner,
+    goal: dict[str, float],
+    gripper: float,
+    *,
+    end_gripper: float | None = None,
+    record_frame: Callable[[dict[str, object], dict[str, float]], None] | None = None,
+) -> bool:
+    """Move to the joint goal along a cuRobo collision-free path, at the speed of the straight segments.
+
+    cuRobo's own timing is time-optimal; the path is swept like a straight segment instead, so the jaw center
+    (or a carried bowl's center) averages CARTESIAN_SPEED_M_S (CARRY_SPEED_M_S) along it, under the joint
+    speed cap. Returns False when cuRobo finds no path.
+    """
+    path = planner.plan(goal, held_bowl=task.held_bowl)
+    if path is None:
+        return False
+    held = task.held_bowl is not None and task.held_rel_pos is not None
+    offset = task.held_rel_pos if held else JAW_CENTER_OFFSET
+    length = planner.point_path_length(path, "gripper_frame", offset)
+    seconds = max(MIN_SEGMENT_S, length / (CARRY_SPEED_M_S if held else CARTESIAN_SPEED_M_S))
+    _follow_path(
+        robot,
+        task,
+        path,
+        gripper,
+        steps=_frames(robot, seconds),
+        settle_steps=_frames(robot, SEGMENT_SETTLE_S),
+        end_gripper=end_gripper,
+        record_frame=record_frame,
+    )
+    return True
+
+
 def _pick_and_place(
     robot: NexArmSim,
     task: NexArmStackBowlsTask,
@@ -538,21 +592,32 @@ def _pick_and_place(
     *,
     from_home: bool,
     seed: int,
+    planner: CuroboPlanner | None = None,
     record_frame: Callable[[dict[str, object], dict[str, float]], None] | None = None,
 ) -> str | None:
     """Stack ``source`` onto ``target`` in straight segments, the way the real demos were teleoperated.
 
     Open jaws: up to the transit height, across to above the source rim, straight down onto it; grasp. Carried
     bowl: straight up to the transit height, across to above the target, straight down to release height;
-    release. Open jaws: straight back up. Returns the failing step's name, or None on success.
+    release. Open jaws: straight back up. With a ``planner``, the expert hovers just above the bowl it works
+    on and the moves across, to above the source and above the target, follow cuRobo collision-free paths.
+    Returns the failing step's name, or None on success.
     """
     task.target_bowl = source
     rim, u_rim = _grasp_rim(robot, task, source, seed=seed)
 
     # Open jaws to above the source rim. From home, which is high and clear of the bowls, go there directly.
-    transit = _transit_height(task, held=False)
+    transit = (
+        _transit_height(task, held=False) if planner is None else _hover_height(task, source, held=False)
+    )
     above_rim = np.array([rim[0], rim[1], transit])
-    if from_home:
+    if planner is not None:
+        sol = solve_ik_jaw(robot.backend, above_rim, u_rim, seed=seed)
+        if not sol:
+            return "approach"
+        if not _planned_move(robot, task, planner, sol, OPEN_GRIPPER, record_frame=record_frame):
+            return "plan_approach"
+    elif from_home:
         sol = solve_ik_jaw(robot.backend, above_rim, u_rim, seed=seed)
         if not sol:
             return "approach"
@@ -612,16 +677,27 @@ def _pick_and_place(
 
     # Carried bowl: straight up off its neighbours, across above the target, straight down to release height.
     picked = task.bowl_position(source)
-    carry_z = _transit_height(task, held=True)
-    lifted = np.array([picked[0], picked[1], carry_z])
+    if planner is None:
+        carry_z = _transit_height(task, held=True)
+        lifted = np.array([picked[0], picked[1], carry_z])
+    else:
+        lifted = picked + [0.0, 0.0, PLANNED_CLEARANCE_M]
     if not _move_straight(
         robot, task, picked, lifted, u_rim, u_rim, CLOSED_GRIPPER, seed=seed, record_frame=record_frame
     ):
         return "lift"
     target_pos = task.bowl_position(target)
     _, u_target = _get_rim_and_unit_vector(target_pos)
-    above_target = np.array([target_pos[0], target_pos[1], carry_z])
-    if not _move_straight(
+    if planner is not None:
+        above_target = np.array([target_pos[0], target_pos[1], _hover_height(task, target, held=True)])
+        sol = solve_ik_held_bowl(robot, task, above_target, u_target, seed=seed)
+        if not sol:
+            return "carry"
+        if not _planned_move(robot, task, planner, sol, CLOSED_GRIPPER, record_frame=record_frame):
+            return "plan_carry"
+    else:
+        above_target = np.array([target_pos[0], target_pos[1], carry_z])
+    if planner is None and not _move_straight(
         robot,
         task,
         lifted,
@@ -674,7 +750,8 @@ def _pick_and_place(
 
     # Open jaws straight back up out of the stack.
     jaw = _jaw_center(robot.backend)
-    up = np.array([jaw[0], jaw[1], _transit_height(task, held=False)])
+    up_z = _transit_height(task, held=False) if planner is None else _hover_height(task, source, held=False)
+    up = np.array([jaw[0], jaw[1], up_z])
     if not _move_straight(
         robot, task, jaw, up, u_target, u_target, OPEN_GRIPPER, seed=seed, record_frame=record_frame
     ):
@@ -688,6 +765,7 @@ def generate_episode(
     *,
     seed: int,
     order: tuple[str, str, str] | None = None,
+    planner: CuroboPlanner | None = None,
     record_frame: Callable[[dict[str, object], dict[str, float]], None] | None = None,
 ) -> tuple[bool, str, str]:
     """Run one scripted 3-bowl stacking attempt and return (success, reason, task_prompt)."""
@@ -697,7 +775,7 @@ def generate_episode(
 
     # --- Phase 1: Stack Middle onto Bottom ---
     failed = _pick_and_place(
-        robot, task, middle, bottom, from_home=True, seed=seed, record_frame=record_frame
+        robot, task, middle, bottom, from_home=True, seed=seed, planner=planner, record_frame=record_frame
     )
     if failed:
         return False, f"ik_p1_{failed}", task_prompt
@@ -711,23 +789,37 @@ def generate_episode(
             record_frame(observation, sent)
 
     # --- Phase 2: Stack Top onto Middle ---
-    failed = _pick_and_place(robot, task, top, middle, from_home=False, seed=seed, record_frame=record_frame)
+    failed = _pick_and_place(
+        robot, task, top, middle, from_home=False, seed=seed, planner=planner, record_frame=record_frame
+    )
     if failed:
         return False, f"ik_p2_{failed}", task_prompt
 
     task.target_bowl = None
 
     # Back to the start pose, the jaws closing on the way, then rest there. The stack must still stand at the end.
-    _interpolate_stage(
+    # The open jaws start just above the finished stack, and cuRobo now and then rejects that start as in
+    # collision; the return then falls back to the straight-mode joint interpolation, which the task gate checks.
+    home = {name: HOME_POSITIONS[name] for name in JOINT_NAMES[:-1]}
+    if planner is None or not _planned_move(
         robot,
         task,
-        {},
+        planner,
+        home,
         OPEN_GRIPPER,
-        HOME_POSITIONS["gripper"],
-        steps=_frames(robot, RETURN_S),
-        settle_steps=_frames(robot, SEGMENT_SETTLE_S),
+        end_gripper=HOME_POSITIONS["gripper"],
         record_frame=record_frame,
-    )
+    ):
+        _interpolate_stage(
+            robot,
+            task,
+            {},
+            OPEN_GRIPPER,
+            HOME_POSITIONS["gripper"],
+            steps=_frames(robot, RETURN_S),
+            settle_steps=_frames(robot, SEGMENT_SETTLE_S),
+            record_frame=record_frame,
+        )
     hold_action = robot.backend.joint_positions()
     for _ in range(_frames(robot, FINAL_HOLD_S)):
         observation = robot.get_observation() if record_frame is not None else {}
@@ -799,6 +891,14 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         choices=[",".join(order) for order in PERMUTATIONS],
         help="Fixed bottom,middle,top order; otherwise cycle all six task instructions.",
     )
+    parser.add_argument(
+        "--planner",
+        choices=("straight", "curobo"),
+        default="straight",
+        help="straight: Cartesian segments over a fixed transit height, like the teleoperated demos. curobo: "
+        "cuRobo collision-free paths between low hovers (Linux, NVIDIA GPU, uv sync --extra curobo).",
+    )
+    parser.add_argument("--curobo-config", type=Path, default=Path("sim/curobo/nexarm.yml"))
     utils.add_generation_args(parser)
     args = parser.parse_args(argv)
     if not np.isfinite(args.position_jitter_m) or not 0 <= args.position_jitter_m <= 0.05:
@@ -875,6 +975,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             position_jitter_m=args.position_jitter_m,
             assist_release_pos=args.assist_release_pos,
         )
+        planner = None
+        if args.planner == "curobo":
+            try:  # imported as a package module (tests) or run as a script
+                from examples.nexarm.curobo_planning import CuroboPlanner
+            except ModuleNotFoundError:
+                from curobo_planning import CuroboPlanner  # type: ignore[no-redef]
+
+            print("[INFO] Building and warming up the cuRobo planner...", flush=True)
+            planner = CuroboPlanner(robot.backend, args.curobo_config)
         while accepted < args.episodes and attempts < args.max_attempts:
             seed = args.seed_start + attempts
             delay = utils.episode_delay(seed, base_delay, delay_range)
@@ -897,6 +1006,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 task,
                 seed=seed,
                 order=order,
+                planner=planner,
                 record_frame=record_frame,
             )
             attempts += 1
@@ -911,6 +1021,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "order": task.current_order,
                     "prompt": current_prompt,
                     "grasp_mode": args.grasp_mode,
+                    "planner": args.planner,
                     "assist_engage_pos": task.assist_engage_pos,
                     "assist_release_pos": task.assist_release_pos,
                     "dr_params": robot.backend.last_domain_params,
@@ -948,6 +1059,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         {
             "cameras": list(args.camera_names),
             "grasp_mode": args.grasp_mode,
+            "planner": args.planner,
             "assist_engage_pos": GRIPPER_ASSIST_ENGAGE_POS,
             "assist_release_pos": args.assist_release_pos,
             "position_jitter_m": args.position_jitter_m,
