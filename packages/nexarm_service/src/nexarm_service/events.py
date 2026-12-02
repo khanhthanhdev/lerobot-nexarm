@@ -82,8 +82,16 @@ class EventHub:
         message = {"type": event_type, "data": data or {}}
         with self._lock:
             subscribers = list(self._subscribers)
+        dead: list[asyncio.Queue[dict[str, Any]]] = []
         for loop, queue in subscribers:
-            loop.call_soon_threadsafe(_put_drop_oldest, queue, message)
+            try:
+                loop.call_soon_threadsafe(_put_drop_oldest, queue, message)
+            except RuntimeError:
+                dead.append(queue)
+        if dead:
+            dead_ids = {id(q) for q in dead}
+            with self._lock:
+                self._subscribers = [s for s in self._subscribers if id(s[1]) not in dead_ids]
 
 
 def _put_drop_oldest(queue: asyncio.Queue[dict[str, Any]], message: dict[str, Any]) -> None:

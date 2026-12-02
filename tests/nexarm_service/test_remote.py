@@ -463,3 +463,19 @@ def test_remote_client_surfaces_engine_errors(remote_engine):
         client.job("nope")
     assert client.dataset("me/none") is None
     client.close()
+
+
+def test_fetch_checkpoints_rejects_unsafe_parent_names(tmp_path, template_root):
+    app = create_app(tmp_path / "home", datasets_root=template_root)
+    runner = RemoteRunner(app.state.dataset_store, app.state.scratch)
+
+    class FakeCkptClient:
+        def checkpoints(self, _remote_id):
+            return [{"step": 1, "path": "/tmp/evil/../pretrained_model"}]
+
+    class FakeSink:
+        def line(self, *a, **k):
+            pass
+
+    with pytest.raises(RemoteError, match="invalid remote checkpoint"):
+        runner._fetch_checkpoints(FakeCkptClient(), "job1", tmp_path / "out", FakeSink())

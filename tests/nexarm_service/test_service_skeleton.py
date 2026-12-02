@@ -81,6 +81,21 @@ def test_publish_rejects_unknown_event_type(tmp_path):
         create_app(tmp_path).state.events.publish("nope")
 
 
+def test_event_hub_drops_closed_loop_subscribers():
+    import asyncio
+
+    from nexarm_service.events import EventHub
+
+    hub = EventHub()
+    loop = asyncio.new_event_loop()
+    queue = asyncio.Queue(maxsize=4)
+    hub._subscribers.append((loop, queue))
+    loop.close()
+
+    hub.publish("session_changed", {"state": "idle"})
+    assert hub._subscribers == []
+
+
 def test_openapi_snapshot_is_fresh():
     committed = json.loads(OPENAPI_SNAPSHOT.read_text(encoding="utf-8"))
     assert committed == openapi_schema(), (

@@ -1874,6 +1874,8 @@
             "required": false,
             "schema": {
               "default": 640,
+              "exclusiveMinimum": 0,
+              "maximum": 4096,
               "title": "Width",
               "type": "integer"
             }
@@ -2605,6 +2607,7 @@
             "required": false,
             "schema": {
               "default": 200,
+              "minimum": 0,
               "title": "Tail",
               "type": "integer"
             }
@@ -2616,6 +2619,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "minimum": 0,
                   "type": "integer"
                 },
                 {

@@ -134,21 +134,26 @@ class HostingWorker(ArmWorker):
         self._phase = "engaging"
         return None
 
+    def _detach_locked(self, conn: object | None = None, resumable: bool = False) -> bool:
+        if conn is not None and self._conn is not conn:
+            if self._resumable is conn:
+                self._resumable = None
+            return False
+        self._resumable = self._conn if resumable else None
+        self._operator = self._conn = None
+        self._target = None
+        if self._phase != "parked":
+            self._phase = "parking"
+        return True
+
     def detach(self, reason: str, conn: object | None = None, resumable: bool = False) -> None:
         """Park the arm. With ``conn``, only if that connection is the one attached (a closing socket must
         not drop the operator who took over after it). ``resumable``: the connection may re-engage by sending
         another frame (a silence timeout); a park from the station or a block is final for that connection."""
         with self._lock:
-            if conn is not None and self._conn is not conn:
-                if self._resumable is conn:
-                    self._resumable = None
-                return
-            self._resumable = self._conn if resumable else None
-            self._operator = self._conn = None
-            self._target = None
-            if self._phase != "parked":
-                self._phase = "parking"
-        logger.info("operator left the station: %s", reason)
+            detached = self._detach_locked(conn=conn, resumable=resumable)
+        if detached:
+            logger.info("operator left the station: %s", reason)
 
     def on_action(self, seq: int, ticks: list[float], operator: str, conn: object) -> None:
         clamped = clamp_action(to_action(ticks))
@@ -174,10 +179,14 @@ class HostingWorker(ArmWorker):
         if action == "park":
             self.detach("parked from the station")
         elif action == "block":
-            self._accepting = False
-            self.detach("operators blocked")
+            with self._lock:
+                self._accepting = False
+                detached = self._detach_locked()
+            if detached:
+                logger.info("operator left the station: operators blocked")
         elif action == "allow":
-            self._accepting = True
+            with self._lock:
+                self._accepting = True
         else:
             return super().control(action, payload)
         return self.extra_status()

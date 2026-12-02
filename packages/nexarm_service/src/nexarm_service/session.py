@@ -9,11 +9,12 @@ watchdog safety-stops the session (rest return, then torque off) so a crashed cl
 arm energised.
 """
 
+import contextlib
 import logging
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from enum import StrEnum
 from typing import Any, Protocol
 
@@ -108,6 +109,7 @@ class SessionManager:
         self._clock = clock
         self._lock = threading.Lock()
         self._live: _Live | None = None
+        self._hardware_busy = False
         self._last: SessionInfo | None = None
 
     # -- queries -----------------------------------------------------------------------------
@@ -123,7 +125,24 @@ class SessionManager:
     @property
     def busy(self) -> bool:
         with self._lock:
-            return self._live is not None
+            return self._live is not None or self._hardware_busy
+
+    @contextlib.contextmanager
+    def reserve_hardware(self) -> Iterator[None]:
+        """Exclude session starts while a one-off hardware check holds the serial ports."""
+        with self._lock:
+            if self._live is not None:
+                raise SessionBusyError(
+                    f"a {self._live.info.kind.value} session is already {self._live.info.state.value}"
+                )
+            if self._hardware_busy:
+                raise SessionBusyError("a hardware operation is already in progress")
+            self._hardware_busy = True
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._hardware_busy = False
 
     def current_worker(self) -> Worker | None:
         """The live session's worker (for the WebSocket handlers that talk to it directly)."""
@@ -152,6 +171,8 @@ class SessionManager:
                 raise SessionBusyError(
                     f"a {self._live.info.kind.value} session is already {self._live.info.state.value}"
                 )
+            if self._hardware_busy:
+                raise SessionBusyError("a hardware operation is already in progress")
             live = self._live = _Live(info, worker, self._clock())
             # Taken before the session is visible to stop(), so a stop can never run ahead of the start.
             # The lock is brand new, so this never waits while holding self._lock.

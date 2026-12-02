@@ -115,6 +115,28 @@ def test_unknown_and_unsafe_dataset_names_are_404(env):
     assert client.get(f"{API_PREFIX}/datasets/..%2Fme/demo").status_code in (404, 422)
 
 
+def test_path_traversal_in_dataset_info_and_invalid_frame_width_are_rejected(env, tmp_path):
+    app, client, hw, root = env
+    assert (
+        client.get(
+            f"{API_PREFIX}/datasets/{REPO}/episodes/0/frames/observation.images.front/0?width=0"
+        ).status_code
+        == 422
+    )
+    outside = tmp_path / "secret.parquet"
+    outside.write_bytes(b"secret")
+    info_path = root / REPO / "meta" / "info.json"
+    info = json.loads(info_path.read_text(encoding="utf-8"))
+    info["data_path"] = f"../../{outside.name}"
+    info["video_path"] = "../../secret.mp4"
+    info_path.write_text(json.dumps(info), encoding="utf-8")
+    assert client.get(f"{API_PREFIX}/datasets/{REPO}/episodes/0/joints").status_code == 404
+    assert (
+        client.get(f"{API_PREFIX}/datasets/{REPO}/episodes/0/frames/observation.images.front/0").status_code
+        == 404
+    )
+
+
 # -- curation and edits ---------------------------------------------------------------------
 def test_curation_excludes_without_deleting(env):
     app, client, hw, root = env

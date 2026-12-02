@@ -63,8 +63,15 @@ class TrainRequest(BaseModel):
     episodes: list[int] | None = None
 
     def validate_extra_args(self) -> None:
+        blocked_roots = {"output_dir", "job_name", "config_path", "resume"}
+        blocked_keys = {"dataset.root", "dataset.repo_id", "dataset.episodes", "policy.push_to_hub"}
         for key, value in self.extra_args.items():
-            if not _ARG_KEY_RE.match(key) or "\n" in value or key.split(".")[0] in {"output_dir", "job_name"}:
+            if (
+                not _ARG_KEY_RE.match(key)
+                or any(ch in value for ch in ("\n", "\r", "\x00"))
+                or key.split(".")[0] in blocked_roots
+                or key in blocked_keys
+            ):
                 raise ValueError(f"extra_args key {key!r} is not allowed")
 
 
@@ -197,12 +204,18 @@ class JobManager:
 
     def logs(self, job_id: str, tail: int = 200, offset: int | None = None) -> builtins.list[str]:
         """The last ``tail`` lines, or every line from ``offset`` on (how a remote runner follows the log)."""
+        if tail < 0:
+            raise ValueError("tail must be >= 0")
+        if offset is not None and offset < 0:
+            raise ValueError("offset must be >= 0")
         self.get(job_id)
         f = self._job_dir(job_id) / "train.log"
         if not f.is_file():
             return []
         lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
-        return lines[offset:] if offset is not None else lines[-tail:]
+        if offset is not None:
+            return lines[offset:]
+        return [] if tail == 0 else lines[-tail:]
 
     def metrics(self, job_id: str) -> builtins.list[MetricPoint]:
         self.get(job_id)

@@ -9,7 +9,7 @@ import shutil
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
@@ -137,7 +137,15 @@ def joints(owner: str, name: str, episode: int, request: Request) -> JointsData:
     response_class=Response,
     responses={200: {"content": {"image/jpeg": {}}}},
 )
-def frame(owner: str, name: str, episode: int, camera: str, frame: int, request: Request, width: int = 640):
+def frame(
+    owner: str,
+    name: str,
+    episode: int,
+    camera: str,
+    frame: int,
+    request: Request,
+    width: int = Query(640, gt=0, le=4096),
+):
     try:
         jpeg = request.app.state.dataset_store.frame_jpeg(f"{owner}/{name}", episode, camera, frame, width)
     except DatasetNotFoundError as exc:
@@ -250,7 +258,7 @@ async def upload_archive(owner: str, name: str, request: Request, replace: bool 
     """
     from starlette.concurrency import run_in_threadpool
 
-    from nexarm_service.archive import ArchiveError, extract
+    from nexarm_service.archive import DEFAULT_MAX_BYTES, ArchiveError, extract
     from nexarm_service.dataset_store import TRANSFER_MARKER
     from nexarm_service.jobs import ACTIVE_STATES
 
@@ -259,13 +267,17 @@ async def upload_archive(owner: str, name: str, request: Request, replace: bool 
     if not valid_repo_id(repo):
         raise HTTPException(422, f"{repo!r} is not a valid repo id")
     target = state.dataset_store.root / repo
-    if target.exists():
-        if not replace:
-            raise HTTPException(409, f"{repo} already exists on this engine")
-        if not (target / "meta" / TRANSFER_MARKER).is_file():
-            raise HTTPException(409, f"{repo} was not uploaded by a transfer, so it is not replaced")
-        if any(j.state in ACTIVE_STATES and j.request.dataset_repo_id == repo for j in state.jobs.list()):
-            raise HTTPException(409, f"a training job is using {repo}; replace it after the job ends")
+
+    def _check_replace_allowed() -> None:
+        if target.exists():
+            if not replace:
+                raise HTTPException(409, f"{repo} already exists on this engine")
+            if not (target / "meta" / TRANSFER_MARKER).is_file():
+                raise HTTPException(409, f"{repo} was not uploaded by a transfer, so it is not replaced")
+            if any(j.state in ACTIVE_STATES and j.request.dataset_repo_id == repo for j in state.jobs.list()):
+                raise HTTPException(409, f"a training job is using {repo}; replace it after the job ends")
+
+    _check_replace_allowed()
     state.scratch.mkdir(parents=True, exist_ok=True)
     received = state.scratch / f"upload-{uuid.uuid4().hex}.tar.gz"
     incoming = target.parent / f".incoming-{uuid.uuid4().hex[:8]}"
@@ -276,22 +288,29 @@ async def upload_archive(owner: str, name: str, request: Request, replace: bool 
         if not (incoming / "meta" / "info.json").is_file():
             raise ArchiveError("the archive is not a LeRobot dataset (no meta/info.json)")
         (incoming / "meta" / TRANSFER_MARKER).write_text(json.dumps({"transferred": True}), encoding="utf-8")
-        if target.exists():
-            old = target.with_name(f".old-{uuid.uuid4().hex[:8]}")
-            target.rename(old)
-            incoming.rename(target)
-            shutil.rmtree(old, ignore_errors=True)
-        else:
-            incoming.rename(target)
-        return state.dataset_store.summary(repo)
+        with state.archive_lock(repo):
+            _check_replace_allowed()
+            if target.exists():
+                old = target.with_name(f".old-{uuid.uuid4().hex[:8]}")
+                target.rename(old)
+                incoming.rename(target)
+                shutil.rmtree(old, ignore_errors=True)
+            else:
+                incoming.rename(target)
+            return state.dataset_store.summary(repo)
 
     def clean_up() -> None:
         received.unlink(missing_ok=True)
         shutil.rmtree(incoming, ignore_errors=True)
 
     try:
+        total_received = 0
         with open(received, "wb") as f:
             async for chunk in request.stream():
+                total_received += len(chunk)
+                # Same runaway-stream backstop as archive.extract(); stops an unbounded upload before extract runs.
+                if total_received > DEFAULT_MAX_BYTES:
+                    raise HTTPException(413, "dataset archive exceeds maximum allowed size")
                 await run_in_threadpool(f.write, chunk)
         try:
             summary = await run_in_threadpool(install)

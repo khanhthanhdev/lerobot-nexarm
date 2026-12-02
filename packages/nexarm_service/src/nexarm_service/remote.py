@@ -11,6 +11,7 @@ rsync steps in docs/guides/server-training.md.
 """
 
 import logging
+import re
 import subprocess
 import threading
 import time
@@ -32,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 TERMINAL = ("done", "failed", "cancelled")
 MAX_POLL_FAILURES = 5
+_CHECKPOINT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
 class RemoteError(RuntimeError):
@@ -291,9 +293,14 @@ class RemoteRunner(JobRunner):
         self, client: RemoteClient, remote_id: str, output_dir: Path, sink: JobSink
     ) -> None:
         self._scratch.mkdir(parents=True, exist_ok=True)
+        checkpoints_root = (output_dir / "checkpoints").resolve()
         for checkpoint in client.checkpoints(remote_id):
             name = PurePath(checkpoint["path"].replace("\\", "/")).parent.name
-            destination = output_dir / "checkpoints" / name / "pretrained_model"
+            if not _CHECKPOINT_NAME_RE.match(name) or name in (".", ".."):
+                raise RemoteError(f"invalid remote checkpoint name {name!r}")
+            destination = (checkpoints_root / name / "pretrained_model").resolve()
+            if checkpoints_root not in destination.parents:
+                raise RemoteError(f"invalid remote checkpoint path {checkpoint['path']!r}")
             archive = self._scratch / f"checkpoint-{remote_id}-{name}.tar.gz"
             try:
                 client.download_checkpoint(remote_id, name, archive)

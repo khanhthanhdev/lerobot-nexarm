@@ -50,7 +50,8 @@ async def remote_operator(ws: WebSocket) -> None:
     try:
         hello = await asyncio.wait_for(ws.receive_json(), timeout=10)
         if (
-            hello.get("type") != "hello"
+            not isinstance(hello, dict)
+            or hello.get("type") != "hello"
             or hello.get("api_version") != API_VERSION
             or hello.get("joints") != JOINT_KEYS
         ):
@@ -83,6 +84,10 @@ async def remote_operator(ws: WebSocket) -> None:
         sender = asyncio.create_task(_send_states(ws, host))
         while True:
             message = await ws.receive_json()
+            if not isinstance(message, dict):
+                await ws.send_json({"type": "refused", "reason": "expected a JSON object frame"})
+                await ws.close(code=4400)
+                return
             kind = message.get("type")
             if kind == "action":
                 try:
@@ -94,9 +99,11 @@ async def remote_operator(ws: WebSocket) -> None:
                 host.on_action(seq, ticks, operator, conn)
             elif kind == "bye":
                 return
-    except (WebSocketDisconnect, RuntimeError):
+    except (WebSocketDisconnect, RuntimeError, ValueError):
         pass
     finally:
         if sender is not None:
             sender.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await sender
         host.detach("operator disconnected", conn)

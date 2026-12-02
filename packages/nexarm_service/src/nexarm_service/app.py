@@ -98,6 +98,7 @@ def create_app(
     ):
         setattr(app.state, name, getattr(state, name))
     app.state.reset_calibration = state.reset_calibration
+    app.state.archive_lock = state.archive_lock
     app.state.request_shutdown = lambda: None  # the CLI replaces this with a uvicorn exit hook
     for module in (system, sessions, datasets, jobs, remote):
         app.include_router(module.router, prefix=API_PREFIX)
@@ -145,6 +146,16 @@ class _State:
         }
         self.sessions = SessionManager(self.events, factories, lease_timeout_s=lease_timeout_s)
         self.dataset_ops = DatasetOps(self.dataset_store, self._recording_into)
+        self._archive_locks_guard = threading.Lock()
+        self._archive_locks: dict[str, threading.Lock] = {}
+
+    def archive_lock(self, repo_id: str) -> threading.Lock:
+        with self._archive_locks_guard:
+            lock = self._archive_locks.get(repo_id)
+            if lock is None:
+                lock = threading.Lock()
+                self._archive_locks[repo_id] = lock
+            return lock
 
     def reset_calibration(self) -> list[Path]:
         """Keep engine calibration files identity; zero offsets belong in the servos."""

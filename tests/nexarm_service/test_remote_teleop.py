@@ -253,6 +253,11 @@ def test_incompatible_operators_and_bad_frames_are_refused(station):
         handshake(ws)
         ws.send_json({"type": "action", "seq": 1, "action": {"shoulder_pan.pos": 1}})
         assert ws.receive_json()["type"] in ("refused", "state")
+    with client.websocket_connect(WS) as ws:
+        assert handshake(ws, ["not", "a", "dict"])["type"] == "refused"
+    with client.websocket_connect(WS) as ws:
+        handshake(ws)
+        ws.send_text("not-json")
     assert wait_for(
         lambda: client.get(f"{API_PREFIX}/sessions/current").json()["status"]["operator"] is None, 5
     )
