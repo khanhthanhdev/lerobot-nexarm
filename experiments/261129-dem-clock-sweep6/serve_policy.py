@@ -27,6 +27,7 @@ from lerobot.utils.import_utils import register_third_party_plugins
 
 
 def pack_array(obj):
+    """Encode numpy arrays and scalars for msgpack."""
     if isinstance(obj, np.ndarray):
         return {b"__ndarray__": True, b"data": obj.tobytes(), b"dtype": obj.dtype.str, b"shape": obj.shape}
     if isinstance(obj, np.generic):
@@ -35,6 +36,7 @@ def pack_array(obj):
 
 
 def unpack_array(obj):
+    """Decode numpy arrays and scalars from msgpack."""
     if b"__ndarray__" in obj:
         return np.ndarray(buffer=obj[b"data"], dtype=np.dtype(obj[b"dtype"]), shape=obj[b"shape"])
     if b"__npgeneric__" in obj:
@@ -51,7 +53,9 @@ n_actions = int(sys.argv[3]) if len(sys.argv) > 3 else 16
 config = PreTrainedConfig.from_pretrained(ckpt)
 policy = get_policy_class(config.type).from_pretrained(ckpt).to("cuda").eval()
 pre, post = make_pre_post_processors(
-    policy_cfg=policy.config, pretrained_path=ckpt, preprocessor_overrides={"device_processor": {"device": "cuda"}}
+    policy_cfg=policy.config,
+    pretrained_path=ckpt,
+    preprocessor_overrides={"device_processor": {"device": "cuda"}},
 )
 # The dataset always carries the speed column; DEM reads it only with `env_state_as_proprio`.
 USES_SPEED = "observation.environment_state" in policy.config.input_features and getattr(
@@ -63,11 +67,15 @@ print(f"{config.type} speed={USES_SPEED}", flush=True)
 
 
 def image(a: np.ndarray) -> torch.Tensor:
+    """HWC uint8 frame to a 1xCxHxW float tensor in [0, 1]."""
     return torch.from_numpy(np.ascontiguousarray(a)).permute(2, 0, 1).float().div(255.0).unsqueeze(0)
 
 
 def infer(req: dict) -> dict:
-    state = np.concatenate([req["observation/joint_position"], req["observation/gripper_position"]]).astype(np.float32)
+    """Run one observation request through the policy and return the first `n_actions` actions."""
+    state = np.concatenate([req["observation/joint_position"], req["observation/gripper_position"]]).astype(
+        np.float32
+    )
     ext = np.asarray(req["observation/exterior_image_1_left"])
     obs = {
         "observation.images.exterior": image(ext[-1] if ext.ndim == 4 else ext),
@@ -94,6 +102,7 @@ def infer(req: dict) -> dict:
 
 
 async def handler(conn) -> None:
+    """Send the metadata, then answer each request on the connection."""
     await conn.send(packb(METADATA))
     async for message in conn:
         try:
@@ -104,7 +113,8 @@ async def handler(conn) -> None:
 
 
 async def main() -> None:
-    async with ws_server.serve(handler, "0.0.0.0", port, compression=None, max_size=None) as server:
+    """Serve the policy on every interface (the eval client runs on another host)."""
+    async with ws_server.serve(handler, "0.0.0.0", port, compression=None, max_size=None) as server:  # nosec B104
         print(f"serving {ckpt} on :{port}", flush=True)
         await server.serve_forever()
 
