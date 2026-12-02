@@ -76,7 +76,7 @@ JAW_CLEARANCE_M = 0.005
 # The jaws come down almost vertically onto the thin rim, as in the real demos; fully vertical (90) leaves far
 # bowls out of reach and fails more often.
 GRASP_PITCH_DEG = 80.0
-JAW_CENTER_OFFSET = np.array([0.0, 0.033, 0.0])  # Jaw collision pad center in gripper_frame
+JAW_CENTER_OFFSET = np.array([0.0, 0.0, 0.0])  # Soft-fin pinch center coincides with gripper_frame
 # The servo-model arm holds its IK target to under 2 mrad (like the real follower), so the descent aims at the
 # rim itself and then re-aims on the measured jaw height. The jaws must not dip below the rim, where an open jaw
 # can hook a neighbor bowl.

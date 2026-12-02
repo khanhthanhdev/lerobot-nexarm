@@ -136,17 +136,17 @@
                     <body name="link_6_left_jaw" pos="0 0 0" quat="1 0 0 0">
                       <joint name="left_jaw_slide_joint" pos="0.539368648 -0.211289089 0.331367831" type="slide" axis="-1 0 0" limited="true" range="0 0.0255" class="gripper" />
                       <geom name="link_6_left_jaw_visual" class="visual" mesh="link_6_left_jaw" material="gripper_jaw" />
-                      <inertial mass="0.0429566" pos="0.529416316 -0.222666823 0.330653259" fullinertia="8.791444e-06 5.542263e-06 8.695677e-06 -7.462964e-07 -2.699997e-07 -5.317703e-07" />
-                      <geom type="box" pos="0.53099 -0.240343 0.331388" size="0.0084 0.010 0.015" name="link_6_left_jaw_collision_0" class="finger_collision" quat="1 -0.000274 0 0" />
+                      <inertial mass="0.0324669" pos="0.527303897 -0.225204083 0.329850192" fullinertia="1.225141e-05 4.273029e-06 1.212509e-05 1.517619e-07 2.938236e-07 -2.665444e-07" />
+                      <geom type="box" pos="0.53079 -0.25420 0.33130" size="0.0085 0.0335 0.0120" name="link_6_left_jaw_collision_0" class="finger_collision" quat="1 -0.000274 0 0" />
                     </body>
                     <body name="link_6_right_jaw" pos="0 0 0" quat="1 0 0 0">
                       <joint name="right_jaw_slide_joint" pos="0.539368645 -0.211289089 0.331367831" type="slide" axis="1 0 0" limited="true" range="0 0.0255" class="gripper" />
                       <geom name="link_6_right_jaw_visual" class="visual" mesh="link_6_right_jaw" material="gripper_jaw" />
-                      <inertial mass="0.0429566" pos="0.549358091 -0.222663359 0.331975626" fullinertia="8.792174e-06 5.542041e-06 8.695575e-06 7.451729e-07 -2.706260e-07 5.302655e-07" />
-                      <geom type="box" pos="0.54774 -0.240343 0.331388" size="0.0084 0.010 0.015" name="link_6_right_jaw_collision_0" class="finger_collision" quat="1 -0.000274 0 0" />
+                      <inertial mass="0.0324672" pos="0.551448342 -0.225199782 0.331182965" fullinertia="1.231891e-05 4.340406e-06 1.212503e-05 -1.490229e-07 2.088358e-07 -1.189624e-06" />
+                      <geom type="box" pos="0.54798 -0.25420 0.33130" size="0.0085 0.0335 0.0120" name="link_6_right_jaw_collision_0" class="finger_collision" quat="1 -0.000274 0 0" />
                     </body>
                     <site name="gripper_frame" pos="0.539 -0.273343 0.330966" size="0.005" rgba="0.1 0.8 0.1 1" class="site" />
-                    <site name="pinch_site" pos="0.53937 -0.240343 0.331388" size="0.003" rgba="1 0.2 0.2 1" class="site" />
+                    <site name="pinch_site" pos="0.539385 -0.273 0.33130" size="0.003" rgba="1 0.2 0.2 1" class="site" />
                   </body>
                   <body name="cam_mount" pos="0 0 0" quat="1 0 0 0">
                     <geom name="cam_mount_visual" class="visual" mesh="cam_mount" material="accent_blue" />
