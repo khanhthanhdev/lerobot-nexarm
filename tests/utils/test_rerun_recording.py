@@ -55,6 +55,12 @@ def test_rollout_flag_is_removed_before_lerobot_rollout_parses_it():
 
     argv = ["--robot.type=nexarm_sim", "--display_data=true", "--rerun_save_path=out/run.rrd"]
     assert split_save_path(argv) == (["--robot.type=nexarm_sim", "--display_data=true"], "out/run.rrd")
+    assert split_save_path(["--display_data", "true", "--rerun_save_path", "out/run.rrd"]) == (
+        ["--display_data", "true"],
+        "out/run.rrd",
+    )
     assert split_save_path(["--robot.type=nexarm_sim"]) == (["--robot.type=nexarm_sim"], None)
     with pytest.raises(ValueError, match="requires --display_data=true"):
         split_save_path(["--rerun_save_path=out/run.rrd"])
+    with pytest.raises(ValueError, match="non-empty"):
+        split_save_path(["--display_data=true", "--rerun_save_path="])

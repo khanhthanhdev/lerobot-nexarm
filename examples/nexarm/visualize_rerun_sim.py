@@ -274,9 +274,9 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--view",
-        choices=["spawn", "web", "save"],
+        choices=["auto", "spawn", "web", "save"],
         default="auto",
-        help="Viewer mode: spawn desktop app, host web server, or save .rrd file",
+        help="Viewer mode: auto, spawn desktop app, host web server, or save .rrd file",
     )
     parser.add_argument(
         "--output",
@@ -822,12 +822,12 @@ def main() -> None:
         recording.save(str(output_path))
         print(f"Rerun sink: saving to file -> {output_path}")
     elif view_mode == "web":
-        server_uri = rr.serve_grpc()
-        rr.serve_web_viewer(web_port=args.web_port, open_browser=False)
+        server_uri = recording.serve_grpc()
+        rr.serve_web_viewer(connect_to=server_uri, web_port=args.web_port, open_browser=False)
         print(f"Rerun web viewer started: http://localhost:{args.web_port}")
         print(f"Listening on gRPC server: {server_uri}")
     elif view_mode == "spawn":
-        rr.spawn(memory_limit="25%")
+        recording.spawn(memory_limit="25%")
         print("Spawned native Rerun desktop viewer.")
 
     setup_blueprint(recording)

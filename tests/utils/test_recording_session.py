@@ -218,6 +218,22 @@ def test_mouse_buttons_drive_the_same_controls(monkeypatch):
 
 
 def test_mouse_control_explains_why_it_cannot_start(monkeypatch):
+    stopped = []
+
+    class FakeTerminalListener:
+        def __init__(self, on_key):
+            self.on_key = on_key
+
+        def start(self):
+            pass
+
+        def stop(self):
+            stopped.append(True)
+
+    monkeypatch.setattr(session.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(session, "HAS_TERMIOS", True)
+    monkeypatch.setattr(session, "TerminalKeyListener", FakeTerminalListener)
     monkeypatch.setattr(session, "pynput_can_capture", lambda: False)
     with pytest.raises(RuntimeError, match="Xorg"):
         session.init_manual_keyboard_listener(mouse_control=True)
+    assert stopped == [True]

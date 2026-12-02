@@ -106,22 +106,23 @@ def main() -> None:
         # the output repo ID. Build in a fresh temporary directory instead.
         output_dir = Path(tempfile.gettempdir()) / f"lerobot-merge-{uuid.uuid4().hex}"
 
-    print(f"Merging into {args.output_repo_id} at {output_dir}...")
-    merged = merge_datasets(
-        datasets,
-        output_repo_id=args.output_repo_id,
-        output_dir=output_dir,
-    )
-    print(f"Uploading {merged.meta.total_episodes} episodes to the Hub...")
-    merged.push_to_hub(
-        private=True if args.private else None,
-        upload_large_folder=False,
-        tags=["nexarm", "merged"],
-    )
-    print(f"Done: https://huggingface.co/datasets/{args.output_repo_id}")
-
-    if args.output_dir is None:
-        shutil.rmtree(output_dir)
+    try:
+        print(f"Merging into {args.output_repo_id} at {output_dir}...")
+        merged = merge_datasets(
+            datasets,
+            output_repo_id=args.output_repo_id,
+            output_dir=output_dir,
+        )
+        print(f"Uploading {merged.meta.total_episodes} episodes to the Hub...")
+        merged.push_to_hub(
+            private=True if args.private else None,
+            upload_large_folder=False,
+            tags=["nexarm", "merged"],
+        )
+        print(f"Done: https://huggingface.co/datasets/{args.output_repo_id}")
+    finally:
+        if args.output_dir is None and output_dir.exists():
+            shutil.rmtree(output_dir, ignore_errors=True)
 
     if args.delete_sources:
         api = HfApi()

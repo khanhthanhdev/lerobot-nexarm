@@ -53,15 +53,44 @@ def init_visualization(
         init_rerun(session_name=session_name, ip=ip, port=port, save_path=rerun_save_path)
 
 
+def _has_display_data_true(argv: list[str]) -> bool:
+    for idx, arg in enumerate(argv):
+        low = arg.lower()
+        if low == "--display_data=true":
+            return True
+        if low == "--display_data" and idx + 1 < len(argv) and argv[idx + 1].lower() == "true":
+            return True
+    return False
+
+
 def split_save_path(argv: list[str]) -> tuple[list[str], str | None]:
-    """Remove ``--rerun_save_path=<file>`` from LeRobot CLI arguments and return it."""
-    flag = "--rerun_save_path="
-    paths = [arg.removeprefix(flag) for arg in argv if arg.startswith(flag)]
+    """Remove ``--rerun_save_path[=]<file>`` from LeRobot CLI arguments and return it."""
+    flag = "--rerun_save_path"
+    flag_eq = f"{flag}="
+    paths: list[str] = []
+    remaining: list[str] = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg.startswith(flag_eq):
+            value = arg.removeprefix(flag_eq)
+            if not value:
+                raise ValueError("--rerun_save_path requires a non-empty file path.")
+            paths.append(value)
+            i += 1
+        elif arg == flag:
+            if i + 1 >= len(argv) or not argv[i + 1] or argv[i + 1].startswith("-"):
+                raise ValueError("--rerun_save_path requires a non-empty file path.")
+            paths.append(argv[i + 1])
+            i += 2
+        else:
+            remaining.append(arg)
+            i += 1
     if len(paths) > 1:
         raise ValueError("--rerun_save_path was given more than once.")
-    if paths and "--display_data=true" not in (arg.lower() for arg in argv):
+    if paths and not _has_display_data_true(remaining):
         raise ValueError("--rerun_save_path requires --display_data=true.")
-    return [arg for arg in argv if not arg.startswith(flag)], paths[0] if paths else None
+    return remaining, paths[0] if paths else None
 
 
 def rollout_main() -> None:
