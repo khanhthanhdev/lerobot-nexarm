@@ -23,10 +23,13 @@ echo "Job ${SLURM_JOB_ID} started on $(hostname) with ${SLURM_GPUS_ON_NODE:-?} G
 export OMP_NUM_THREADS=8
 export PYTHONUNBUFFERED=1
 
+JOB_NUM="${SLURM_JOB_ID%%_*}"
+PORT="$((10000 + 10#${JOB_NUM: -4}))"
+
 uv run accelerate launch \
     --multi_gpu \
     --num_processes=4 \
-    --main_process_port="$((10000 + 10#$(echo -n "$SLURM_JOB_ID" | tail -c 4)))" \
+    --main_process_port="$PORT" \
     -m lerobot.scripts.lerobot_train \
     --policy.type=turbovla \
     --dataset.repo_id=thanhkt/nexarm_stack_bowls_sim_mapped \
