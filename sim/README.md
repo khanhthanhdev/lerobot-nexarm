@@ -509,7 +509,7 @@ uv run lerobot-train \
   --output_dir=outputs/train/act_nexarm_sim \
   --job_name=act_nexarm_sim \
   --batch_size=8 \
-  --wandb.enable=false \
+  --trackio.enable=false \
   --policy.repo_id=YOUR_HF_USERNAME/act_nexarm_sim
 ```
 

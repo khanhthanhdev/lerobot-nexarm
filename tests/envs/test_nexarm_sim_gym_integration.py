@@ -110,11 +110,11 @@ def test_nexarm_sim_gym_raw_position_contract(tmp_path: Path):
     assert env_cfg.gym_kwargs["control_mode"] == "raw"
 
     env_dict = make_env(env_cfg, n_envs=1)
-    vec_env = env_dict["nexarm"][0]
+    vec_env = env_dict["NexArmPickPlace-v0"][0]
     obs, info = vec_env.reset()
 
     # Raw positions should be around 2048 (not normalized [-1, 1])
-    raw_pos = obs["agent_pos"][0]
+    raw_pos = obs["observation.state"][0]
     assert np.all(raw_pos > 100.0), f"Expected raw servo positions, got {raw_pos}"
 
     # Step with a raw home action (e.g. 2048)
@@ -122,7 +122,7 @@ def test_nexarm_sim_gym_raw_position_contract(tmp_path: Path):
     next_obs, reward, term, trunc, info = vec_env.step(home_action)
 
     # In raw mode, the robot shouldn't have jumped to the 4095 limit
-    stepped_pos = next_obs["agent_pos"][0]
+    stepped_pos = next_obs["observation.state"][0]
     for j_idx, name in enumerate(JOINT_NAMES[:-1]):
         # Joints should stay around 2048, NOT saturate to 4095
         assert stepped_pos[j_idx] < 3500.0, (

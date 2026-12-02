@@ -14,7 +14,7 @@ fi
 
 # Without DATASET_ROOT: the published sim dataset, downloaded into the LeRobot cache on the first run.
 SIM_DATASET=thanhkt/nexarm_stack_bowls_sim_mapped
-DATASET_ROOT=${1:-"$HOME/.cache/huggingface/lerobot/$SIM_DATASET"}
+DATASET_ROOT=${1:-"${HF_LEROBOT_HOME:-$HOME/.cache/huggingface/lerobot}/$SIM_DATASET"}
 OUTPUT_DIR=${2:-"outputs/train/nexarm_bspline"}
 BATCH_SIZE=${3:-16}
 MAX_STEPS=${4:-100000}

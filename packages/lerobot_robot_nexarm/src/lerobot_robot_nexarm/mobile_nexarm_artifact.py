@@ -84,14 +84,17 @@ class EpisodeArtifactWriter:
             raise ValueError(
                 f"camera set changed: expected {sorted(expected_cameras)}, got {sorted(cameras)}"
             )
+        validated: dict[str, npt.NDArray[np.uint8]] = {}
         for name, image in cameras.items():
             image = np.asarray(image)
             if image.ndim != 3 or image.shape[2] != 3 or image.dtype != np.uint8:
                 raise ValueError(f"{name} must be uint8 [H,W,3], got {image.dtype} {image.shape}")
-            prior = self._frames.setdefault(name, [])
+            prior = self._frames.get(name)
             if prior and image.shape != prior[0].shape:
                 raise ValueError(f"{name} frame shape changed from {prior[0].shape} to {image.shape}")
-            prior.append(image.copy())
+            validated[name] = image.copy()
+        for name, image in validated.items():
+            self._frames.setdefault(name, []).append(image)
         self._timestamps.append(float(timestamp))
         self._states.append(state_array)
         self._actions.append(action_array)
@@ -156,7 +159,7 @@ def _write_mp4(path: Path, frames: Sequence[npt.NDArray[np.uint8]], fps: int) ->
     height, width, _ = frames[0].shape
     writer = cv2.VideoWriter(
         str(path),
-        cv2.VideoWriter_fourcc(*"mp4v"),
+        cv2.VideoWriter.fourcc(*"mp4v"),
         float(fps),
         (width, height),
     )

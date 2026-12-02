@@ -99,23 +99,25 @@ def calibration_check(body: CalibrationCheck, request: Request) -> CalibrationRe
         raise HTTPException(404, f"no profile named {body.profile!r}")
     if profile.leader_port is None:
         raise HTTPException(422, f"profile {body.profile!r} has no leader_port")
-    if state.sessions.busy:
-        raise HTTPException(409, "stop the running session before checking calibration")
-    reset = state.reset_calibration()
-    leader = state.hardware.make_bus(profile.leader_port, profile.baudrate)
-    follower = state.hardware.make_bus(profile.follower_port, profile.baudrate)
     try:
-        leader.connect()
-        follower.connect()
-        follower.enter_lerobot_mode()
-        try:
-            leader_raw = leader.read_positions()
-            follower_raw = follower.read_positions()
-        finally:
-            follower.exit_lerobot_mode()
-    except (OSError, TimeoutError, ConnectionError) as exc:
-        raise HTTPException(502, f"could not read the arms: {exc}") from exc
-    finally:
-        leader.disconnect()
-        follower.disconnect()
+        with state.sessions.reserve_hardware():
+            reset = state.reset_calibration()
+            leader = state.hardware.make_bus(profile.leader_port, profile.baudrate)
+            follower = state.hardware.make_bus(profile.follower_port, profile.baudrate)
+            try:
+                leader.connect()
+                follower.connect()
+                follower.enter_lerobot_mode()
+                try:
+                    leader_raw = leader.read_positions()
+                    follower_raw = follower.read_positions()
+                finally:
+                    follower.exit_lerobot_mode()
+            except (OSError, TimeoutError, ConnectionError) as exc:
+                raise HTTPException(502, f"could not read the arms: {exc}") from exc
+            finally:
+                leader.disconnect()
+                follower.disconnect()
+    except SessionBusyError as exc:
+        raise HTTPException(409, "stop the running session before checking calibration") from exc
     return build_report(leader_raw, follower_raw, reset)

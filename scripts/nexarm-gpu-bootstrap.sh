@@ -62,7 +62,8 @@ else
   mkdir -p "$ENGINE_DIR"
   # Copy the working tree (no git history, caches or virtualenvs) so the install is self-contained.
   tar -C "$SRC" --exclude=.git --exclude=.venv --exclude=__pycache__ --exclude=outputs --exclude=./TurboVLA \
-    --exclude=.mypy_cache --exclude=.ruff_cache --exclude=.pytest_cache --exclude=./.amp -cf - . | tar -C "$ENGINE_DIR" -xf -
+    --exclude=.mypy_cache --exclude=.ruff_cache --exclude=.pytest_cache --exclude=./.amp \
+    --exclude=./data --exclude=./wandb --exclude=./logs --exclude=./.cache -cf - . | tar -C "$ENGINE_DIR" -xf -
 fi
 
 EXTRA_FLAGS=""
@@ -76,7 +77,7 @@ cat > "$HOME_DIR/start-engine.sh" <<EOF
 export PATH="\$HOME/.local/bin:\$PATH"
 if curl -fs "http://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1; then exit 0; fi
 cd "$ENGINE_DIR"
-nohup uv run lerobot-nexarm-service --host 127.0.0.1 --port $PORT --home "$STATE_DIR" > "$HOME_DIR/engine.log" 2>&1 < /dev/null &
+nohup uv run lerobot-nexarm-service --host 127.0.0.1 --port "$PORT" --home "$STATE_DIR" > "$HOME_DIR/engine.log" 2>&1 < /dev/null &
 for _ in \$(seq 1 60); do
   if curl -fs "http://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1; then exit 0; fi
   sleep 1

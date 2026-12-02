@@ -12,7 +12,7 @@ requires-python = ">=3.12"
 dependencies = [
     "lerobot[pyserial-dep,deepdiff-dep]",
     # The nexarm_sim and mobile_bi_nexarm_sim robots.
-    "mujoco>=3.8.1",
+    "mujoco>=4.0.0",
 ]
 
 [project.scripts]

@@ -231,7 +231,7 @@ away with the former `train_turbovla.py`; see [the TurboVLA guide](turbovla.md#3
 - `--num_workers` is per GPU: 4 GPUs x 8 workers starts 32 video-decoding processes. Lower it if CPU or RAM runs
   out.
 - `--accelerator.mixed_precision=bf16` needs Ampere or newer; use `fp16` on older GPUs.
-- `--wandb.enable=true --wandb.project=nexarm-turbovla` logs from the main process only.
+- `--trackio.enable=true --trackio.project=nexarm-turbovla` logs from the main process only.
 
 ### Outputs
 

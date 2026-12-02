@@ -81,14 +81,14 @@ nexarm = ["lerobot_robot_nexarm", "lerobot_teleoperator_nexarm", "lerobot_env_ne
 [tool.uv]
 package = false
 default-groups = ["policies", "nexarm"]
-# `dem` asks for transformers>=5.13, which the pinned lerobot (<5.6) rules out. DEM only needs the
-# DINOv3 ConvNeXt model and the BERT tokenizer, and its test suite passes on 5.5.4, so keep lerobot's
-# range. Update this together with the lerobot pin.
-override-dependencies = ["transformers>=5.4.0,<5.6.0"]
+# `turbovla` pins transformers>=5.4,<5.6, which the pinned lerobot v0.7.0 (>=5.22,<5.23) and `dem`
+# (>=5.13) rule out. Keep lerobot's range until TurboVLA bumps its pin.
+# `gym-aloha` and `gym-hil` (pulled in by `lerobot[all]`) cap `mujoco<3.9.0`; override to allow MuJoCo 4.
+override-dependencies = ["transformers>=5.22.0,<5.23.0", "mujoco>=4.0.0"]
 
 [tool.uv.sources]
-# Upstream LeRobot. To upgrade: bump `rev`, run `uv lock`, then the tests (see CONTRIBUTING.md).
-lerobot = { git = "https://github.com/huggingface/lerobot", rev = "d3793b7e36522321c1c455f0dc4826db3793dceb" }
+# Upstream LeRobot (v0.7.0). To upgrade: bump `rev`, run `uv lock`, then the tests (see CONTRIBUTING.md).
+lerobot = { git = "https://github.com/huggingface/lerobot", rev = "410c095eacc0011d998a73383eb94abed2715af0" }
 lerobot_policy_act_mask = { workspace = true }
 lerobot_policy_bspline = { workspace = true }
 lerobot_policy_dem = { workspace = true }
@@ -238,9 +238,3 @@ enable_error_code = [
 # warn_unreachable = true          # 40: dead code, mostly unannotated `self.x = None` attributes
 # strict_equality_for_none = true  # 40: keep None guards on config fields, `--field=null` yields None
 # check_untyped_defs = true        # 195: most valuable; decide first how Optional dataset metadata is accessed
-
-# ZeroMQ's public stubs re-export names from Python modules. Follow those modules
-# to retain their types instead of treating the re-exported names as missing.
-[[tool.mypy.overrides]]
-module = ["zmq", "zmq.*"]
-follow_imports = "silent"

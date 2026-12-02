@@ -132,7 +132,7 @@ class TurboVLAPolicy(PreTrainedPolicy):
         if tasks is None:
             tasks = [None] * batch_size
         elif isinstance(tasks, str):
-            tasks = [tasks]
+            tasks = [tasks] * batch_size
         return [task or self.config.default_task or "" for task in tasks]
 
     def _predict(self, batch: dict[str, Any]) -> Tensor:
@@ -165,7 +165,7 @@ class TurboVLAPolicy(PreTrainedPolicy):
         sum is divided by the number of valid steps times the action dimension.
         """
         predictions = self._predict(batch).float()
-        targets = batch[ACTION]
+        targets = batch[ACTION].float()
         if targets.shape != predictions.shape:
             raise ValueError(
                 f"Expected `{ACTION}` chunks of shape {tuple(predictions.shape)}, got {tuple(targets.shape)}; "

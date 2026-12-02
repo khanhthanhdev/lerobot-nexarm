@@ -114,6 +114,13 @@ def safe_knots(knots: np.ndarray) -> np.ndarray:
     return knots
 
 
+def _trim_knots(knots: np.ndarray, degree: int) -> np.ndarray:
+    """Drop repeated trailing padding knots beyond ``degree + 1`` multiplicity."""
+    while len(knots) > 2 * (degree + 1) and knots[-1] - knots[-(degree + 2)] <= _KNOT_EPS:
+        knots = knots[:-1]
+    return knots
+
+
 def params_to_spline(params: np.ndarray, degree: int = 3) -> BSpline:
     """Build the B-spline described by one parameter matrix.
 
@@ -121,23 +128,23 @@ def params_to_spline(params: np.ndarray, degree: int = 3) -> BSpline:
     intervals (and make the right end evaluate to zero), so they are dropped with their control rows.
     """
     params = np.asarray(params, dtype=np.float64)
-    knots = safe_knots(params[:, 0])
-    while len(knots) > 2 * (degree + 1) and knots[-1] - knots[-(degree + 2)] <= _KNOT_EPS:
-        knots = knots[:-1]
+    knots = _trim_knots(safe_knots(params[:, 0]), degree)
     return BSpline(knots, params[: len(knots) - degree - 1, 1:], degree, extrapolate=False)
 
 
 def spline_time_range(params: np.ndarray, degree: int = 3) -> tuple[float, float]:
     """Valid evaluation interval ``[t_min, t_max]`` of one parameter matrix."""
-    knots = safe_knots(np.asarray(params, dtype=np.float64)[:, 0])
+    knots = _trim_knots(safe_knots(np.asarray(params, dtype=np.float64)[:, 0]), degree)
     return float(knots[degree]), float(knots[-(degree + 1)])
 
 
 def decode_params(params: np.ndarray, times: np.ndarray, degree: int = 3) -> np.ndarray:
     """Evaluate one parameter matrix at `times` (clipped to the valid interval)."""
-    t_min, t_max = spline_time_range(params, degree)
+    spline = params_to_spline(params, degree)
+    t_min = float(spline.t[degree])
+    t_max = float(spline.t[-(degree + 1)])
     times = np.clip(np.asarray(times, dtype=np.float64), t_min, t_max)
-    return params_to_spline(params, degree)(times)
+    return spline(times)
 
 
 def normalize_knots(knots: TensorOrArray, time_scale: float):

@@ -254,16 +254,25 @@ def _record_manual(cfg: CollectionRecordConfig, processors: Processors) -> LeRob
             )
     finally:
         log_say("Stop recording", cfg.play_sounds, blocking=True)
+        finalize_error: BaseException | None = None
         if dataset:
-            dataset.finalize()
-        if robot.is_connected:
-            robot.disconnect()
-        if teleop and teleop.is_connected:
-            teleop.disconnect()
-        if listener is not None:
-            listener.stop()
-        if cfg.display_data:
-            shutdown_visualization(cfg.display_mode)
+            try:
+                dataset.finalize()
+            except BaseException as exc:
+                finalize_error = exc
+                logging.exception("Failed to finalize dataset")
+        for step in (
+            lambda: robot.disconnect() if robot.is_connected else None,
+            lambda: teleop.disconnect() if teleop and teleop.is_connected else None,
+            lambda: listener.stop() if listener is not None else None,
+            lambda: shutdown_visualization(cfg.display_mode) if cfg.display_data else None,
+        ):
+            try:
+                step()
+            except Exception:
+                logging.exception("Cleanup step failed during manual recording shutdown")
+        if finalize_error is not None:
+            raise finalize_error
         if cfg.dataset.push_to_hub:
             if dataset and dataset.num_episodes > 0:
                 dataset.push_to_hub(tags=cfg.dataset.tags, private=cfg.dataset.private)

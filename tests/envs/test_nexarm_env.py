@@ -166,13 +166,13 @@ def test_nexarm_env_lerobot_factory():
         episode_length=50,
     )
     env_dict = make_env(cfg, n_envs=1)
-    assert "nexarm" in env_dict
-    assert 0 in env_dict["nexarm"]
+    assert "NexArmPickPlace-v0" in env_dict
+    assert 0 in env_dict["NexArmPickPlace-v0"]
 
-    vec_env = env_dict["nexarm"][0]
+    vec_env = env_dict["NexArmPickPlace-v0"][0]
     obs, info = vec_env.reset()
-    assert "agent_pos" in obs
-    assert obs["agent_pos"].shape == (1, 6)
+    assert "observation.state" in obs
+    assert obs["observation.state"].shape == (1, 6)
 
     vec_env.close()
 
@@ -184,7 +184,7 @@ def test_nexarm_env_lerobot_factory():
 def test_nexarm_env_exposes_max_episode_steps_to_lerobot_eval(task, episode_length, expected):
     """lerobot-eval reads `_max_episode_steps` through the vector env, with or without --env.episode_length."""
     cfg = NexArmEnv(task=task, obs_type="state", episode_length=episode_length)
-    vec_env = make_env(cfg, n_envs=1)["nexarm"][0]
+    vec_env = make_env(cfg, n_envs=1)[task][0]
     assert vec_env.call("_max_episode_steps")[0] == expected
     vec_env.close()
 
@@ -317,11 +317,13 @@ def test_nexarm_stack_bowls_env_shifts_the_bottom_bowl_once():
     start = task.bowl_position(bottom)[:2]
     # Lifting the middle bowl is the trigger; latch the stage instead of running a policy.
     task._stages["picked_middle"] = True
-    _, _, _, _, info = env.step(hold)
+    obs, _, _, _, info = env.step(hold)
     assert info["bowl_shifted"]
     moved = task.bowl_position(bottom)[:2]
     assert np.linalg.norm(moved - start) == pytest.approx(0.03, abs=0.005)
     assert np.linalg.norm(moved - task.bowl_position(top)[:2]) >= MIN_BOWL_SEPARATION_M - 0.005
+    # Observation on the shift step already reflects the moved bottom bowl.
+    np.testing.assert_allclose(obs["environment_state"][:2], moved, atol=1e-6)
     for _ in range(3):
         env.step(hold)
     assert np.linalg.norm(task.bowl_position(bottom)[:2] - moved) < 0.005
@@ -331,6 +333,24 @@ def test_nexarm_stack_bowls_env_shifts_the_bottom_bowl_once():
     assert "bowl_shift_m" not in NexArmEnv(task="NexArmStackBowls-v0").gym_kwargs
     with pytest.raises(ValueError, match="bowl_shift_m"):
         NexArmEnv(bowl_shift_m=0.03)
+
+
+def test_invalid_control_mode_or_obs_type_does_not_leak_backend(monkeypatch):
+    from lerobot_robot_nexarm.nexarm_sim.mujoco_backend import NexArmMujocoBackend
+
+    created = []
+    orig_init = NexArmMujocoBackend.__init__
+
+    def tracked_init(self, *args, **kwargs):
+        created.append(self)
+        return orig_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(NexArmMujocoBackend, "__init__", tracked_init)
+    with pytest.raises(ValueError, match="control_mode"):
+        gym.make("NexArmPickPlace-v0", control_mode="bad")
+    with pytest.raises(ValueError, match="obs_type"):
+        gym.make("NexArmPickPlace-v0", obs_type="bad")
+    assert created == []
 
 
 def test_nexarm_stack_bowls_env_rewards_a_released_stack():
@@ -384,9 +404,9 @@ def test_nexarm_env_config_sizes_environment_state_by_task():
     assert NexArmEnv(obs_type="state").features["environment_state"].shape == (6,)
     stack = NexArmEnv(task="NexArmStackBowls-v0", obs_type="state")
     assert stack.features["environment_state"].shape == (9,)
-    env = make_env(stack, n_envs=1)["nexarm"][0]
+    env = make_env(stack, n_envs=1)["NexArmStackBowls-v0"][0]
     obs, _ = env.reset(seed=0)
-    assert obs["environment_state"].shape == (1, 9)
+    assert obs["observation.environment_state"].shape == (1, 9)
     assert len(env.call("task_description")[0]) > 0
     env.close()
 
@@ -714,7 +734,7 @@ def test_lerobot_eval_reports_stack_bowls_success_and_stage_rates():
 
     cfg = NexArmEnv(task="NexArmStackBowls-v0", obs_type="state", episode_length=30)
     envs = make_env(cfg, n_envs=1)
-    env = envs["nexarm"][0].envs[0].unwrapped
+    env = envs["NexArmStackBowls-v0"][0]._envs[0].unwrapped
 
     class StackThenHold(PreTrainedPolicy):
         """Puts the bowls in a released stack without picking them, then holds the arm still."""

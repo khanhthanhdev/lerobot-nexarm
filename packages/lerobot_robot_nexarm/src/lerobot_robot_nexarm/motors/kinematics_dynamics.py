@@ -213,7 +213,7 @@ class NexArmKinematicsDynamics:
         mujoco.mj_forward(self.model, self.data)
 
         M_full = np.zeros((self.model.nv, self.model.nv), dtype=np.float64)
-        mujoco.mj_fullM(self.model, M_full, self.data.qM)
+        mujoco.mj_fullM(self.model, self.data, M_full)
         return M_full[np.ix_(self.dof_addrs, self.dof_addrs)].copy()
 
     def inverse_kinematics(

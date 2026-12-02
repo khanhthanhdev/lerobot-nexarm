@@ -120,3 +120,16 @@ def test_decode_speed_up_samples_spline_faster():
     decoded = decode_param_batch(params, DEGREE, time_scale=window - 1, n_actions=16, speed_up=2.0)
     assert decoded.shape == (1, 16, actions.shape[-1])
     np.testing.assert_allclose(decoded[0].numpy(), actions[0:32:2], atol=0.011)
+
+
+def test_decode_params_with_nearly_repeated_trailing_knots_returns_finite_actions():
+    params = np.zeros((10, 4), dtype=np.float64)
+    # Trailing knots within _KNOT_EPS (1e-6) trigger trimming inside params_to_spline;
+    # spline_time_range and decode_params must agree on the trimmed domain.
+    params[:, 0] = [0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0 + 5e-7]
+    params[:, 1:] = 0.5
+    t_min, t_max = spline_time_range(params, DEGREE)
+    assert t_max == pytest.approx(2.0)
+    decoded = decode_params(params, np.linspace(0.0, 3.0, 10), DEGREE)
+    assert np.isfinite(decoded).all()
+    np.testing.assert_allclose(decoded, 0.5, atol=1e-6)

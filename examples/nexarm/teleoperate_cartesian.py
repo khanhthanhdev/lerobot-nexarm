@@ -20,11 +20,10 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import select
 import sys
-import termios
 import time
-import tty
 
 import numpy as np
 
@@ -68,20 +67,29 @@ class RawTerminal:
     """
 
     def __init__(self) -> None:
-        self.fd = sys.stdin.fileno() if sys.stdin.isatty() else None
+        self.fd = sys.stdin.fileno() if os.name == "posix" and sys.stdin.isatty() else None
         self.old_settings: list | None = None
 
     def __enter__(self) -> RawTerminal:
         if self.fd is not None:
+            import termios
+            import tty
+
             self.old_settings = termios.tcgetattr(self.fd)
             tty.setcbreak(self.fd)
         return self
 
     def __exit__(self, *args) -> None:
         if self.fd is not None and self.old_settings is not None:
+            import termios
+
             termios.tcsetattr(self.fd, termios.TCSADRAIN, self.old_settings)
 
     def read_key(self, timeout_s: float = 0.03) -> str | None:
+        if not sys.stdin.isatty():
+            return None
+        if os.name != "posix":
+            raise RuntimeError("Interactive keyboard teleoperation requires POSIX termios; pass --dry-run.")
         if self.fd is None:
             return None
         rlist, _, _ = select.select([self.fd], [], [], timeout_s)

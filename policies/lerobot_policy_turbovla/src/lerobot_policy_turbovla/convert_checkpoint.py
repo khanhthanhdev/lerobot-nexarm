@@ -42,7 +42,7 @@ def load_state_dict(checkpoint_path: Path) -> dict[str, torch.Tensor]:
 
         state_dict = load_file(checkpoint_path)
     else:
-        state_dict = torch.load(checkpoint_path, map_location="cpu")  # nosec B614
+        state_dict = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
         if isinstance(state_dict, dict) and "model" in state_dict:
             state_dict = state_dict["model"]
     cleaned = {}

@@ -9,13 +9,19 @@ rented machine. Keys are never read by the engine: ssh uses the OS agent, or the
 the profile.
 """
 
+import contextlib
+import logging
 import re
 import socket
 import subprocess
+import threading
 import time
+from collections import deque
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
+
+logger = logging.getLogger(__name__)
 
 _HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")
 _USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
@@ -102,17 +108,43 @@ class SshTunnel:
         self._popen = popen
         self._wait_s = wait_s
         self._proc: Any = None
+        self._stderr_lines: deque[str] = deque(maxlen=64)
+        self._stderr_thread: threading.Thread | None = None
         self.base_url = ""
+
+    def _drain_stderr(self, stream: Any) -> None:
+        try:
+            for raw in iter(stream.readline, b""):
+                text = raw.decode("utf-8", "replace").rstrip()
+                if text:
+                    self._stderr_lines.append(text)
+        except Exception:
+            logger.debug("ssh stderr reader stopped", exc_info=True)
+        finally:
+            with contextlib.suppress(Exception):
+                stream.close()
 
     def __enter__(self) -> str:
         port = free_local_port()
+        self._stderr_lines.clear()
         self._proc = self._popen(
             tunnel_command(self._server, port), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
         )
+        if getattr(self._proc, "stderr", None) is not None:
+            self._stderr_thread = threading.Thread(
+                target=self._drain_stderr,
+                args=(self._proc.stderr,),
+                name="nexarm-ssh-stderr",
+                daemon=True,
+            )
+            self._stderr_thread.start()
         deadline = time.monotonic() + self._wait_s
         while time.monotonic() < deadline:
             if self._proc.poll() is not None:
-                error = (self._proc.stderr.read() or b"").decode("utf-8", "replace").strip()
+                if self._stderr_thread is not None:
+                    self._stderr_thread.join(timeout=1.0)
+                error = "\n".join(self._stderr_lines).strip()
+                self.__exit__()
                 raise ConnectionError(f"ssh to {self._server.host} failed: {error or 'exited early'}")
             try:
                 socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
@@ -125,9 +157,18 @@ class SshTunnel:
 
     def __exit__(self, *exc: object) -> None:
         proc, self._proc = self._proc, None
-        if proc is not None and proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+        stderr_thread, self._stderr_thread = self._stderr_thread, None
+        if proc is not None:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        proc.wait(timeout=5)
+            if getattr(proc, "stderr", None) is not None:
+                with contextlib.suppress(Exception):
+                    proc.stderr.close()
+        if stderr_thread is not None:
+            stderr_thread.join(timeout=1.0)

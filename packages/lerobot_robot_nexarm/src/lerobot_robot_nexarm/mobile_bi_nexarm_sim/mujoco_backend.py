@@ -65,6 +65,7 @@ class MobileBiNexArmMujocoBackend:
         self._hold_steps = 0
         self._failure_reason: str | None = None
         self._last_action = self.contract.home_action
+        self._start_time: float = 0.0
 
         names = (
             "base_x",
@@ -153,6 +154,7 @@ class MobileBiNexArmMujocoBackend:
         mujoco.mj_forward(self.model, self.data)
         for _ in range(settle_steps):
             mujoco.mj_step(self.model, self.data)
+        self._start_time = float(self.data.time)
         return self.joint_state()
 
     @property
@@ -253,28 +255,53 @@ class MobileBiNexArmMujocoBackend:
         self._last_action = sent
         return sent
 
-    def _integrate_virtual_base(self) -> None:
+    def _integrate_virtual_base_step(self) -> None:
+        """Advance virtual base kinematically over one control period without velocity double-integration."""
+        x_addr = self._qpos_address("base_x")
+        y_addr = self._qpos_address("base_y")
         yaw_addr = self._qpos_address("base_yaw")
+        vx_dof = self._qvel_address("base_x")
+        vy_dof = self._qvel_address("base_y")
+        yaw_dof = self._qvel_address("base_yaw")
+
         yaw = float(self.data.qpos[yaw_addr])
         vx_body = self._last_action["x.vel"]
         vy_body = self._last_action["y.vel"]
         cos_yaw, sin_yaw = np.cos(yaw), np.sin(yaw)
         vx_world = cos_yaw * vx_body - sin_yaw * vy_body
         vy_world = sin_yaw * vx_body + cos_yaw * vy_body
-        dt = 1 / self.fps
-        self.data.qpos[self._qpos_address("base_x")] += vx_world * dt
-        self.data.qpos[self._qpos_address("base_y")] += vy_world * dt
-        self.data.qpos[yaw_addr] += np.deg2rad(self._last_action["theta.vel"]) * dt
-        self.data.qvel[self._qvel_address("base_x")] = vx_world
-        self.data.qvel[self._qvel_address("base_y")] = vy_world
-        self.data.qvel[self._qvel_address("base_yaw")] = np.deg2rad(self._last_action["theta.vel"])
+        omega = float(np.deg2rad(self._last_action["theta.vel"]))
+
+        dt = 1.0 / self.fps
+        target_x = float(self.data.qpos[x_addr]) + vx_world * dt
+        target_y = float(self.data.qpos[y_addr]) + vy_world * dt
+        target_yaw = yaw + omega * dt
+
+        dx_sub = vx_world * dt / self.steps_per_action
+        dy_sub = vy_world * dt / self.steps_per_action
+        dyaw_sub = omega * dt / self.steps_per_action
+        for _ in range(self.steps_per_action):
+            self.data.qpos[x_addr] += dx_sub
+            self.data.qpos[y_addr] += dy_sub
+            self.data.qpos[yaw_addr] += dyaw_sub
+            self.data.qvel[vx_dof] = 0.0
+            self.data.qvel[vy_dof] = 0.0
+            self.data.qvel[yaw_dof] = 0.0
+            mujoco.mj_step(self.model, self.data, 1)
+
+        self.data.qpos[x_addr] = target_x
+        self.data.qpos[y_addr] = target_y
+        self.data.qpos[yaw_addr] = target_yaw
+        self.data.qvel[vx_dof] = 0.0
+        self.data.qvel[vy_dof] = 0.0
+        self.data.qvel[yaw_dof] = 0.0
+        mujoco.mj_forward(self.model, self.data)
 
     def step(self, action: Mapping[str, float]) -> dict[str, float]:
         if self.task_status().terminated:
             raise RuntimeError("episode has terminated; reset before sending another action")
         sent = self.set_action(action)
-        self._integrate_virtual_base()
-        mujoco.mj_step(self.model, self.data, self.steps_per_action)
+        self._integrate_virtual_base_step()
         self._update_task_status()
         return sent
 
@@ -317,7 +344,7 @@ class MobileBiNexArmMujocoBackend:
             self._failure_reason = "dropped_cube"
         elif self._has_forbidden_collision():
             self._failure_reason = "forbidden_collision"
-        elif self.data.time >= self.episode_time_s:
+        elif self.data.time - self._start_time >= self.episode_time_s:
             self._failure_reason = "unreleased_grasp" if inside and not released else "timeout"
 
     def _has_forbidden_collision(self) -> bool:

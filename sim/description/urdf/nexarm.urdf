@@ -22,9 +22,15 @@
       <material name="dark_grey" />
     </visual>
     <collision name="base_link_collision_0">
-      <origin xyz="0 0 0.03" rpy="0 0 0" />
+      <origin xyz="0 0 0.0075" rpy="0 0 0" />
       <geometry>
-        <box size="0.11135 0.11135 0.070006" />
+        <box size="0.11135 0.11135 0.025" />
+      </geometry>
+    </collision>
+    <collision name="base_link_collision_1">
+      <origin xyz="0 0 0.0425" rpy="0 0 0" />
+      <geometry>
+        <box size="0.106 0.106 0.045" />
       </geometry>
     </collision>
   </link>
@@ -54,9 +60,15 @@
       <material name="dark_grey" />
     </visual>
     <collision name="link_1_collision_0">
-      <origin xyz="0 0 0.031028" rpy="0 0 0" />
+      <origin xyz="3.1e-05 2.7e-05 0.0128" rpy="0 0 0" />
       <geometry>
-        <box size="0.094976 0.09498 0.073056" />
+        <box size="0.095 0.095 0.0366" />
+      </geometry>
+    </collision>
+    <collision name="link_1_collision_1">
+      <origin xyz="3.1e-05 2.7e-05 0.0493" rpy="0 0 0" />
+      <geometry>
+        <box size="0.071 0.0272 0.0366" />
       </geometry>
     </collision>
   </link>
@@ -278,9 +290,9 @@
   <!-- Left Jaw Link -->
   <link name="link_6_left_jaw">
     <inertial>
-      <origin xyz="-0.00995268442 -0.0113778227 -0.00071474072" rpy="0 0 0" />
-      <mass value="0.0429566" />
-      <inertia ixx="8.791444e-06" ixy="-7.462964e-07" ixz="-2.699997e-07" iyy="5.542263e-06" iyz="-5.317703e-07" izz="8.695677e-06" />
+      <origin xyz="-0.0120651031 -0.0139150827 -0.00151780844" rpy="0 0 0" />
+      <mass value="0.0324669" />
+      <inertia ixx="1.225141e-05" ixy="1.517619e-07" ixz="2.938236e-07" iyy="4.273029e-06" iyz="-2.665444e-07" izz="1.212509e-05" />
     </inertial>
     <visual>
       <origin xyz="-0.539369 0.211289 -0.331368" rpy="0 0 0" />
@@ -290,9 +302,15 @@
       <material name="dark_grey" />
     </visual>
     <collision name="link_6_left_jaw_collision_0">
-      <origin xyz="-0.008379 -0.029054 2e-05" rpy="-0.000548 0 0" />
+      <origin xyz="-0.008579 -0.042911 -6.8e-05" rpy="-0.000548 0 0" />
       <geometry>
-        <box size="0.0168 0.02 0.03" />
+        <box size="0.017 0.067 0.024" />
+      </geometry>
+    </collision>
+    <collision name="link_6_left_jaw_collision_1">
+      <origin xyz="0.003631 -0.001711 -0.010368" rpy="0 0 0" />
+      <geometry>
+        <box size="0.0562 0.0224 0.0102" />
       </geometry>
     </collision>
   </link>
@@ -310,9 +328,9 @@
   <!-- Right Jaw Link -->
   <link name="link_6_right_jaw">
     <inertial>
-      <origin xyz="0.00998909129 -0.0113743594 0.00060762641" rpy="0 0 0" />
-      <mass value="0.0429566" />
-      <inertia ixx="8.792174e-06" ixy="7.451729e-07" ixz="-2.706260e-07" iyy="5.542041e-06" iyz="5.302655e-07" izz="8.695575e-06" />
+      <origin xyz="0.0120793425 -0.0139107818 -0.000185035474" rpy="0 0 0" />
+      <mass value="0.0324672" />
+      <inertia ixx="1.231891e-05" ixy="-1.490229e-07" ixz="2.088358e-07" iyy="4.340406e-06" iyz="-1.189624e-06" izz="1.212503e-05" />
     </inertial>
     <visual>
       <origin xyz="-0.539369 0.211289 -0.331368" rpy="0 0 0" />
@@ -322,9 +340,15 @@
       <material name="dark_grey" />
     </visual>
     <collision name="link_6_right_jaw_collision_0">
-      <origin xyz="0.008371 -0.029054 2e-05" rpy="-0.000548 0 0" />
+      <origin xyz="0.008611 -0.042911 -6.8e-05" rpy="-0.000548 0 0" />
       <geometry>
-        <box size="0.0168 0.02 0.03" />
+        <box size="0.017 0.067 0.024" />
+      </geometry>
+    </collision>
+    <collision name="link_6_right_jaw_collision_1">
+      <origin xyz="-0.003569 -0.001711 0.010232" rpy="0 0 0" />
+      <geometry>
+        <box size="0.056 0.0224 0.0102" />
       </geometry>
     </collision>
   </link>

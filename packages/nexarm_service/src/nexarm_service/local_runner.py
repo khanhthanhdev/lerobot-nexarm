@@ -49,7 +49,7 @@ def build_train_command(job: Job, store: DatasetStore, output_dir: Path) -> list
         f"--dataset.root={dataset_root}",
         f"--policy.type={request.policy_type}",
         "--policy.push_to_hub=false",
-        "--wandb.enable=false",
+        "--trackio.enable=false",
         f"--output_dir={output_dir}",
         f"--job_name={request.job_name or f'{request.policy_type}_{job.id}'}",
         f"--steps={request.steps}",

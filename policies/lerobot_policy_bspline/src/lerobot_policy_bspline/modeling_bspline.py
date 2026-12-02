@@ -82,6 +82,8 @@ class BsplinePolicy(DiffusionPolicy):
         """Clear the observation and action queues and the spline runtime state."""
         super().reset()
         self._current_tokens: Tensor | None = None
+        if hasattr(self, "diffusion"):
+            self.diffusion.current_tokens = None
         if getattr(self, "runtime", None) is not None:
             self.runtime.reset()
 
@@ -95,7 +97,8 @@ class BsplinePolicy(DiffusionPolicy):
         if tasks is None:
             raise ValueError("`task_condition` is set, but the batch has no `task` instruction text.")
         if isinstance(tasks, str):
-            tasks = [tasks]
+            batch_size = batch[OBS_STATE].shape[0] if OBS_STATE in batch else 1
+            tasks = [tasks] * batch_size
         return tokenize_tasks(list(tasks), self.config.task_hash_buckets, self.config.task_max_tokens)
 
     def _with_tokens(self, batch: dict[str, Tensor]) -> dict[str, Tensor]:

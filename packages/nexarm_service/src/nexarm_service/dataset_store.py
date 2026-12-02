@@ -173,11 +173,20 @@ class DatasetStore:
                 return row
         raise DatasetNotFoundError(f"{repo_id} episode {episode}")
 
+    def _resolve_inside(self, base: Path, relative: str, label: str) -> Path:
+        base_resolved = base.resolve()
+        resolved = (base_resolved / relative).resolve()
+        if base_resolved not in resolved.parents:
+            raise DatasetNotFoundError(label)
+        return resolved
+
     def joints(self, repo_id: str, episode: int) -> JointsData:
         info = self._info(repo_id)
         row = self._episode_row(repo_id, episode)
-        data_file = self.path(repo_id) / info["data_path"].format(
-            chunk_index=row["data/chunk_index"], file_index=row["data/file_index"]
+        data_file = self._resolve_inside(
+            self.path(repo_id),
+            info["data_path"].format(chunk_index=row["data/chunk_index"], file_index=row["data/file_index"]),
+            repo_id,
         )
         table = pds.dataset(data_file).to_table(
             columns=["timestamp", "action", "observation.state"],
@@ -192,6 +201,8 @@ class DatasetStore:
 
     # -- video frames --------------------------------------------------------------------------
     def frame_jpeg(self, repo_id: str, episode: int, camera: str, frame: int, max_width: int = 640) -> bytes:
+        if max_width <= 0:
+            raise ValueError("max_width must be positive")
         info = self._info(repo_id)
         feature = info["features"].get(camera)
         if feature is None or feature["dtype"] != "video":
@@ -199,10 +210,14 @@ class DatasetStore:
         row = self._episode_row(repo_id, episode)
         if not 0 <= frame < row["length"]:
             raise IndexError(f"frame {frame} outside 0..{row['length'] - 1}")
-        video = self.path(repo_id) / info["video_path"].format(
-            video_key=camera,
-            chunk_index=row[f"videos/{camera}/chunk_index"],
-            file_index=row[f"videos/{camera}/file_index"],
+        video = self._resolve_inside(
+            self.path(repo_id),
+            info["video_path"].format(
+                video_key=camera,
+                chunk_index=row[f"videos/{camera}/chunk_index"],
+                file_index=row[f"videos/{camera}/file_index"],
+            ),
+            f"{repo_id} camera {camera}",
         )
         timestamp = row[f"videos/{camera}/from_timestamp"] + frame / info["fps"]
         rgb = self._decode(video, timestamp, info["fps"])

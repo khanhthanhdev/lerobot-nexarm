@@ -289,6 +289,28 @@ def test_reset_holds_the_follower_at_rest_until_the_next_handover(coach):
     assert wait_for(lambda: coach.status()["phase"] == "autonomous" and coach.status()["hold"] is False)
 
 
+def test_reset_ramps_follower_before_holding_and_joins_handover_on_stop(coach):
+    coach.control("hold")
+    assert wait_for(lambda: coach.status()["phase"] == "paused")
+    # FakeDagger holds last_action ([2100..2105]), which is >200 ticks from REST on elbow_flex.
+    # Reset must ramp there in <=40-tick steps rather than jumping in one tick.
+    coach.api.follower.sent.clear()
+    assert coach.control("reset").status_code == 200
+    rest = {f"{n}.pos": float(REST[i]) for i, n in enumerate(JOINT_NAMES)}
+    assert wait_for(lambda: coach.api.follower.sent and coach.api.follower.sent[-1] == rest)
+    sent = coach.api.follower.sent
+    deltas = [
+        max(abs(b[f"{n}.pos"] - a[f"{n}.pos"]) for n in JOINT_NAMES)
+        for a, b in zip(sent, sent[1:], strict=False)
+    ]
+    assert deltas and max(deltas) <= 40
+
+    # Stopping waits for any handover thread to finish before releasing the leader.
+    assert coach.client.delete(f"{API_PREFIX}/sessions/{coach.sid}").json()["state"] == "stopped"
+    worker = coach.app.state.sessions.last()
+    assert worker.state == "stopped"
+
+
 def test_finish_ends_the_loop(coach):
     assert coach.control("finish").status_code == 200
     assert wait_for(lambda: not coach.app.state.sessions._live.worker.alive())

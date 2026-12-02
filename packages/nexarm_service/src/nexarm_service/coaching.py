@@ -62,6 +62,7 @@ class CoachingWorker(RolloutWorker):
         self._discarded = 0
         self._discard_next = False
         self._chain = threading.Lock()
+        self._handover_thread: threading.Thread | None = None
         self._monitor: threading.Thread | None = None
         self._last_published: tuple[Any, ...] = ()
 
@@ -113,6 +114,9 @@ class CoachingWorker(RolloutWorker):
 
     def _before_release(self) -> None:
         self._hold_action = None
+        handover, self._handover_thread = self._handover_thread, None
+        if handover is not None:
+            handover.join(timeout=5.0)
         monitor, self._monitor = self._monitor, None
         if monitor is not None:
             monitor.join(timeout=2.0)
@@ -214,7 +218,9 @@ class CoachingWorker(RolloutWorker):
             finally:
                 self._chain.release()
 
-        threading.Thread(target=run, name="nexarm-coaching-handover", daemon=True).start()
+        thread = threading.Thread(target=run, name="nexarm-coaching-handover", daemon=True)
+        self._handover_thread = thread
+        thread.start()
 
     def _wait_for_phase(self, target: str) -> None:
         deadline = time.monotonic() + HANDOVER_TIMEOUT_S
@@ -224,13 +230,27 @@ class CoachingWorker(RolloutWorker):
             time.sleep(0.02)
 
     def _reset_to_rest(self) -> None:
-        """Hold the follower at its rest pose and bring the leader to the matching pose."""
+        """Ramp the follower smoothly to its rest pose, hold it there, and bring the leader to match."""
         from lerobot.common.control_utils import teleop_smooth_move_to
 
+        if self._shutdown.is_set():
+            return
         rest = self._guard.rest if self._guard is not None else None
         if rest is None:
             raise RuntimeError("no rest pose was captured")
         rest_action = {f"{name}.pos": float(rest[i]) for i, name in enumerate(JOINT_NAMES)}
+        robot = self._ctx.hardware.robot_wrapper.inner
+
+        def hold_step(positions: list[int]) -> None:
+            if self._shutdown.is_set():
+                raise RuntimeError("session stopping during reset")
+            step_action = {f"{name}.pos": float(positions[i]) for i, name in enumerate(JOINT_NAMES)}
+            self._hold_action = step_action
+            robot.send_action(step_action)
+
+        ramp_to(robot.bus.read_positions, hold_step, rest)
+        if self._shutdown.is_set():
+            return
         self._hold_action = rest_action
         teleop_smooth_move_to(self._ctx.hardware.teleop, rest_action)
 

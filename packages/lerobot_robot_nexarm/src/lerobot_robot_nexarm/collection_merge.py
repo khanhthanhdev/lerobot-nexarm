@@ -50,7 +50,7 @@ def hub_root_info(root_repo_id: str) -> dict[str, Any] | None:
             f"Could not read root dataset {root_repo_id} from the Hub ({error}). Connect to the network, "
             "point --merge-root at a local copy of the root, or record without merging (--no-merge)."
         ) from error
-    return json.loads(Path(path).read_text())
+    return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def root_info(root_repo_id: str, root_dir: Path | None = None) -> dict[str, Any] | None:
@@ -59,7 +59,7 @@ def root_info(root_repo_id: str, root_dir: Path | None = None) -> dict[str, Any]
     for candidate in (root, root.with_name(root.name + ".previous")):
         info_path = candidate / INFO_PATH
         if info_path.is_file():
-            return json.loads(info_path.read_text())
+            return json.loads(info_path.read_text(encoding="utf-8"))
     return hub_root_info(root_repo_id)
 
 
@@ -165,7 +165,7 @@ def merge_collection_session(session: LeRobotDataset, root_repo_id: str, root_di
             existing = None
         manifest_path = existing.root / SESSION_MANIFEST if existing is not None else None
         manifest = (
-            json.loads(manifest_path.read_text())
+            json.loads(manifest_path.read_text(encoding="utf-8"))
             if manifest_path is not None and manifest_path.exists()
             else {"sessions": {}}
         )
@@ -212,7 +212,9 @@ def merge_collection_session(session: LeRobotDataset, root_repo_id: str, root_di
                 concatenate_data=False,
             )
             manifest["sessions"][session.repo_id] = session.num_episodes
-            (merged.root / SESSION_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
+            (merged.root / SESSION_MANIFEST).write_text(
+                json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+            )
             card = create_lerobot_dataset_card(
                 tags=["nexarm", "merged"], dataset_info=merged.meta.info, repo_id=root_repo_id
             )

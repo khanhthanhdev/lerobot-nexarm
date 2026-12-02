@@ -195,12 +195,28 @@ def test_failed_exit_keeps_the_error_and_next_job_starts(tmp_path):
 
 def test_extra_args_cannot_override_output_or_inject(tmp_path):
     manager, _ = make_manager(tmp_path)
-    with pytest.raises(ValueError):
-        manager.submit(request(extra_args={"output_dir": "/etc"}))
-    with pytest.raises(ValueError):
-        manager.submit(request(extra_args={"policy.x --evil": "1"}))
+    for bad_args in (
+        {"output_dir": "/etc"},
+        {"config_path": "/tmp/evil.json"},
+        {"dataset.root": "/tmp/other"},
+        {"resume": "true"},
+        {"policy.push_to_hub": "true"},
+        {"policy.x --evil": "1"},
+        {"policy.note": "ok\r--evil"},
+    ):
+        with pytest.raises(ValueError):
+            manager.submit(request(extra_args=bad_args))
     with pytest.raises(ValueError):
         manager.submit(TrainRequest(dataset_repo_id="me/demo", policy_type="act", steps=10, runner="nope"))
+
+
+def test_job_logs_tail_zero_and_negative_bounds(tmp_path):
+    manager, runner = make_manager(tmp_path)
+    job = manager.submit(request())
+    runner.sinks[job.id].line("INFO line 1", parse=False)
+    assert manager.logs(job.id, tail=0) == []
+    with pytest.raises(ValueError):
+        manager.logs(job.id, tail=-1)
 
 
 # -- local runner ---------------------------------------------------------------------------

@@ -1,7 +1,9 @@
 """Manual episode collection with a small terminal dashboard."""
 
+import contextlib
 import importlib.util
 import sys
+import threading
 import time
 from collections.abc import Callable
 
@@ -54,6 +56,14 @@ def show_recording_status(count: int, status: str, location: str = "", mouse_con
     sys.stdout.flush()
 
 
+class _LockedEvents(dict):
+    """Event flag dictionary paired with a lock shared across listener threads and the session loop."""
+
+    def __init__(self, initial: dict[str, bool]) -> None:
+        super().__init__(initial)
+        self.lock = threading.Lock()
+
+
 def init_manual_keyboard_listener(mouse_control: bool = False):
     """Keyboard listener for ``run_manual_session``: returns ``(listener, events)`` like LeRobot's.
 
@@ -63,32 +73,35 @@ def init_manual_keyboard_listener(mouse_control: bool = False):
     With ``mouse_control`` a global mouse listener also drives the same handler (see ``MOUSE_BUTTON_KEYS``);
     stopping the returned listener stops it too. Clicks anywhere on the desktop count while it runs.
     """
-    events = {
-        "exit_early": False,
-        "rerecord_episode": False,
-        "stop_recording": False,
-        "controls_enabled": False,
-    }
+    events = _LockedEvents(
+        {
+            "exit_early": False,
+            "rerecord_episode": False,
+            "stop_recording": False,
+            "controls_enabled": False,
+        }
+    )
     last_press = 0.0
 
     def on_key(name: str) -> None:
         nonlocal last_press
         key = name.lower()
-        if key in ("esc", "q"):
-            events["stop_recording"] = True
+        with events.lock:
+            if key in ("esc", "q"):
+                events["stop_recording"] = True
+                events["exit_early"] = True
+                return
+            if key not in ("enter", "right", "n", "left", "r"):
+                return
+            if key in ("left", "r") and not events.get("allow_rerecord", False):
+                return
+            now = time.monotonic()
+            if not events["controls_enabled"] or now - last_press < KEY_DEBOUNCE_S:
+                return
+            last_press = now
+            if key in ("left", "r"):
+                events["rerecord_episode"] = True
             events["exit_early"] = True
-            return
-        if key not in ("enter", "right", "n", "left", "r"):
-            return
-        if key in ("left", "r") and not events.get("allow_rerecord", False):
-            return
-        now = time.monotonic()
-        if not events["controls_enabled"] or now - last_press < KEY_DEBOUNCE_S:
-            return
-        last_press = now
-        if key in ("left", "r"):
-            events["rerecord_episode"] = True
-        events["exit_early"] = True
 
     if sys.stdin.isatty() and HAS_TERMIOS:
         listener = TerminalKeyListener(on_key)
@@ -97,7 +110,13 @@ def init_manual_keyboard_listener(mouse_control: bool = False):
         controls = "Enter/Right/n: start or stop, Left/r: discard, Esc/q: finish"
         listener = create_key_listener(on_key, controls_help=controls)
     if mouse_control:
-        listener = _with_mouse(listener, on_key)
+        try:
+            listener = _with_mouse(listener, on_key)
+        except Exception:
+            if listener is not None:
+                with contextlib.suppress(Exception):
+                    listener.stop()
+            raise
     return listener, events
 
 
@@ -140,26 +159,32 @@ def run_manual_session(
     ``run_phase(dataset_or_none)`` runs the ordinary teleoperation loop indefinitely.
     The initial wait holds the arms still until the first start key.
     """
+    lock = getattr(events, "lock", contextlib.nullcontext())
 
     def phase(status, *, allow_rerecord=False):
-        events["controls_enabled"] = False
-        events["exit_early"] = False
-        events["rerecord_episode"] = False
-        events["allow_rerecord"] = allow_rerecord
+        with lock:
+            events["controls_enabled"] = False
+            events["exit_early"] = False
+            events["rerecord_episode"] = False
+            events["allow_rerecord"] = allow_rerecord
         show(dataset.num_episodes, status, str(dataset.root))
-        events["controls_enabled"] = True
+        with lock:
+            events["controls_enabled"] = True
 
     phase("READY — press Enter / → to start")
     while not events["exit_early"] and not events["stop_recording"]:
         time.sleep(0.02)
-    events["exit_early"] = False
+    with lock:
+        events["exit_early"] = False
     recorded = 0
     while recorded < num_episodes and not events["stop_recording"]:
         phase("COLLECTING...", allow_rerecord=True)
         run_phase(dataset)
-        events["controls_enabled"] = False
+        with lock:
+            events["controls_enabled"] = False
+            rerecord = events["rerecord_episode"]
         # Ctrl+C propagates to the recorder's cleanup. Esc saves a nonempty current episode.
-        if events["rerecord_episode"] or not dataset.has_pending_frames():
+        if rerecord or not dataset.has_pending_frames():
             dataset.clear_episode_buffer()
         else:
             show(dataset.num_episodes, "SAVING...", str(dataset.root))
@@ -169,4 +194,5 @@ def run_manual_session(
             break
         phase("RESET THE ENVIRONMENT — Enter / → when ready")
         run_phase(None)
-    events["controls_enabled"] = False
+    with lock:
+        events["controls_enabled"] = False

@@ -15,5 +15,5 @@ log_freq: 100
 # This example has no simulation environment, so environment evaluation is disabled.
 env_eval_freq: 0
 
-wandb:
+trackio:
   enable: false

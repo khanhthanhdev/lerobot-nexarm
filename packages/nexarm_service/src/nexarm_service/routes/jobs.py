@@ -7,7 +7,7 @@
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
@@ -60,7 +60,12 @@ def cancel_job(job_id: str, request: Request) -> Job:
 
 
 @router.get("/jobs/{job_id}/logs", tags=["jobs"])
-def job_logs(job_id: str, request: Request, tail: int = 200, offset: int | None = None) -> list[str]:
+def job_logs(
+    job_id: str,
+    request: Request,
+    tail: int = Query(200, ge=0),
+    offset: int | None = Query(None, ge=0),
+) -> list[str]:
     try:
         return request.app.state.jobs.logs(job_id, tail, offset)
     except KeyError as exc:

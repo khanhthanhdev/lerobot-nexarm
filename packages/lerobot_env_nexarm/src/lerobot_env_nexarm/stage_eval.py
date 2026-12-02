@@ -33,6 +33,18 @@ def read_stage_log(prefix: Path, n_episodes: int) -> list[dict[str, bool]]:
     return [record["stages"] for record in records[:n_episodes]]
 
 
+def _attach_stage_log(vec_env: Any, prefix: Path) -> None:
+    """Attach stage logging to every sub-env of a LeRobot LocalVectorEnv or Gymnasium VectorEnv."""
+    if hasattr(vec_env, "_envs") and not getattr(vec_env, "use_async_envs", False):
+        if hasattr(vec_env, "_build"):
+            vec_env._build()
+        for sub_env in vec_env._envs:
+            sub_env.unwrapped.log_stages_to(str(prefix))
+        return
+    # Fallback for plain Gymnasium SyncVectorEnv / AsyncVectorEnv.
+    vec_env.call("log_stages_to", str(prefix))
+
+
 def eval_policy_all_with_stages(eval_policy_all: Callable[..., dict], envs: dict, **kwargs: Any) -> dict:
     """Run LeRobot's ``eval_policy_all`` and add the stage rates of every task, group and the overall run."""
     with tempfile.TemporaryDirectory(prefix="nexarm-stages-") as log_dir:
@@ -40,8 +52,7 @@ def eval_policy_all_with_stages(eval_policy_all: Callable[..., dict], envs: dict
         for group, tasks in envs.items():
             for task_id, vec_env in tasks.items():
                 prefixes[group, task_id] = Path(log_dir) / f"{group}-{task_id}"
-                # VectorEnv.call reaches each sub-env, also in AsyncVectorEnv worker processes.
-                vec_env.call("log_stages_to", str(prefixes[group, task_id]))
+                _attach_stage_log(vec_env, prefixes[group, task_id])
         # eval_policy_all closes each env after its task, which writes any unfinished episode.
         info = eval_policy_all(envs=envs, **kwargs)
         stages = {key: read_stage_log(prefix, kwargs["n_episodes"]) for key, prefix in prefixes.items()}

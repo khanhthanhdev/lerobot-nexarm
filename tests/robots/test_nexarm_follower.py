@@ -296,3 +296,73 @@ def test_idle_torque_protection(follower) -> None:
     robot.send_action(action)
     assert not robot._is_idle_relaxed
     bus.set_torque.assert_called_with(True)
+
+
+def test_disconnect_sanitizes_corrupt_read_before_holding(follower) -> None:
+    robot, bus = follower
+    safe = [1500, 1600, 1700, 1800, 1900, 2000]
+    bus.read_positions.return_value = safe
+    connect(robot)
+    bus.reset_mock()
+
+    bus.read_positions.return_value = [0, 4095, 1701, 1801, 1901, 2001]
+    robot.disconnect()
+
+    bus.write_positions.assert_called_once_with([1500, 1600, 1701, 1801, 1901, 2001])
+
+
+def test_configure_failure_at_connect_disables_torque_and_releases_resources(tmp_path) -> None:
+    bus = make_bus()
+    cam = MagicMock(name="front", is_connected=False)
+    cam.connect.side_effect = lambda: setattr(cam, "is_connected", True)
+    bus.read_positions.side_effect = TimeoutError("no reply")
+    with (
+        patch("lerobot_robot_nexarm.nexarm_follower.nexarm_follower.NexArmMotorsBus", return_value=bus),
+        patch(
+            "lerobot_robot_nexarm.nexarm_follower.nexarm_follower.make_cameras_from_configs",
+            return_value={"front": cam},
+        ),
+        patch("lerobot_robot_nexarm.nexarm_follower.nexarm_follower.time.sleep"),
+    ):
+        robot = NexArmFollower(NexArmFollowerConfig(port="/dev/null", id="test", calibration_dir=tmp_path))
+        with pytest.raises(TimeoutError, match="no reply"):
+            connect(robot)
+
+    cam.disconnect.assert_called_once()
+    bus.set_torque.assert_any_call(False)
+    bus.exit_lerobot_mode.assert_called_once()
+    bus.disconnect.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "bad_kwargs",
+    [
+        {"max_relative_target": -10.0},
+        {"max_relative_target": float("nan")},
+        {"max_relative_target": {"shoulder_pan": 0.0}},
+        {"joint_limits": {"shoulder_pan": (float("nan"), 2000.0)}},
+        {"max_requested_jump": -1.0},
+        {"max_tracking_error": float("inf")},
+        {"jump_steps": 0},
+        {"stall_steps": 0},
+        {"idle_timeout_s": -1.0},
+    ],
+)
+def test_invalid_safety_config_raises(bad_kwargs) -> None:
+    with pytest.raises(ValueError):
+        NexArmFollowerConfig(port="/dev/null", **bad_kwargs)
+
+
+def test_idle_wakeup_torque_failure_surfaces(follower) -> None:
+    robot, bus = follower
+    robot.config.idle_timeout_s = 0.5
+    connect(robot)
+    robot._last_action_time = robot._last_action_time - 1.0
+    robot.get_observation()
+    assert robot._is_idle_relaxed
+
+    bus.set_torque.side_effect = OSError("serial write failed")
+    bus.write_positions.reset_mock()
+    with pytest.raises(OSError, match="serial write failed"):
+        robot.send_action(action_of([2048] * 6))
+    bus.write_positions.assert_not_called()
