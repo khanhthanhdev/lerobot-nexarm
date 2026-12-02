@@ -17,6 +17,7 @@ dependencies = [
 
 [project.scripts]
 lerobot-nexarm-rollout = "lerobot_robot_nexarm.rerun_recording:rollout_main"
+lerobot-nexarm-gravcomp = "lerobot_robot_nexarm.gravity_compensation:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

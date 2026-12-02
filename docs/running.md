@@ -119,6 +119,19 @@ uv run python examples/nexarm/teleoperate.py --leader-port /dev/ttyUSB0 --follow
 
 Move the leader by hand; the follower must track all six joints. `Ctrl+C` stops. Add `--rerun-save-path outputs/rerun/teleop.rrd` to save a replayable recording. Keyboard Cartesian control without a leader: `uv run python examples/nexarm/teleoperate_cartesian.py --robot real --follower-port /dev/ttyUSB1`. Details: [Hardware quickstart](getting-started/hardware.md#leader-follower-teleoperation).
 
+### Gravity compensation (move the follower by hand)
+
+The follower's arm joints switch to open-loop PWM mode and push against the gravity torque of the MuJoCo model, so you can move the arm by hand and it stays where you leave it. Gear friction makes it feel lighter, not weightless. This needs follower firmware 1.0.3 or newer ([`firmware/README.md`](../firmware/README.md)). Measure each joint once, in a pose where it carries load, then run with a low scale first. Every exit, fault and `Ctrl+C` leaves the arm holding in position mode. Keep a hand on the power switch, because a killed process leaves the servos at their last PWM.
+
+```bash
+uv run lerobot-nexarm-gravcomp probe --port /dev/ttyUSB1                        # read-only: angles, model torque
+uv run lerobot-nexarm-gravcomp identify --port /dev/ttyUSB1 --joint elbow_flex   # PWM sign, gain, friction; each joint
+uv run lerobot-nexarm-gravcomp run --port /dev/ttyUSB1 --joints elbow_flex --scale 0.5   # one joint first
+uv run lerobot-nexarm-gravcomp run --port /dev/ttyUSB1 --scale 0.8
+```
+
+`identify` saves the gains to `~/.cache/huggingface/lerobot/calibration/robots/nexarm_follower/gravity_compensation.json`. `run` refuses joints that have not been identified. Raise `friction_pwm` in that file until a joint glides without drifting.
+
 ## 6. Collect data
 
 ### Stack-bowls rig (Linux)

@@ -60,7 +60,10 @@ them.
 - **Follower:** entering LeRobot mode (CMD 68) turns off ESP-NOW sync and the
   radio, and drops BLE commands, so the leader's ESP-NOW broadcast can no longer
   override the PC's CMD 97 writes. CMD 68 with 0 leaves bridge mode without a
-  reboot. Firmware version 1.0.2.
+  reboot. In bridge mode, frames addressed to a servo (ID 1-6, or 0xFE for
+  all) go to the servo bus unchanged, as they do in normal mode, so gravity
+  compensation can write the servo mode and PWM registers (servo replies are
+  not relayed). Firmware version 1.0.3.
 - **Leader:** the USB parser keeps its state between reads, so commands split
   across two reads are no longer dropped; replies carry a checksum over their
   data; the `[POS]`/`[WARN]` debug text is off in LeRobot mode.

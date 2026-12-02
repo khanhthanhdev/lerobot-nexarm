@@ -40,6 +40,7 @@ from lerobot_robot_nexarm.motors.mujoco_mapping import (
     JointMapping,
     joint_position_to_raw,
     raw_to_joint_position,
+    reachable_raw_range,
 )
 from lerobot_robot_nexarm.motors.nexarm import JOINT_NAMES
 
@@ -129,6 +130,12 @@ class NexArmKinematicsDynamics:
         jid = self._joint_ids[feature_name]
         return joint_position_to_raw(
             feature_name, control_position, self.model.jnt_range[jid], self.joint_mapping
+        )
+
+    def raw_range(self, feature_name: str) -> tuple[float, float]:
+        """Raw servo interval that maps inside the model's joint range (ascending)."""
+        return reachable_raw_range(
+            feature_name, self.model.jnt_range[self._joint_ids[feature_name]], self.joint_mapping
         )
 
     def _set_qpos(self, joint_positions: Mapping[str, float] | npt.ArrayLike) -> None:

@@ -120,6 +120,15 @@ void bridge_usb_callback(PacketTypeDef* pkt) {
     while (servo_uart_busy) { delayMicroseconds(100); }
     servo_uart_busy = true;
 
+    /* Frames addressed to a servo (ID 1-6) or to all servos (0xFE) go to the servo bus unchanged, as in normal
+     * mode (func_ctrl_callback). The PC's gravity compensation uses them to write the servo mode and PWM
+     * registers, which the AT32's CMD 96/97/98 cannot reach. Servo replies are not relayed back. */
+    if ((pkt->elements.id >= 1 && pkt->elements.id <= 6) || pkt->elements.id == 0xFE) {
+        servo.tx_frame_write(pkt->elements.id, cmd, args, data_len);
+        servo_uart_busy = false;
+        return;
+    }
+
     switch (cmd) {
         case 96: {
             len = at32_protocol.tx_packet_complete(0xFF, 96, nullptr, 0);

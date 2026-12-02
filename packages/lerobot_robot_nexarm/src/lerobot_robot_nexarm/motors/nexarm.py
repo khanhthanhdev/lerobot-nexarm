@@ -35,7 +35,7 @@ import math
 import struct
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import serial
 
@@ -43,6 +43,9 @@ logger = logging.getLogger(__name__)
 
 SYSTEM_ID = 0xFF
 
+CMD_FIRMWARE_VERSION = (
+    1  # normal mode only: follower replies [esp32 major, minor, patch, at32 major, minor, patch]
+)
 CMD_LEROBOT_MODE = 68
 CMD_READ_POS = 96
 CMD_WRITE_POS = 97
@@ -52,10 +55,22 @@ CMD_SET_TORQUE_ALL = 61  # normal mode only: the ESP32 broadcasts a torque-enabl
 
 # HX-30HM register layout (used by reg_write path, cmd=3)
 SERVO_CMD_WRITE = 3
+SERVO_CMD_SYNC_WRITE = 131
+SERVO_BROADCAST_ID = 0xFE
+REG_MODE = 33  # 0 position, 2 open-loop PWM (1 byte)
 REG_TORQUE_ENABLE = 40
 REG_ACC = 41  # acceleration (1 byte)
 REG_GOAL_POS = 42  # goal position (2 bytes LE)
+REG_PWM = 44  # open-loop duty, sign-magnitude (2 bytes LE)
 REG_GOAL_SPEED = 46  # goal speed    (2 bytes LE)
+REG_TORQUE_LIMIT = 48  # output cap, 0..1000 (2 bytes LE)
+
+SERVO_MODE_POSITION = 0
+SERVO_MODE_OPEN_LOOP = 2
+PWM_MAX = 1000
+# Direction bit of the PWM register, as on the Feetech STS servos whose register map the HX series shares.
+# Not confirmed on HX servos: `lerobot-nexarm-gravcomp identify` stops when the two ramp directions disagree.
+PWM_SIGN_BIT = 10
 
 JOINT_COUNT = 6
 JOINT_NAMES = (
@@ -129,6 +144,12 @@ def parse_frame(data: bytes) -> tuple[int, int, bytes] | None:
     if checksum_byte != expected_full and checksum_byte != expected_short:
         return None
     return (device_id, cmd, bytes(args))
+
+
+def encode_pwm(pwm: float) -> int:
+    """Encode a signed duty (-1000..1000, clipped) as the servo's sign-magnitude PWM register value."""
+    magnitude = min(abs(int(round(pwm))), PWM_MAX)
+    return magnitude | (1 << PWM_SIGN_BIT) if pwm < 0 and magnitude else magnitude
 
 
 def map_leader_to_follower(leader_pos: Sequence[int | float]) -> list[int]:
@@ -318,6 +339,51 @@ class NexArmMotorsBus:
             frame = build_frame(servo_id, SERVO_CMD_WRITE, bytes([REG_TORQUE_ENABLE, 0]))
             self._send(frame, expect_reply=False)
             time.sleep(gap_s)
+
+    def sync_write_servo_register(self, address: int, width: int, values: Mapping[int, int]) -> None:
+        """Write one register of several servos (servo ID -> value) in a single raw sync-write, no reply.
+
+        The frame goes to the servo bus itself, not to the board, so on the follower it needs firmware 1.0.3+
+        (bridge mode forwards servo frames). Values are unsigned little-endian of ``width`` bytes.
+        """
+        args = bytearray([address, width])
+        for servo_id, value in values.items():
+            args.append(servo_id)
+            args += int(value).to_bytes(width, "little")
+        self._send(build_frame(SERVO_BROADCAST_ID, SERVO_CMD_SYNC_WRITE, bytes(args)), expect_reply=False)
+
+    def write_servo_modes(self, mode: int, servo_ids: Sequence[int]) -> None:
+        """Switch servos between position mode (0) and open-loop PWM mode (2)."""
+        self.sync_write_servo_register(REG_MODE, 1, dict.fromkeys(servo_ids, mode))
+
+    def write_pwm(self, pwm: Mapping[int, float]) -> None:
+        """Set the open-loop duty (-1000..1000) of servos in PWM mode."""
+        self.sync_write_servo_register(REG_PWM, 2, {i: encode_pwm(p) for i, p in pwm.items()})
+
+    def write_goal_positions(self, positions: Mapping[int, int]) -> None:
+        """Write only the goal position register of servos (CMD 97 also rewrites acceleration and speed)."""
+        values = {i: max(POSITION_MIN, min(POSITION_MAX, int(p))) for i, p in positions.items()}
+        self.sync_write_servo_register(REG_GOAL_POS, 2, values)
+
+    def write_torque_limits(self, limits: Mapping[int, float]) -> None:
+        """Cap each servo's output (0..1000); the cap returns to the servo's stored maximum at power-up."""
+        values = {i: max(0, min(PWM_MAX, int(v))) for i, v in limits.items()}
+        self.sync_write_servo_register(REG_TORQUE_LIMIT, 2, values)
+
+    def read_firmware_version(self, timeout: float = 2.0) -> tuple[int, int, int] | None:
+        """The follower ESP32's firmware version (CMD 1), or None without a reply. Normal mode only.
+
+        The ESP32 asks the AT32 for its version before it replies, which can take over a second.
+        """
+        result = self._send(
+            build_frame(SYSTEM_ID, CMD_FIRMWARE_VERSION),
+            reply_timeout=timeout,
+            expected_cmd=CMD_FIRMWARE_VERSION,
+        )
+        if result is None or len(result[1]) < 3:
+            return None
+        major, minor, patch = result[1][:3]
+        return (major, minor, patch)
 
     def enter_lerobot_mode(self) -> None:
         """Enter LeRobot mode (CMD 68): the follower bridges USB to the AT32, the leader stops its debug text."""

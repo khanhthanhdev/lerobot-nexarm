@@ -31,6 +31,7 @@ from lerobot_robot_nexarm.motors.nexarm import (  # noqa: E402
     SYSTEM_ID,
     NexArmMotorsBus,
     build_frame,
+    encode_pwm,
     map_leader_to_follower,
     parse_frame,
 )
@@ -195,6 +196,18 @@ def test_torque_release_frames_match_the_vendor_desktop_app() -> None:
     assert frames[4] == bytes.fromhex("FF FF 04 04 03 28 00 CC")
     assert [f[2] for f in frames[1:]] == [1, 2, 3, 4, 5, 6]
     assert all(c.kwargs == {"expect_reply": False} for c in send.call_args_list)
+
+
+def test_write_pwm_is_one_raw_sync_write_with_sign_magnitude_duty() -> None:
+    """Servo frame (ID 0xFE, sync-write 131) at register 44: -300 is 300 with direction bit 10 set (0x052C)."""
+    bus = NexArmMotorsBus("/dev/null")
+    with patch.object(bus, "_send") as send:
+        bus.write_pwm({3: -300, 4: 120})
+
+    assert send.call_args.args[0] == bytes.fromhex("FF FF FE 0A 83 2C 02 03 2C 05 04 78 00 96")
+    assert send.call_args.kwargs == {"expect_reply": False}
+    assert encode_pwm(-5000) == 1000 | 1024
+    assert encode_pwm(-0.4) == 0
 
 
 def test_write_motion_params_clamps_and_encodes() -> None:
