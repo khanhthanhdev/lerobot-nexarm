@@ -69,8 +69,10 @@ COPY --chown=user_lerobot:user_lerobot packages/lerobot_env_nexarm/pyproject.tom
 COPY --chown=user_lerobot:user_lerobot packages/lerobot_robot_nexarm/pyproject.toml ./packages/lerobot_robot_nexarm/
 COPY --chown=user_lerobot:user_lerobot packages/lerobot_teleoperator_nexarm/pyproject.toml ./packages/lerobot_teleoperator_nexarm/
 COPY --chown=user_lerobot:user_lerobot packages/nexarm_service/pyproject.toml ./packages/nexarm_service/
+COPY --chown=user_lerobot:user_lerobot policies/lerobot_policy_act_mask/pyproject.toml ./policies/lerobot_policy_act_mask/
 COPY --chown=user_lerobot:user_lerobot policies/lerobot_policy_bspline/pyproject.toml ./policies/lerobot_policy_bspline/
 COPY --chown=user_lerobot:user_lerobot policies/lerobot_policy_dem/pyproject.toml ./policies/lerobot_policy_dem/
+COPY --chown=user_lerobot:user_lerobot policies/lerobot_policy_rtpolicy/pyproject.toml ./policies/lerobot_policy_rtpolicy/
 COPY --chown=user_lerobot:user_lerobot policies/lerobot_policy_turbovla/pyproject.toml ./policies/lerobot_policy_turbovla/
 RUN uv sync --locked --extra all --no-install-workspace --no-cache
 
