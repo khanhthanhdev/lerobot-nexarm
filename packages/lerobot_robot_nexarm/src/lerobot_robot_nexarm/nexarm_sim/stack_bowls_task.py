@@ -146,8 +146,8 @@ class NexArmStackBowlsTask:
         self.held_rel_pos: np.ndarray | None = None
         self.held_rel_mat: np.ndarray | None = None
         self.target_bowl: str | None = None
-        # A released bowl whose jaw contacts stay off until the jaws have opened clear of it.
-        self._jaws_clearing: str | None = None
+        # Released bowls whose jaw contacts stay off until the jaws have opened clear of them.
+        self._jaws_clearing: set[str] = set()
         self.backend.step_callback = self._on_physics_step
 
         self.current_order: tuple[str, str, str] = PERMUTATIONS[0]
@@ -239,7 +239,7 @@ class NexArmStackBowlsTask:
         self.held_bowl = None
         self.held_rel_pos = None
         self.held_rel_mat = None
-        self._jaws_clearing = None
+        self._jaws_clearing = set()
         self.target_bowl = None
         self._rest_z = {color: float(self.bowl_position(color)[2]) for color in COLORS}
         self._stages = dict.fromkeys(STAGES, False)
@@ -284,11 +284,12 @@ class NexArmStackBowlsTask:
                     self.held_rel_mat = site_mat.T @ bowl_mat
                     # The assist stands in for the grip. Pinned to the gripper, the bowl would turn any jaw overlap
                     # with its shell into a constant force that holds the arm off its target.
+                    self._jaws_clearing.discard(self.held_bowl)
                     self._set_jaw_contacts(self.held_bowl, enabled=False)
         elif gripper_ctrl < self.assist_release_pos and self.held_bowl is not None:  # commanded towards open
             # The jaws still overlap the carried bowl's wall, and the servo gripper takes a few frames to
             # open; restoring the contacts now would kick the bowl, so wait until the jaws have opened.
-            self._jaws_clearing = self.held_bowl
+            self._jaws_clearing.add(self.held_bowl)
             self.held_bowl = None
             self.held_rel_pos = None
             self.held_rel_mat = None
@@ -306,9 +307,10 @@ class NexArmStackBowlsTask:
                     self.backend.data.qpos[qadr + 3 : qadr + 7], (site_mat @ self.held_rel_mat).flatten()
                 )
             self.backend.data.qvel[dofadr : dofadr + 6] = 0
-        if self._jaws_clearing is not None and self._measured_gripper_position() < self.assist_release_pos:
-            self._set_jaw_contacts(self._jaws_clearing, enabled=True)
-            self._jaws_clearing = None
+        if self._jaws_clearing and self._measured_gripper_position() < self.assist_release_pos:
+            for color in self._jaws_clearing:
+                self._set_jaw_contacts(color, enabled=True)
+            self._jaws_clearing.clear()
 
     def _measured_gripper_position(self) -> float:
         """Raw gripper position of the jaws themselves (not the command or the setpoint)."""

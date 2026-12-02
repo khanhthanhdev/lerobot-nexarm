@@ -178,8 +178,26 @@ def test_body_frame_base_velocity_when_mobile() -> None:
         x_delta = robot.backend.data.qpos[robot.backend._qpos_address("base_x")] - x_before
         y_delta = robot.backend.data.qpos[robot.backend._qpos_address("base_y")] - y_before
         assert abs(y_delta) > abs(x_delta)
-        assert y_delta > 0
+        assert y_delta == pytest.approx(0.3 / robot.backend.fps, abs=1e-6)
         assert robot.backend.joint_state()["x.vel"] == pytest.approx(0.3)
+    finally:
+        robot.disconnect()
+
+
+def test_mobile_settle_steps_do_not_count_toward_episode_timeout() -> None:
+    robot = MobileBiNexArmSim(
+        MobileBiNexArmSimConfig(
+            id="settle",
+            model_path=MODEL,
+            settle_steps=50,
+            episode_time_s=0.05,
+            camera_names=(),
+        )
+    )
+    robot.connect()
+    try:
+        assert robot.backend.data.time > robot.backend.episode_time_s
+        assert not robot.task_status().terminated
     finally:
         robot.disconnect()
 

@@ -317,11 +317,13 @@ def test_nexarm_stack_bowls_env_shifts_the_bottom_bowl_once():
     start = task.bowl_position(bottom)[:2]
     # Lifting the middle bowl is the trigger; latch the stage instead of running a policy.
     task._stages["picked_middle"] = True
-    _, _, _, _, info = env.step(hold)
+    obs, _, _, _, info = env.step(hold)
     assert info["bowl_shifted"]
     moved = task.bowl_position(bottom)[:2]
     assert np.linalg.norm(moved - start) == pytest.approx(0.03, abs=0.005)
     assert np.linalg.norm(moved - task.bowl_position(top)[:2]) >= MIN_BOWL_SEPARATION_M - 0.005
+    # Observation on the shift step already reflects the moved bottom bowl.
+    np.testing.assert_allclose(obs["environment_state"][:2], moved, atol=1e-6)
     for _ in range(3):
         env.step(hold)
     assert np.linalg.norm(task.bowl_position(bottom)[:2] - moved) < 0.005
@@ -331,6 +333,24 @@ def test_nexarm_stack_bowls_env_shifts_the_bottom_bowl_once():
     assert "bowl_shift_m" not in NexArmEnv(task="NexArmStackBowls-v0").gym_kwargs
     with pytest.raises(ValueError, match="bowl_shift_m"):
         NexArmEnv(bowl_shift_m=0.03)
+
+
+def test_invalid_control_mode_or_obs_type_does_not_leak_backend(monkeypatch):
+    from lerobot_robot_nexarm.nexarm_sim.mujoco_backend import NexArmMujocoBackend
+
+    created = []
+    orig_init = NexArmMujocoBackend.__init__
+
+    def tracked_init(self, *args, **kwargs):
+        created.append(self)
+        return orig_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(NexArmMujocoBackend, "__init__", tracked_init)
+    with pytest.raises(ValueError, match="control_mode"):
+        gym.make("NexArmPickPlace-v0", control_mode="bad")
+    with pytest.raises(ValueError, match="obs_type"):
+        gym.make("NexArmPickPlace-v0", obs_type="bad")
+    assert created == []
 
 
 def test_nexarm_stack_bowls_env_rewards_a_released_stack():

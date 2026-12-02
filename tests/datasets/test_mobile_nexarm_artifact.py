@@ -74,6 +74,24 @@ def test_writer_rejects_timestamp_drift_and_non_finite_values(tmp_path: Path) ->
         writer.add_frame(timestamp=1 / 30, state=bad, action=contract.home_action, cameras={"front": frame})
 
 
+def test_writer_does_not_mutate_first_camera_buffer_when_second_camera_fails(tmp_path: Path) -> None:
+    contract = load_contract()
+    writer = EpisodeArtifactWriter(
+        tmp_path / "atomic", EpisodeMetadata(task="task", seed=1, backend="mujoco")
+    )
+    valid = np.zeros((12, 16, 3), dtype=np.uint8)
+    invalid = np.zeros((12, 16, 4), dtype=np.uint8)
+    with pytest.raises(ValueError, match="uint8"):
+        writer.add_frame(
+            timestamp=0.0,
+            state=contract.home_action,
+            action=contract.home_action,
+            cameras={"front": valid, "left_wrist": invalid},
+        )
+    assert writer._frames == {}
+    assert writer._timestamps == []
+
+
 def test_bridge_reloads_as_lerobot_dataset_v3(tmp_path: Path) -> None:
     episode = _artifact(tmp_path / "episode")
     dataset = write_artifacts_to_lerobot(

@@ -175,14 +175,38 @@ def test_released_bowl_regains_jaw_contacts_only_after_the_jaws_open(task):
     data.qpos[gripper_qpos] = backend.raw_to_control("gripper", GRIPPER_OPEN_POS)
     task._on_physics_step()
     assert np.all(model.geom_contype[jaw_geoms] == task._jaw_only_contype["red"])
-    assert task._jaws_clearing is None
+    assert task._jaws_clearing == set()
+
+
+def test_releasing_two_bowls_before_jaws_open_restores_both(task):
+    backend = task.backend
+    model, data = backend.model, backend.data
+    gripper_qpos = model.jnt_qposadr[backend._joint_ids["gripper"]]
+
+    task.held_bowl = "red"
+    task._set_jaw_contacts("red", enabled=False)
+    data.qpos[gripper_qpos] = backend.raw_to_control("gripper", GRIPPER_CLOSED_POS)
+    _command_gripper(backend, GRIPPER_OPEN_POS)
+    task._on_physics_step()
+
+    task.held_bowl = "blue"
+    task._set_jaw_contacts("blue", enabled=False)
+    _command_gripper(backend, GRIPPER_OPEN_POS)
+    task._on_physics_step()
+    assert task._jaws_clearing == {"red", "blue"}
+
+    data.qpos[gripper_qpos] = backend.raw_to_control("gripper", GRIPPER_OPEN_POS)
+    task._on_physics_step()
+    assert task._jaws_clearing == set()
+    for color in ("red", "blue"):
+        assert np.all(model.geom_contype[task._jaw_only_geom_ids[color]] == task._jaw_only_contype[color])
 
 
 def test_reset_restores_contacts_of_a_bowl_still_clearing(task):
-    task._jaws_clearing = "red"
+    task._jaws_clearing = {"red"}
     task._set_jaw_contacts("red", enabled=False)
     task.reset(seed=3, settle_steps=0)
-    assert task._jaws_clearing is None
+    assert task._jaws_clearing == set()
     assert np.all(
         task.backend.model.geom_contype[task._jaw_only_geom_ids["red"]] == task._jaw_only_contype["red"]
     )

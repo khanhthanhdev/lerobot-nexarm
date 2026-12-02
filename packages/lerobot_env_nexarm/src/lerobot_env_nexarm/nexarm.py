@@ -110,6 +110,10 @@ class _NexArmMujocoEnv(gym.Env):
         max_accel_ticks_s2: Sequence[float | None] | None = SERVO_MAX_ACCEL_TICKS_S2,
     ) -> None:
         super().__init__()
+        if control_mode not in ("raw", "normalized"):
+            raise ValueError(f"Unsupported control_mode: '{control_mode}'. Expected 'raw' or 'normalized'.")
+        if obs_type not in ("pixels_agent_pos", "pixels", "state"):
+            raise ValueError(f"Unsupported obs_type: {obs_type}")
         self.obs_type = obs_type
         self.render_mode = render_mode
         self.fps = fps
@@ -384,6 +388,10 @@ class _NexArmMujocoEnv(gym.Env):
                 log.write(json.dumps(self._stage_episode) + "\n")
         self._stage_episode = None
 
+    def _after_physics_step(self, status: Any) -> Any:
+        """Hook called after physics and task observation, before rendering obs and reward."""
+        return status
+
     def step(
         self,
         action: np.ndarray,
@@ -392,7 +400,7 @@ class _NexArmMujocoEnv(gym.Env):
         raw_action = self._action_to_raw(action)
         # Step through the backend so calibrated action latency applies, then evaluate the task.
         self.backend.step(raw_action)
-        status = self.sim_task.observe()
+        status = self._after_physics_step(self.sim_task.observe())
 
         obs = self._get_obs()
         reward = self._compute_reward(status)
@@ -581,12 +589,18 @@ class NexArmStackBowlsEnv(_NexArmMujocoEnv):
         self._shift_rng = np.random.default_rng([seed, 2])
         return super()._reset_task(seed)
 
-    def step(self, action: np.ndarray) -> tuple[dict[str, np.ndarray], float, bool, bool, dict[str, Any]]:
-        obs, reward, terminated, truncated, info = super().step(action)
-        if self.bowl_shift_m > 0 and not self._shift_done and info["stage/picked_middle"]:
+    def _after_physics_step(self, status: NexArmStackBowlsStatus) -> NexArmStackBowlsStatus:
+        if self.bowl_shift_m > 0 and not self._shift_done and status.stages.get("picked_middle", False):
+            pre = self._potential()
             self._shift_bottom_bowl()
-        info["bowl_shifted"] = self._bowl_shifted
-        return obs, reward, terminated, truncated, info
+            if self._bowl_shifted:
+                post = self._potential()
+                if self._last_potential is not None:
+                    self._last_potential = {
+                        name: self._last_potential[name] + (post[name] - pre[name]) for name in post
+                    }
+                status = self.sim_task.observe()
+        return status
 
     def _shift_bottom_bowl(self) -> None:
         bottom, _, top = self.sim_task.current_order
@@ -670,6 +684,7 @@ class NexArmStackBowlsEnv(_NexArmMujocoEnv):
             "is_success": status.success,
             "reason": status.reason,
             "task": get_task_instruction(*status.order),
+            "bowl_shifted": self._bowl_shifted,
             # Each stage latches once reached, so its value at episode end says how far the episode got.
             **{f"stage/{stage}": status.stages.get(stage, False) for stage in STAGES},
             "failed_stage": status.failed_stage or "",
