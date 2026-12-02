@@ -112,14 +112,22 @@ def test_config_defaults():
 
 
 def test_processors_z_score_state_and_action():
+    config = make_config(env_state_as_proprio=True)
+    config.input_features[OBS_ENV_STATE] = PolicyFeature(type=FeatureType.ENV, shape=(2,))
     stats = {
         OBS_STATE: {"mean": torch.full((6,), 2048.0), "std": torch.full((6,), 100.0)},
+        OBS_ENV_STATE: {"mean": torch.full((2,), 10.0), "std": torch.full((2,), 2.0)},
         ACTION: {"mean": torch.full((6,), 2048.0), "std": torch.full((6,), 100.0)},
     }
-    preprocessor, postprocessor = make_pre_post_processors(make_config(), dataset_stats=stats)
-    observation = {OBS_STATE: torch.full((6,), 2148.0), "observation.images.front": torch.rand(3, 48, 64)}
+    preprocessor, postprocessor = make_pre_post_processors(config, dataset_stats=stats)
+    observation = {
+        OBS_STATE: torch.full((6,), 2148.0),
+        OBS_ENV_STATE: torch.full((2,), 12.0),
+        "observation.images.front": torch.rand(3, 48, 64),
+    }
     processed = preprocessor(observation)
     assert torch.allclose(processed[OBS_STATE], torch.ones(1, 6))
+    assert torch.allclose(processed[OBS_ENV_STATE], torch.ones(1, 2))
     assert processed["observation.images.front"].shape == (1, 3, 48, 64)  # resized inside the policy
     assert torch.allclose(postprocessor(torch.zeros(1, 6)), torch.full((1, 6), 2048.0))
 

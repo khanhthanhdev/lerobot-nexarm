@@ -73,7 +73,8 @@ class DEMPolicy(PreTrainedPolicy):
         super().__init__(config)
         config.validate_features()
         self.config: DEMConfig = config
-        load_weights = _LOAD_BACKBONE_WEIGHTS.get()
+        # make_policy builds a policy it is about to load (resuming) with `pretrained_path` set.
+        load_weights = _LOAD_BACKBONE_WEIGHTS.get() and config.pretrained_path is None
         self.model = DEM(make_model_config(config, load_backbone_weights=load_weights))
         if not load_weights and config.language_backend == "neobert":
             self.model.language.tokenizer = load_tokenizer(config.language_model)

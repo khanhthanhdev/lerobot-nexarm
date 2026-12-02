@@ -41,6 +41,8 @@ import contextlib
 import json
 import logging
 import math
+import signal
+import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -226,6 +228,43 @@ class PwmModeState:
 
 
 @contextmanager
+def _defer_termination_signals() -> Iterator[None]:
+    """Ignore SIGINT/SIGTERM while switching servos back to position mode so teardown cannot be cut short."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    signals = [signal.SIGINT]
+    if hasattr(signal, "SIGTERM"):
+        signals.append(signal.SIGTERM)
+    previous = {sig: signal.getsignal(sig) for sig in signals}
+    for sig in signals:
+        signal.signal(sig, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+@contextmanager
+def _sigterm_to_exit() -> Iterator[None]:
+    """Turn SIGTERM into SystemExit while servos are in PWM mode so ``finally`` still holds the arm."""
+    if not hasattr(signal, "SIGTERM") or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = signal.getsignal(signal.SIGTERM)
+
+    def _handle_sigterm(signum: int, _frame: object) -> None:
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, _handle_sigterm)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+@contextmanager
 def pwm_mode(
     bus: NexArmMotorsBus,
     joints: Sequence[str],
@@ -241,51 +280,58 @@ def pwm_mode(
     start = bus.read_positions()
     state = PwmModeState(tuple(joints), shift={}, hold_target=[float(p) for p in start])
     ids = [SERVO_IDS[name] for name in joints]
-    try:
-        bus.write_torque_limits({SERVO_IDS[name]: max_pwm[name] for name in joints})
-        bus.write_pwm({SERVO_IDS[name]: initial_pwm[name] for name in joints})
-        bus.write_servo_modes(SERVO_MODE_OPEN_LOOP, ids)
-        after = bus.read_positions()
-        for name in joints:
-            index = JOINT_NAMES.index(name)
-            jump = after[index] - start[index]
-            if abs(jump) > FRAME_SHIFT_TICKS:
-                logger.warning("%s reads %+d ticks in PWM mode; correcting for the shifted frame", name, jump)
-                state.shift[name] = jump
-        yield state
-    finally:
-        _hold(bus, state)
+    with _sigterm_to_exit():
+        try:
+            bus.write_torque_limits({SERVO_IDS[name]: max_pwm[name] for name in joints})
+            bus.write_pwm({SERVO_IDS[name]: initial_pwm[name] for name in joints})
+            bus.write_servo_modes(SERVO_MODE_OPEN_LOOP, ids)
+            after = bus.read_positions()
+            for name in joints:
+                index = JOINT_NAMES.index(name)
+                jump = after[index] - start[index]
+                if abs(jump) > FRAME_SHIFT_TICKS:
+                    logger.warning(
+                        "%s reads %+d ticks in PWM mode; correcting for the shifted frame", name, jump
+                    )
+                    state.shift[name] = jump
+            yield state
+        finally:
+            _hold(bus, state)
 
 
 def _hold(bus: NexArmMotorsBus, state: PwmModeState) -> None:
     ids = [SERVO_IDS[name] for name in state.joints]
     goal = {SERVO_IDS[name]: round(state.hold_target[JOINT_NAMES.index(name)]) for name in state.joints}
-    # Each step runs even if the one before failed: the mode switch matters most.
-    try:
-        bus.write_goal_positions(goal)
-    except Exception:
-        logger.exception("Writing the hold goal failed; switching to position mode anyway")
-    try:
-        bus.write_servo_modes(SERVO_MODE_POSITION, ids)
-    except Exception:
-        logger.exception("Switching back to position mode failed: cut the power if the arm keeps moving")
-        raise
-    time.sleep(0.05)
-    try:
-        fresh = bus.read_positions()
-        refreshed = {
-            servo_id: fresh[servo_id - 1]
-            for servo_id, target in goal.items()
-            if abs(fresh[servo_id - 1] - target) <= HOLD_AGREE_TICKS
-        }
-        if refreshed:
-            bus.write_goal_positions(refreshed)
-        if len(refreshed) < len(goal):
-            logger.warning("Kept the computed hold goal for servos %s", sorted(set(goal) - set(refreshed)))
-    except Exception:
-        logger.exception("Could not re-read the hold position; the arm holds the computed goal")
-    with contextlib.suppress(Exception):
-        bus.write_torque_limits(dict.fromkeys(ids, PWM_MAX))
+    # Defer SIGINT/SIGTERM (e.g. a second Ctrl+C forwarded by uv) so the mode switch always finishes.
+    with _defer_termination_signals():
+        # Each step runs even if the one before failed: the mode switch matters most.
+        try:
+            bus.write_goal_positions(goal)
+        except Exception:
+            logger.exception("Writing the hold goal failed; switching to position mode anyway")
+        try:
+            bus.write_servo_modes(SERVO_MODE_POSITION, ids)
+        except Exception:
+            logger.exception("Switching back to position mode failed: cut the power if the arm keeps moving")
+            raise
+        time.sleep(0.05)
+        try:
+            fresh = bus.read_positions()
+            refreshed = {
+                servo_id: fresh[servo_id - 1]
+                for servo_id, target in goal.items()
+                if abs(fresh[servo_id - 1] - target) <= HOLD_AGREE_TICKS
+            }
+            if refreshed:
+                bus.write_goal_positions(refreshed)
+            if len(refreshed) < len(goal):
+                logger.warning(
+                    "Kept the computed hold goal for servos %s", sorted(set(goal) - set(refreshed))
+                )
+        except Exception:
+            logger.exception("Could not re-read the hold position; the arm holds the computed goal")
+        with contextlib.suppress(Exception):
+            bus.write_torque_limits(dict.fromkeys(ids, PWM_MAX))
 
 
 @dataclass
@@ -314,7 +360,7 @@ def run_gravity_compensation(
     initial = compensator.command(start, {}, gravity_fraction=ramp_from, friction_fraction=0.0)
     stats = RunStats()
     with pwm_mode(bus, joints, initial, max_pwm) as state:
-        previous = state.to_position_frame(start)
+        previous = list(state.hold_target)
         last_time = t0 = time.perf_counter()
         period = 1.0 / rate_hz
         bad = 0

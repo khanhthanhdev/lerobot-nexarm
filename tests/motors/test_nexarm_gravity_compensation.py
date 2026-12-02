@@ -18,6 +18,7 @@ from lerobot_robot_nexarm.gravity_compensation import (
     default_gains,
     estimate_joint_gains,
     pwm_mode,
+    run_gravity_compensation,
 )
 from lerobot_robot_nexarm.motors import NexArmKinematicsDynamics
 from lerobot_robot_nexarm.motors.mujoco_mapping import DEFAULT_JOINT_MAPPING_PATH, load_joint_mapping
@@ -106,3 +107,52 @@ def test_pwm_mode_corrects_the_frame_shift_and_holds_in_position_mode_on_error()
 
     assert bus.modes[3] == 0
     assert bus.goals and all(goal[3] == 2100 for goal in bus.goals)
+
+
+def test_run_gravity_compensation_handles_shifted_pwm_frame_without_overspeed_fault() -> None:
+    kd = NexArmKinematicsDynamics(joint_mapping=load_joint_mapping(DEFAULT_JOINT_MAPPING_PATH))
+    gains = default_gains()
+    gains["elbow_flex"] = JointGains(pwm_sign=1, pwm_per_nm=150.0, max_pwm=300.0)
+    compensator = GravityCompensator(kd, gains, joints=("elbow_flex",), scale=0.5)
+    bus = FakeBus()
+    ticks = (0.005 * i for i in range(100))
+    with (
+        patch("lerobot_robot_nexarm.gravity_compensation.time.sleep"),
+        patch("lerobot_robot_nexarm.gravity_compensation.time.perf_counter", side_effect=ticks),
+    ):
+        stats = run_gravity_compensation(bus, compensator, rate_hz=50.0, duration_s=0.1)  # type: ignore[arg-type]
+
+    assert stats.fault is None
+    assert stats.cycles >= 4
+    assert bus.modes[3] == 0
+    assert bus.goals and all(goal[3] == 2100 for goal in bus.goals)
+
+
+def test_pwm_mode_holds_on_sigterm_and_defers_sigint_during_hold() -> None:
+    import signal
+
+    if not hasattr(signal, "SIGTERM"):
+        pytest.skip("SIGTERM is not available on this platform")
+
+    bus = FakeBus()
+    sigint_during_goal: list[object] = []
+    original_write_goal = bus.write_goal_positions
+
+    def record_sigint(positions: dict[int, int]) -> None:
+        sigint_during_goal.append(signal.getsignal(signal.SIGINT))
+        original_write_goal(positions)
+
+    bus.write_goal_positions = record_sigint  # type: ignore[method-assign]
+    previous_sigterm = signal.getsignal(signal.SIGTERM)
+    with (
+        patch("lerobot_robot_nexarm.gravity_compensation.time.sleep"),
+        pytest.raises(SystemExit),
+        pwm_mode(bus, ("elbow_flex",), {"elbow_flex": 0.0}, {"elbow_flex": 300}),  # type: ignore[arg-type]
+    ):
+        handler = signal.getsignal(signal.SIGTERM)
+        assert callable(handler)
+        handler(signal.SIGTERM, None)
+
+    assert signal.getsignal(signal.SIGTERM) == previous_sigterm
+    assert bus.modes[3] == 0
+    assert sigint_during_goal and all(h == signal.SIG_IGN for h in sigint_during_goal)

@@ -241,6 +241,15 @@ def test_mgm_losses_train_only_their_own_network():
     batch = make_batch(config)
     loss, output = policy.forward(batch)
     assert torch.isfinite(loss) and set(output) == {"critic_loss", "gen_loss"}
+    # Single-step batches (n_obs_steps=1) may carry 2D states and 4D images.
+    single_step_policy = BsplinePolicy(make_config(bspline_mode="mgm", n_obs_steps=1))
+    single_step_batch = {
+        OBS_STATE: batch[OBS_STATE][:, 0],
+        IMAGE_KEY: batch[IMAGE_KEY][:, 0],
+        ACTION: batch[ACTION],
+    }
+    single_loss, _ = single_step_policy.forward(single_step_batch)
+    assert torch.isfinite(single_loss)
 
     batch[OBS_IMAGES] = torch.stack([batch[IMAGE_KEY]], dim=-4)
 

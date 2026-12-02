@@ -228,6 +228,8 @@ class BsplinePolicy(DiffusionPolicy):
                     if batch[key].ndim == 4:
                         batch[key] = batch[key].unsqueeze(1)
                 batch[OBS_IMAGES] = torch.stack([batch[key] for key in self.config.image_features], dim=-4)
+            if batch[OBS_STATE].ndim == 2:
+                batch[OBS_STATE] = batch[OBS_STATE].unsqueeze(1)
             critic_loss, gen_loss = self.diffusion.losses(batch)
             return critic_loss + gen_loss, {"critic_loss": critic_loss.item(), "gen_loss": gen_loss.item()}
         if self.config.bspline_mode != "diffusion":

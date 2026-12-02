@@ -89,10 +89,14 @@ class TensorRTBackbone:
             ) from error
         with torch.cuda.device(device):
             path = engine_cache_dir() / f"backbone_{_engine_key(backbone, shape, trt.__version__)}.engine"
-            if not path.exists():
+            runtime = trt.Runtime(trt.Logger(trt.Logger.WARNING))
+            engine = runtime.deserialize_cuda_engine(path.read_bytes()) if path.exists() else None
+            if engine is None:
                 print(f"Building the TensorRT backbone engine for {shape} (once per GPU), cached at {path}")
                 _build_engine(trt, backbone, shape, device, path)
-            engine = trt.Runtime(trt.Logger(trt.Logger.WARNING)).deserialize_cuda_engine(path.read_bytes())
+                engine = runtime.deserialize_cuda_engine(path.read_bytes())
+                if engine is None:
+                    raise RuntimeError(f"TensorRT failed to deserialize the rebuilt engine at {path}.")
             self._engine = engine  # the context needs the engine alive
             self._context = engine.create_execution_context()
             # Buffers in the engine's own I/O dtypes: the input is fp16, the output fp32 (the last norm upcasts).

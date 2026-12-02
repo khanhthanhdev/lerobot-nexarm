@@ -31,7 +31,7 @@
 
   <asset>
     <texture type="skybox" builtin="gradient" rgb1="0.88 0.88 0.90" rgb2="0.55 0.55 0.57" width="512" height="3072" />
-    <!-- Oak grain (sim/make_table_texture.py); the material sets the oak colour. -->
+    <!-- Oak grain texture; the material sets the oak colour. -->
     <texture type="2d" name="table_oak" file="../../assets/textures/table_oak.png" />
     <material name="table" texture="table_oak" texuniform="true" texrepeat="1.6 1.6" rgba="0.80 0.69 0.53 1" specular="0.15" shininess="0.3" reflectance="0.02" />
     <material name="table_grommet" rgba="0.93 0.93 0.93 1" specular="0.3" />
