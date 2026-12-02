@@ -130,3 +130,17 @@ def test_save_and_load_round_trip(tmp_path):
         policy.predict_action_params(dict(obs), noise=noise),
         loaded.predict_action_params(dict(obs), noise=noise),
     )
+
+
+def test_task_condition_broadcasts_single_string_and_reset_clears_diffusion_tokens():
+    config = make_config(task_condition="hash")
+    policy = BsplinePolicy(config).eval()
+    batch = make_batch(config)
+    batch["task"] = "stack the bowls"
+    tokens = policy._task_tokens(batch)
+    assert tokens is not None and tokens.shape[0] == BATCH
+
+    policy._with_tokens(batch)
+    assert policy.diffusion.current_tokens is not None
+    policy.reset()
+    assert policy.diffusion.current_tokens is None

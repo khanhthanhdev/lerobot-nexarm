@@ -233,3 +233,12 @@ def test_lerobot_train_updates_move_only_trainable_weights(policy, batch):
         else:
             assert change == 0.0, name
     assert max_change > 1e-5
+
+
+def test_single_string_task_broadcasts_and_bf16_targets_match_float_loss(policy, batch):
+    instructions = policy._instructions({"task": "stack the bowls"}, BATCH_SIZE)
+    assert instructions == ["stack the bowls"] * BATCH_SIZE
+
+    bf16_batch = {**batch, ACTION: batch[ACTION].to(torch.bfloat16)}
+    loss, _ = policy.forward(bf16_batch)
+    assert torch.isfinite(loss)

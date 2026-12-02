@@ -6,6 +6,8 @@ from lerobot.configs import NormalizationMode, PreTrainedConfig
 from lerobot.optim import AdamWConfig, CosineDecayWithWarmupSchedulerConfig
 
 VISION_ENCODERS = ("dinov3_convnext_base", "dinov3_vit_base")
+VISION_FEATURE_STAGES = ("stage3", "final")
+LANGUAGE_BACKENDS = ("neobert", "hf")
 HEAD_SIZES = ("small", "new100m", "large")
 
 
@@ -114,10 +116,23 @@ class DEMConfig(PreTrainedConfig):
             raise ValueError(
                 f"`n_action_steps` must be in [1, chunk_size={self.chunk_size}]. Got {self.n_action_steps}."
             )
+        if self.image_size < 1:
+            raise ValueError(f"`image_size` must be positive. Got {self.image_size}.")
         if self.vision_encoder not in VISION_ENCODERS:
             raise ValueError(
                 f"`vision_encoder` must be one of {VISION_ENCODERS}. Got {self.vision_encoder!r}."
             )
+        if self.vision_feature_stage not in VISION_FEATURE_STAGES:
+            raise ValueError(
+                f"`vision_feature_stage` must be one of {VISION_FEATURE_STAGES}. "
+                f"Got {self.vision_feature_stage!r}."
+            )
+        if self.language_backend not in LANGUAGE_BACKENDS:
+            raise ValueError(
+                f"`language_backend` must be one of {LANGUAGE_BACKENDS}. Got {self.language_backend!r}."
+            )
+        if self.max_language_tokens < 1:
+            raise ValueError(f"`max_language_tokens` must be positive. Got {self.max_language_tokens}.")
         if self.head_size not in HEAD_SIZES:
             raise ValueError(f"`head_size` must be one of {HEAD_SIZES}. Got {self.head_size!r}.")
         if self.num_inference_steps < 1:
@@ -126,6 +141,10 @@ class DEMConfig(PreTrainedConfig):
             raise ValueError(f"`num_language_queries` must be positive. Got {self.num_language_queries}.")
         if not 0.0 <= self.ratio_r_eq_t <= 1.0:
             raise ValueError(f"`ratio_r_eq_t` must be in [0, 1]. Got {self.ratio_r_eq_t}.")
+        if self.dispersive_weight < 0.0:
+            raise ValueError(f"`dispersive_weight` must be >= 0. Got {self.dispersive_weight}.")
+        if self.dispersive_tau <= 0.0:
+            raise ValueError(f"`dispersive_tau` must be > 0. Got {self.dispersive_tau}.")
         if self.scheduler_warmup_steps < 0 or self.scheduler_decay_steps < 1:
             raise ValueError("`scheduler_warmup_steps` must be >= 0 and `scheduler_decay_steps` >= 1.")
 

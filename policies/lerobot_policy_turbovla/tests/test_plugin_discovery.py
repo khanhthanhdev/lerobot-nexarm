@@ -103,3 +103,14 @@ def test_image_step_requires_every_trained_camera():
     step = TurboVLAImageProcessorStep(camera_keys=CAMERAS)
     with pytest.raises(ValueError, match="missing camera"):
         step.observation({"observation.images.front": torch.zeros(1, 3, 4, 4)})
+
+
+def test_turbovla_single_string_task_broadcast_and_bf16_targets():
+    policy = object.__new__(TurboVLAPolicy)
+    torch.nn.Module.__init__(policy)
+    policy.config = make_config()
+    assert policy._instructions({"task": "pick cube"}, 3) == ["pick cube", "pick cube", "pick cube"]
+
+    policy._predict = lambda batch: torch.zeros(2, 16, 6, dtype=torch.bfloat16)
+    loss, logs = policy.forward({ACTION: torch.ones(2, 16, 6, dtype=torch.bfloat16)})
+    assert torch.isfinite(loss) and logs["action_loss"] == pytest.approx(loss.item())

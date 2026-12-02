@@ -86,6 +86,18 @@ def test_config_defaults():
         make_config(n_action_steps=17)
     with pytest.raises(ValueError, match="head_size"):
         make_config(head_size="huge")
+    with pytest.raises(ValueError, match="image_size"):
+        make_config(image_size=0)
+    with pytest.raises(ValueError, match="vision_feature_stage"):
+        make_config(vision_feature_stage="stage2")
+    with pytest.raises(ValueError, match="language_backend"):
+        make_config(language_backend="bert")
+    with pytest.raises(ValueError, match="max_language_tokens"):
+        make_config(max_language_tokens=0)
+    with pytest.raises(ValueError, match="dispersive_weight"):
+        make_config(dispersive_weight=-0.1)
+    with pytest.raises(ValueError, match="dispersive_tau"):
+        make_config(dispersive_tau=0.0)
     with pytest.raises(ValueError, match="not image features"):
         make_config(camera_keys=["observation.images.side"]).validate_features()
 
