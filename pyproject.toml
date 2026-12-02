@@ -74,7 +74,8 @@ package = false
 default-groups = ["policies", "nexarm"]
 # `turbovla` pins transformers>=5.4,<5.6, which the pinned lerobot v0.7.0 (>=5.22,<5.23) and `dem`
 # (>=5.13) rule out. Keep lerobot's range until TurboVLA bumps its pin.
-override-dependencies = ["transformers>=5.22.0,<5.23.0"]
+# `gym-aloha` and `gym-hil` (pulled in by `lerobot[all]`) cap `mujoco<3.9.0`; override to allow MuJoCo 4.
+override-dependencies = ["transformers>=5.22.0,<5.23.0", "mujoco>=4.0.0"]
 
 [tool.uv.sources]
 # Upstream LeRobot (v0.7.0). To upgrade: bump `rev`, run `uv lock`, then the tests (see CONTRIBUTING.md).

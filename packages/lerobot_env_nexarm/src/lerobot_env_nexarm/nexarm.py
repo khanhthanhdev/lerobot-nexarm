@@ -609,7 +609,11 @@ class NexArmStackBowlsEnv(_NexArmMujocoEnv):
         first = self._shift_rng.uniform(0.0, 2 * np.pi)
         for angle in first + np.arange(8) * np.pi / 4:
             offset = self.bowl_shift_m * np.array([np.cos(angle), np.sin(angle)])
-            if np.linalg.norm(start + offset - top_xy) >= MIN_BOWL_SEPARATION_M:
+            candidate = start + offset
+            if (
+                np.linalg.norm(candidate - top_xy) >= MIN_BOWL_SEPARATION_M
+                and np.linalg.norm(candidate) >= MIN_BOWL_SEPARATION_M
+            ):
                 self.sim_task.move_bowl(bottom, offset)
                 self._bowl_shifted = True
                 break

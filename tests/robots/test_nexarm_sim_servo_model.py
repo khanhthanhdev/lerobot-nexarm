@@ -47,8 +47,9 @@ def _sustained_speed(
 @pytest.mark.parametrize("name", ["shoulder_pan", "wrist_roll"])
 def test_unloaded_joint_moves_at_its_speed_cap(backend: NexArmMujocoBackend, name: str) -> None:
     start = dict(backend.joint_positions())
+    start[f"{name}.pos"] -= 700.0
     target = dict(start)
-    target[f"{name}.pos"] += 1200.0
+    target[f"{name}.pos"] += 1400.0
     cap = SERVO_MAX_SPEED_TICKS_S[JOINT_NAMES.index(name)]
     assert _sustained_speed(backend, start, target, f"{name}.pos") == pytest.approx(cap, rel=0.10)
 

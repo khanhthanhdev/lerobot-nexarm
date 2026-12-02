@@ -56,12 +56,12 @@
       <geom type="mesh" contype="0" conaffinity="0" group="2" />
     </default>
     <default class="collision">
-      <geom contype="1" conaffinity="3" group="3" rgba="0 0 0 0" friction="1.1 0.01 0.001" />
+      <geom contype="1" conaffinity="3" group="3" rgba="0.2 0.7 0.2 0.45" friction="1.1 0.01 0.001" />
       <!-- Jaw pads use a direct contact stiffness (negative solref: N/m, N.s/m). The default time-constant form
            is scaled by the light object's mass, so the 116 N grip sank 5 mm into a 20 g cube and squeezed it
            out. 2.3e5 N/m leaves about 0.5 mm at full grip force. -->
       <default class="finger_collision">
-        <geom type="box" contype="8" conaffinity="11" group="3" friction="1.5 0.005 0.0001" condim="4" solimp="0.9 0.95 0.001" solref="-230000 -150" />
+        <geom type="box" contype="8" conaffinity="11" group="3" rgba="0.9 0.3 0.2 0.55" friction="1.5 0.005 0.0001" condim="4" solimp="0.9 0.95 0.001" solref="-230000 -150" />
       </default>
     </default>
     <default class="site">
@@ -96,12 +96,14 @@
       <body name="base_link" pos="0 0 0" quat="1 0 0 0">
         <geom name="base_link_visual" class="visual" mesh="base_link" material="black_metal" />
         <inertial mass="0.307643" pos="0.53937928 0.0645093434 0.0187781864" fullinertia="5.498090e-04 5.570952e-04 7.322669e-04 1.626228e-07 -6.868540e-09 7.496669e-06" />
-        <geom name="base_link_collision_0" class="collision" type="box" pos="0.539369 0.063973 0.03" size="0.055675 0.055675 0.035003" />
+        <geom name="base_link_collision_0" class="collision" type="box" pos="0.539369 0.063973 0.0075" size="0.055675 0.055675 0.0125" />
+        <geom name="base_link_collision_1" class="collision" type="box" pos="0.539369 0.063973 0.0425" size="0.053 0.053 0.0225" />
         <body name="link_1" pos="0 0 0" quat="1 0 0 0">
           <joint name="joint_1_base_to_link_1" class="hx30hm" pos="0.539369023 0.063972763 0.049" type="hinge" axis="0 0 -1" limited="true" range="-2.35619449019 2.35619449019" />
           <geom name="link_1_visual" class="visual" mesh="link_1" material="dark_bracket" />
           <inertial mass="0.28384" pos="0.539393115 0.0635159462 0.0717804084" fullinertia="2.032788e-04 2.487346e-04 2.474501e-04 6.009257e-07 2.280297e-07 1.981360e-06" />
-          <geom name="link_1_collision_0" class="collision" type="box" pos="0.539369 0.063973 0.080028" size="0.047488 0.04749 0.036528" />
+          <geom name="link_1_collision_0" class="collision" type="box" pos="0.5394 0.064 0.0618" size="0.0475 0.0475 0.0183" />
+          <geom name="link_1_collision_1" class="collision" type="box" pos="0.5394 0.064 0.0983" size="0.0355 0.0136 0.0183" />
           <body name="link_2" pos="0 0 0" quat="1 0 0 0">
             <joint name="joint_2_link_1_to_link_2" class="hx65hm" pos="0.574469023 0.063972763 0.106445071" type="hinge" axis="-1 0 0" limited="true" range="-2.09439510239 2.09439510239" />
             <geom name="link_2_visual" class="visual" mesh="link_2" material="black_metal" />
@@ -138,12 +140,14 @@
                       <geom name="link_6_left_jaw_visual" class="visual" mesh="link_6_left_jaw" material="gripper_jaw" />
                       <inertial mass="0.0324669" pos="0.527303897 -0.225204083 0.329850192" fullinertia="1.225141e-05 4.273029e-06 1.212509e-05 1.517619e-07 2.938236e-07 -2.665444e-07" />
                       <geom type="box" pos="0.53079 -0.25420 0.33130" size="0.0085 0.0335 0.0120" name="link_6_left_jaw_collision_0" class="finger_collision" quat="1 -0.000274 0 0" />
+                      <geom type="box" pos="0.5430 -0.2130 0.3210" size="0.0281 0.0112 0.0051" name="link_6_left_jaw_collision_1" class="collision" />
                     </body>
                     <body name="link_6_right_jaw" pos="0 0 0" quat="1 0 0 0">
                       <joint name="right_jaw_slide_joint" pos="0.539368645 -0.211289089 0.331367831" type="slide" axis="1 0 0" limited="true" range="0 0.0255" class="gripper" />
                       <geom name="link_6_right_jaw_visual" class="visual" mesh="link_6_right_jaw" material="gripper_jaw" />
                       <inertial mass="0.0324672" pos="0.551448342 -0.225199782 0.331182965" fullinertia="1.231891e-05 4.340406e-06 1.212503e-05 -1.490229e-07 2.088358e-07 -1.189624e-06" />
                       <geom type="box" pos="0.54798 -0.25420 0.33130" size="0.0085 0.0335 0.0120" name="link_6_right_jaw_collision_0" class="finger_collision" quat="1 -0.000274 0 0" />
+                      <geom type="box" pos="0.5358 -0.2130 0.3416" size="0.0280 0.0112 0.0051" name="link_6_right_jaw_collision_1" class="collision" />
                     </body>
                     <site name="gripper_frame" pos="0.539 -0.273343 0.330966" size="0.005" rgba="0.1 0.8 0.1 1" class="site" />
                     <site name="pinch_site" pos="0.539385 -0.273 0.33130" size="0.003" rgba="1 0.2 0.2 1" class="site" />

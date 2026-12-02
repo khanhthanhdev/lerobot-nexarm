@@ -299,10 +299,8 @@ def generate_episode(
     target = robot.backend.body_position("target_zone")
 
     # Account for gripper_frame site offset relative to the jaw collision
-    # boxes to ensure vertical overlap with the 20 mm cube.
-    # The servo-model arm holds its IK target (sag under 2 mrad, like the real follower), so this puts the jaw
-    # centres about 6.5 mm above the cube centre with the jaw tips just clear of the floor.
-    cube_grasp = cube + np.array([variation.grasp_xy[0], variation.grasp_xy[1], -0.028 + variation.grasp_z])
+    # boxes so the jaw tips sit just clear of the floor while overlapping the 20 mm cube.
+    cube_grasp = cube + np.array([variation.grasp_xy[0], variation.grasp_xy[1], 0.005 + variation.grasp_z])
     target_release = target + np.array([variation.release_xy[0], variation.release_xy[1], -0.018])
     base_stages = (
         (cube_grasp + [0.0, 0.0, 0.12 + variation.approach_dz], OPEN_GRIPPER, 16),

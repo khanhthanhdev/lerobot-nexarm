@@ -22,9 +22,15 @@
       <material name="dark_grey" />
     </visual>
     <collision name="base_link_collision_0">
-      <origin xyz="0 0 0.03" rpy="0 0 0" />
+      <origin xyz="0 0 0.0075" rpy="0 0 0" />
       <geometry>
-        <box size="0.11135 0.11135 0.070006" />
+        <box size="0.11135 0.11135 0.025" />
+      </geometry>
+    </collision>
+    <collision name="base_link_collision_1">
+      <origin xyz="0 0 0.0425" rpy="0 0 0" />
+      <geometry>
+        <box size="0.106 0.106 0.045" />
       </geometry>
     </collision>
   </link>
@@ -54,9 +60,15 @@
       <material name="dark_grey" />
     </visual>
     <collision name="link_1_collision_0">
-      <origin xyz="0 0 0.031028" rpy="0 0 0" />
+      <origin xyz="3.1e-05 2.7e-05 0.0128" rpy="0 0 0" />
       <geometry>
-        <box size="0.094976 0.09498 0.073056" />
+        <box size="0.095 0.095 0.0366" />
+      </geometry>
+    </collision>
+    <collision name="link_1_collision_1">
+      <origin xyz="3.1e-05 2.7e-05 0.0493" rpy="0 0 0" />
+      <geometry>
+        <box size="0.071 0.0272 0.0366" />
       </geometry>
     </collision>
   </link>
@@ -295,6 +307,12 @@
         <box size="0.017 0.067 0.024" />
       </geometry>
     </collision>
+    <collision name="link_6_left_jaw_collision_1">
+      <origin xyz="0.003631 -0.001711 -0.010368" rpy="0 0 0" />
+      <geometry>
+        <box size="0.0562 0.0224 0.0102" />
+      </geometry>
+    </collision>
   </link>
 
   <!-- Right Jaw Slide Joint -->
@@ -325,6 +343,12 @@
       <origin xyz="0.008611 -0.042911 -6.8e-05" rpy="-0.000548 0 0" />
       <geometry>
         <box size="0.017 0.067 0.024" />
+      </geometry>
+    </collision>
+    <collision name="link_6_right_jaw_collision_1">
+      <origin xyz="-0.003569 -0.001711 0.010232" rpy="0 0 0" />
+      <geometry>
+        <box size="0.056 0.0224 0.0102" />
       </geometry>
     </collision>
   </link>
