@@ -186,11 +186,12 @@ class NexArmMotorsBus:
         logger.info(f"NexArmMotorsBus connected on {self.port}")
 
     def disconnect(self) -> None:
-        if self._serial is not None:
-            with contextlib.suppress(Exception):
-                self._serial.close()
-            self._serial = None
-            logger.info(f"NexArmMotorsBus disconnected from {self.port}")
+        with self._lock:
+            if self._serial is not None:
+                with contextlib.suppress(Exception):
+                    self._serial.close()
+                self._serial = None
+                logger.info(f"NexArmMotorsBus disconnected from {self.port}")
 
     def _send(
         self,
@@ -199,9 +200,9 @@ class NexArmMotorsBus:
         reply_timeout: float = REPLY_TIMEOUT,
         expected_cmd: int | None = None,
     ) -> tuple[int, bytes] | None:
-        if self._serial is None:
-            raise ConnectionError("Serial port not open")
         with self._lock:
+            if self._serial is None or not self._serial.is_open:
+                raise ConnectionError("Serial port not open")
             self._serial.reset_input_buffer()
             self._serial.write(frame)
             if not expect_reply:
@@ -235,7 +236,10 @@ class NexArmMotorsBus:
         while len(buf) >= 6:
             idx = bytes(buf).find(b"\xff\xff")
             if idx < 0:
-                buf.clear()
+                if buf and buf[-1] == 0xFF:
+                    del buf[:-1]
+                else:
+                    buf.clear()
                 return None
             if idx > 0:
                 del buf[:idx]
@@ -255,7 +259,7 @@ class NexArmMotorsBus:
                 del buf[:total]
                 return (parsed[1], parsed[2])
             else:
-                del buf[:2]
+                del buf[:1]
         return None
 
     def read_positions(self, retries: int = 3) -> list[int]:
@@ -279,6 +283,8 @@ class NexArmMotorsBus:
 
     def write_positions(self, positions: list[int]) -> None:
         """Write 6 servo positions via CMD 97 (sync write, no reply)."""
+        if len(positions) != JOINT_COUNT:
+            raise ValueError(f"Expected {JOINT_COUNT} joint positions, got {len(positions)}")
         args = b""
         for p in positions:
             args += struct.pack("<h", max(POSITION_MIN, min(POSITION_MAX, int(p))))

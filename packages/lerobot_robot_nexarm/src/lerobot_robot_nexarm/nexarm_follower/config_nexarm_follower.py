@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import math
 from dataclasses import dataclass, field
 
 from lerobot.cameras import CameraConfig
@@ -63,13 +64,35 @@ class NexArmFollowerConfig(RobotConfig):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        if not math.isfinite(self.idle_timeout_s) or self.idle_timeout_s < 0:
+            raise ValueError(f"idle_timeout_s must be finite and >= 0, got {self.idle_timeout_s}")
         for option in ("max_relative_target", "joint_limits"):
             value = getattr(self, option)
             unknown = set(value) - set(JOINT_NAMES) if isinstance(value, dict) else set()
             if unknown:
                 raise ValueError(f"{option} names unknown joints {sorted(unknown)}; use {list(JOINT_NAMES)}")
+        if isinstance(self.max_relative_target, dict):
+            for name, step in self.max_relative_target.items():
+                if not math.isfinite(step) or step <= 0:
+                    raise ValueError(f"max_relative_target[{name!r}] must be finite and > 0, got {step}")
+        elif self.max_relative_target is not None and (
+            not math.isfinite(self.max_relative_target) or self.max_relative_target <= 0
+        ):
+            raise ValueError(f"max_relative_target must be finite and > 0, got {self.max_relative_target}")
         for name, (low, high) in (self.joint_limits or {}).items():
-            if not low < high:
+            if not (math.isfinite(low) and math.isfinite(high)) or not low < high:
                 raise ValueError(
-                    f"joint_limits[{name!r}] must be (low, high) with low < high, got ({low}, {high})"
+                    f"joint_limits[{name!r}] must be finite (low, high) with low < high, got ({low}, {high})"
                 )
+        if self.max_requested_jump is not None and (
+            not math.isfinite(self.max_requested_jump) or self.max_requested_jump < 0
+        ):
+            raise ValueError(f"max_requested_jump must be finite and >= 0, got {self.max_requested_jump}")
+        if self.max_tracking_error is not None and (
+            not math.isfinite(self.max_tracking_error) or self.max_tracking_error < 0
+        ):
+            raise ValueError(f"max_tracking_error must be finite and >= 0, got {self.max_tracking_error}")
+        if self.jump_steps < 1:
+            raise ValueError(f"jump_steps must be >= 1, got {self.jump_steps}")
+        if self.stall_steps < 1:
+            raise ValueError(f"stall_steps must be >= 1, got {self.stall_steps}")

@@ -59,8 +59,18 @@ class NexArmFollower(Robot):
         self.config = config
         self.bus = NexArmMotorsBus(port=config.port, baudrate=config.baudrate)
         self.cameras = make_cameras_from_configs(config.cameras)
-        self._last_action_time: float = time.time()
+        self._last_action_time: float = time.monotonic()
         self._is_idle_relaxed: bool = False
+        self._torque_enabled: bool = False
+        self._prev_positions: list[int] | None = None
+        self._fault: str | None = None
+        self._reference: list[float] = [float(POSITION_CENTER)] * len(JOINT_NAMES)
+        self._last_goal: list[int] | None = None
+        self._last_requested: list[float] | None = None
+        self._jump_count: int = 0
+        self._stall_count: int = 0
+        self._tracking_error: int = 0
+        self._clipping: bool = False
 
     @property
     def _motors_ft(self) -> dict[str, type]:
@@ -91,28 +101,33 @@ class NexArmFollower(Robot):
     @check_if_already_connected
     def connect(self, calibrate: bool = True) -> None:
         self.bus.connect()
-        self.bus.enter_lerobot_mode()
-
-        if calibrate and not self.is_calibrated:
-            self.calibrate()
-        elif self.calibration_fpath.is_file() and not self.calibration:
-            self._load_calibration()
-
         try:
+            self.bus.enter_lerobot_mode()
+
+            if calibrate and not self.is_calibrated:
+                self.calibrate()
+            elif self.calibration_fpath.is_file() and not self.calibration:
+                self._load_calibration()
+
             for cam in self.cameras.values():
                 cam.connect()
+
+            self.configure()
         except Exception:
-            # is_connected stays False while a camera is down, so disconnect() would refuse: undo the bus here.
+            # is_connected stays False while setup is incomplete, so disconnect() would refuse: undo here.
             for cam in self.cameras.values():
                 with contextlib.suppress(Exception):
                     if cam.is_connected:
                         cam.disconnect()
+            if self._torque_enabled:
+                with contextlib.suppress(Exception):
+                    self.bus.set_torque(False)
+                self._torque_enabled = False
             with contextlib.suppress(Exception):
                 self.bus.exit_lerobot_mode()
             self.bus.disconnect()
             raise
 
-        self.configure()
         logger.info(f"{self} connected.")
 
     def calibrate(self) -> None:
@@ -128,14 +143,17 @@ class NexArmFollower(Robot):
         logger.info(f"Calibration saved to {self.calibration_fpath}")
 
     def configure(self) -> None:
+        self._torque_enabled = False
         self.bus.write_motion_params(acc=self.config.motion_acc, speed=self.config.motion_speed)
         self.bus.set_torque(True)
-        self._last_action_time = time.time()
+        self._torque_enabled = True
+        self._last_action_time = time.monotonic()
         self._is_idle_relaxed = False
         # After this setup the AT32 answers the first CMD 96 or so with garbage (e.g. shoulder_pan 2 or 828)
         # in about a quarter of connects, and it became frame 0 of the first episode. Read until two
         # consecutive readings agree, so the first observation is real and has a previous value to check against.
         prev = self.bus.read_positions()
+        positions = prev
         for _ in range(5):
             positions = self.bus.read_positions()
             if max(abs(a - b) for a, b in zip(positions, prev, strict=True)) <= self._MAX_SETTLE_DELTA:
@@ -143,10 +161,10 @@ class NexArmFollower(Robot):
             prev = positions
         self._prev_positions = positions
         # Rollout safety state (see the guards in NexArmFollowerConfig); reconnecting clears a safety stop.
-        self._fault: str | None = None
-        self._reference: list[float] = [float(p) for p in positions]  # newest observed or commanded pose
-        self._last_goal: list[int] | None = None
-        self._last_requested: list[float] | None = None
+        self._fault = None
+        self._reference = [float(p) for p in positions]  # newest observed or commanded pose
+        self._last_goal = None
+        self._last_requested = None
         self._jump_count = 0
         self._stall_count = 0
         self._tracking_error = 0
@@ -161,15 +179,8 @@ class NexArmFollower(Robot):
     # The firmware occasionally returns these on a dropped/corrupted packet.
     _CORRUPT_MARGIN = 5
 
-    @check_if_not_connected
-    def get_observation(self) -> RobotObservation:
-        start = time.perf_counter()
-        raw = self.bus.read_positions()
-        dt_ms = (time.perf_counter() - start) * 1e3
-
-        prev = getattr(self, "_prev_positions", None)
-
-        # Sanitize: replace corrupt reads (≤margin or ≥4095-margin) with prev value.
+    def _sanitize_positions(self, raw: list[int], prev: list[int] | None) -> list[int]:
+        """Replace corrupt edge reads (<=margin or >=4095-margin) with ``prev`` when available."""
         positions = list(raw)
         for i, name in enumerate(JOINT_NAMES):
             p = raw[i]
@@ -192,6 +203,16 @@ class NexArmFollower(Robot):
                         prev[i],
                         p,
                     )
+        return positions
+
+    @check_if_not_connected
+    def get_observation(self) -> RobotObservation:
+        start = time.perf_counter()
+        raw = self.bus.read_positions()
+        dt_ms = (time.perf_counter() - start) * 1e3
+
+        prev = self._prev_positions
+        positions = self._sanitize_positions(raw, prev)
 
         logger.debug(
             "servo_pos [%s]  read=%.1fms",
@@ -226,7 +247,7 @@ class NexArmFollower(Robot):
         if (
             self.config.idle_timeout_s > 0
             and not self._is_idle_relaxed
-            and (time.time() - self._last_action_time) > self.config.idle_timeout_s
+            and (time.monotonic() - self._last_action_time) > self.config.idle_timeout_s
         ):
             logger.info(
                 "NexArm follower idle for >%.1fs — disabling torque to prevent servo overheating.",
@@ -234,6 +255,7 @@ class NexArmFollower(Robot):
             )
             with contextlib.suppress(Exception):
                 self.bus.set_torque(False)
+                self._torque_enabled = False
                 self._is_idle_relaxed = True
 
         return obs_dict
@@ -267,12 +289,12 @@ class NexArmFollower(Robot):
 
         goal = self._safe_goal(requested)
 
-        self._last_action_time = time.time()
+        self._last_action_time = time.monotonic()
         if self._is_idle_relaxed:
             logger.info("NexArm follower received new action — re-enabling servo torque.")
-            with contextlib.suppress(Exception):
-                self.bus.set_torque(True)
-                self._is_idle_relaxed = False
+            self.bus.set_torque(True)
+            self._torque_enabled = True
+            self._is_idle_relaxed = False
 
         self.bus.write_positions(goal)
         self._last_goal = goal
@@ -323,6 +345,22 @@ class NexArmFollower(Robot):
                 self.bus.write_positions(list(hold))
         raise RuntimeError(f"NexArm safety stop: {reason}")
 
+    def _safe_disconnect_hold_positions(self, raw: list[int]) -> list[int] | None:
+        """Validate a disconnect read so a corrupt packet cannot slam the arm before torque-off."""
+        prev = self._prev_positions
+        if prev is None:
+            if any(p <= self._CORRUPT_MARGIN or p >= POSITION_MAX - self._CORRUPT_MARGIN for p in raw):
+                return None
+            return list(raw)
+        positions = self._sanitize_positions(raw, prev)
+        if any(abs(p - old) > self._MAX_POS_DELTA for p, old in zip(positions, prev, strict=True)):
+            logger.warning(
+                "Disconnect position read jumped beyond %d ticks; holding last known safe pose",
+                self._MAX_POS_DELTA,
+            )
+            return list(prev)
+        return positions
+
     @check_if_not_connected
     def disconnect(self) -> None:
         for cam in self.cameras.values():
@@ -334,16 +372,20 @@ class NexArmFollower(Robot):
                 # Hold current position briefly before killing torque.
                 # Without this the servos lose power mid-air and drop.
                 try:
-                    positions = self.bus.read_positions()
-                    self.bus.write_positions(positions)
-                    time.sleep(0.4)
+                    raw = self.bus.read_positions()
+                    hold = self._safe_disconnect_hold_positions(raw)
+                    if hold is not None:
+                        self.bus.write_positions(hold)
+                        time.sleep(0.4)
                 except Exception:
                     logger.debug("Failed to hold NexArm position before torque-off.", exc_info=True)
 
                 self.bus.set_torque(False)
+                self._torque_enabled = False
 
         with contextlib.suppress(Exception):
             self.bus.exit_lerobot_mode()
 
         self.bus.disconnect()
+        self._torque_enabled = False
         logger.info(f"{self} disconnected.")

@@ -148,3 +148,33 @@ def test_leader_feedback_honours_a_stored_offset(leader) -> None:
     teleop.send_feedback({f"{n}.pos": 2048.0 for n in JOINT_NAMES})
     # get_action adds the offset, so feedback must subtract it to round-trip
     assert bus.write_positions.call_args.args[0][2] == 2048 - 50
+
+
+def test_leader_connect_failure_disconnects_bus(tmp_path) -> None:
+    bus = make_bus()
+    bus.enter_lerobot_mode.side_effect = OSError("bridge failed")
+    with patch("lerobot_teleoperator_nexarm.nexarm_leader.NexArmMotorsBus", return_value=bus):
+        teleop = NexArmLeader(
+            NexArmLeaderConfig(port="/dev/null", id="test_leader", calibration_dir=tmp_path)
+        )
+        with pytest.raises(OSError, match="bridge failed"):
+            teleop.connect(calibrate=False)
+    bus.disconnect.assert_called_once()
+
+
+def test_leader_get_action_sanitizes_corrupt_reads_and_send_feedback_rejects_nonfinite(leader) -> None:
+    teleop, bus = leader
+    bus.read_positions.side_effect = [
+        [2048, 2048, 2048, 2048, 2048, 2048],
+        [0, 4095, 2049, 2048, 2048, 2048],
+    ]
+    teleop.connect(calibrate=False)
+
+    first = teleop.get_action()
+    second = teleop.get_action()
+    assert second["shoulder_pan.pos"] == first["shoulder_pan.pos"]
+    assert second["shoulder_lift.pos"] == first["shoulder_lift.pos"]
+    assert second["elbow_flex.pos"] == 2049.0
+
+    with pytest.raises(ValueError, match="Non-finite"):
+        teleop.send_feedback({f"{n}.pos": 2048.0 for n in JOINT_NAMES} | {"shoulder_pan.pos": float("nan")})

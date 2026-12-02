@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 from typing import Any
 
 from lerobot.motors import MotorCalibration
@@ -46,11 +47,13 @@ logger = logging.getLogger(__name__)
 class NexArmLeader(Teleoperator):
     config_class = NexArmLeaderConfig
     name = "nexarm_leader"
+    _CORRUPT_MARGIN = 5
 
     def __init__(self, config: NexArmLeaderConfig):
         super().__init__(config)
         self.config = config
         self.bus = NexArmMotorsBus(port=config.port, baudrate=config.baudrate)
+        self._prev_positions: list[int] | None = None
 
     @property
     def action_features(self) -> dict[str, type]:
@@ -73,13 +76,18 @@ class NexArmLeader(Teleoperator):
     @check_if_already_connected
     def connect(self, calibrate: bool = True) -> None:
         self.bus.connect()
+        try:
+            if calibrate and not self.is_calibrated:
+                self.calibrate()
+            elif self.calibration_fpath.is_file() and not self.calibration:
+                self._load_calibration()
 
-        if calibrate and not self.is_calibrated:
-            self.calibrate()
-        elif self.calibration_fpath.is_file() and not self.calibration:
-            self._load_calibration()
-
-        self.configure()
+            self.configure()
+        except Exception:
+            with contextlib.suppress(Exception):
+                self.bus.exit_lerobot_mode()
+            self.bus.disconnect()
+            raise
         logger.info(f"{self} connected.")
 
     def calibrate(self) -> None:
@@ -99,10 +107,24 @@ class NexArmLeader(Teleoperator):
         # the CMD 96 replies; torque and the ESP-NOW broadcast are unchanged.
         self.bus.enter_lerobot_mode()
         self.bus.set_torque(False)
+        self._prev_positions = None
 
     @check_if_not_connected
     def get_action(self) -> dict[str, float]:
-        leader_pos = self.bus.read_positions()
+        raw = self.bus.read_positions()
+        leader_pos = list(raw)
+        if self._prev_positions is not None:
+            for i, name in enumerate(JOINT_NAMES):
+                p = raw[i]
+                if p <= self._CORRUPT_MARGIN or p >= POSITION_MAX - self._CORRUPT_MARGIN:
+                    logger.warning(
+                        "leader servo %s corrupt read %d — using previous value %d",
+                        name,
+                        p,
+                        self._prev_positions[i],
+                    )
+                    leader_pos[i] = self._prev_positions[i]
+        self._prev_positions = leader_pos
         follower_pos = map_leader_to_follower(leader_pos)
         if self.calibration:
             for i, name in enumerate(JOINT_NAMES):
@@ -118,6 +140,8 @@ class NexArmLeader(Teleoperator):
     def send_feedback(self, feedback: dict[str, Any]) -> None:
         """Drive the leader arm to a follower-space pose (``<joint>.pos`` ticks). Needs torque enabled."""
         follower_pos = [float(feedback[f"{name}.pos"]) for name in JOINT_NAMES]
+        if not all(math.isfinite(value) for value in follower_pos):
+            raise ValueError(f"Non-finite feedback action: {follower_pos}")
         if self.calibration:
             for i, name in enumerate(JOINT_NAMES):
                 if name in self.calibration:

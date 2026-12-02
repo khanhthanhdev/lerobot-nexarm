@@ -221,3 +221,63 @@ def test_read_requires_connection() -> None:
     bus = NexArmMotorsBus("/dev/null")
     with pytest.raises(ConnectionError, match="Serial port not open"):
         bus.read_positions(retries=1)
+
+
+def test_try_parse_preserves_split_header_and_resyncs_on_stray_ff() -> None:
+    bus = NexArmMotorsBus("/dev/null")
+    reply = bytes(range(JOINT_COUNT * 2))
+    frame = build_frame(SYSTEM_ID, CMD_READ_POS, reply)
+
+    # First read ends with the first 0xFF of the header; it must survive into the next read.
+    buf = bytearray(b"\x01\x02\x03\x04\x05\xff")
+    assert bus._try_parse(buf) is None
+    assert buf == bytearray(b"\xff")
+    buf.extend(frame[1:])
+    assert bus._try_parse(buf) == (CMD_READ_POS, reply)
+
+    # A stray 0xFF before a non-SYSTEM_ID frame with a bad first parse must resync by 1 byte, not 2.
+    non_system_frame = build_frame(0x01, CMD_READ_POS, reply)
+    buf2 = bytearray(b"\xff" + non_system_frame)
+    assert bus._try_parse(buf2) == (CMD_READ_POS, reply)
+    assert buf2 == bytearray()
+
+
+def test_write_positions_validates_joint_count() -> None:
+    bus = NexArmMotorsBus("/dev/null")
+    with pytest.raises(ValueError, match="Expected 6 joint positions"):
+        bus.write_positions([2048, 2048])
+
+
+def test_bus_disconnect_and_send_are_serialized() -> None:
+    import threading
+
+    bus = NexArmMotorsBus("/dev/null")
+    entered = threading.Event()
+    release = threading.Event()
+    mock_serial = MagicMock(is_open=True)
+
+    def slow_write(_frame: bytes) -> None:
+        entered.set()
+        release.wait(timeout=2.0)
+
+    mock_serial.write.side_effect = slow_write
+    bus._serial = mock_serial
+
+    t = threading.Thread(target=bus.write_positions, args=([2048] * 6,))
+    t.start()
+    assert entered.wait(timeout=2.0)
+
+    done_disconnect = threading.Event()
+
+    def do_disconnect() -> None:
+        bus.disconnect()
+        done_disconnect.set()
+
+    td = threading.Thread(target=do_disconnect)
+    td.start()
+    # disconnect() must wait for the in-flight _send() lock rather than clearing _serial mid-write
+    assert not done_disconnect.wait(timeout=0.05)
+    release.set()
+    t.join(timeout=2.0)
+    td.join(timeout=2.0)
+    assert not bus.is_connected
