@@ -1,0 +1,38 @@
+# Run B: 261118's recipe with history over a whole libero_10 episode (see README.md):
+#   CUDA_VISIBLE_DEVICES=6 uv run lerobot-train --config_path experiments/261119-dem-history-ablation-libero/train_longhist.yaml
+dataset:
+  repo_id: lerobot/libero
+  revision: a1aaacb7f6cd6ee5fb43120f673cebb0cfea7dd4
+  image_transforms:
+    enable: true
+
+policy:
+  type: dem
+  push_to_hub: false
+  device: cuda
+  camera_keys: [observation.images.image, observation.images.image2]
+  # 26 buckets of 20 env steps = 520 steps, the libero_10 episode limit (longest demo: 505 steps).
+  history_buckets: 26
+  history_bucket_frames: 20
+  history_dropout: 0.2
+  camera_dropout_keys: [observation.images.image]
+  camera_dropout_prob: 0.3
+  scheduler_warmup_steps: 2000
+  scheduler_decay_steps: 100000
+
+ema:
+  enable: true
+  decay: 0.999
+
+output_dir: experiments/261119-dem-history-ablation-libero/outputs/train_longhist
+job_name: 261119-dem-longhist-libero
+seed: 1000
+batch_size: 32
+num_workers: 8
+steps: 100000
+save_freq: 50000
+log_freq: 200
+env_eval_freq: 0
+
+wandb:
+  enable: false
