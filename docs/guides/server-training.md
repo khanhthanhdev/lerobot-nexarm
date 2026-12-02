@@ -176,14 +176,14 @@ tail -f logs/turbovla_<job_id>.out
 
 Every `--log_freq` steps (200 by default), lerobot-train logs the step, the samples and episodes seen, the epoch, the loss, the gradient norm, the learning rate and the timings (`step`, `smpl`, `ep`, `epch`, `loss`, `grdn`, `lr`, `data_s`, `updt_s`).
 
-### Weights & Biases (WandB)
+### Trackio
 
-Enable online logging by adding the WandB flags to any of the commands above (the launchers pass extra flags through):
+Enable online logging by adding the Trackio flags to any of the commands above (the launchers pass extra flags through):
 
 ```bash
 REPO_ID=thanhkt/nexarm_stack_bowls_sim_mapped bash scripts/nexarm/train_turbovla_single_gpu.sh \
     ~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_sim_mapped outputs/train/nexarm_turbovla 16 50000 5000 \
-    --wandb.enable=true --wandb.project=nexarm-turbovla
+    --trackio.enable=true --trackio.project=nexarm-turbovla
 ```
 
 ---

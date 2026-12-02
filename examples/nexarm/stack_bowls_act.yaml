@@ -29,5 +29,5 @@ eval_steps: 5000
 max_eval_samples: 256
 env_eval_freq: 0
 
-wandb:
+trackio:
   enable: false

@@ -166,13 +166,13 @@ def test_nexarm_env_lerobot_factory():
         episode_length=50,
     )
     env_dict = make_env(cfg, n_envs=1)
-    assert "nexarm" in env_dict
-    assert 0 in env_dict["nexarm"]
+    assert "NexArmPickPlace-v0" in env_dict
+    assert 0 in env_dict["NexArmPickPlace-v0"]
 
-    vec_env = env_dict["nexarm"][0]
+    vec_env = env_dict["NexArmPickPlace-v0"][0]
     obs, info = vec_env.reset()
-    assert "agent_pos" in obs
-    assert obs["agent_pos"].shape == (1, 6)
+    assert "observation.state" in obs
+    assert obs["observation.state"].shape == (1, 6)
 
     vec_env.close()
 
@@ -184,7 +184,7 @@ def test_nexarm_env_lerobot_factory():
 def test_nexarm_env_exposes_max_episode_steps_to_lerobot_eval(task, episode_length, expected):
     """lerobot-eval reads `_max_episode_steps` through the vector env, with or without --env.episode_length."""
     cfg = NexArmEnv(task=task, obs_type="state", episode_length=episode_length)
-    vec_env = make_env(cfg, n_envs=1)["nexarm"][0]
+    vec_env = make_env(cfg, n_envs=1)[task][0]
     assert vec_env.call("_max_episode_steps")[0] == expected
     vec_env.close()
 
@@ -404,9 +404,9 @@ def test_nexarm_env_config_sizes_environment_state_by_task():
     assert NexArmEnv(obs_type="state").features["environment_state"].shape == (6,)
     stack = NexArmEnv(task="NexArmStackBowls-v0", obs_type="state")
     assert stack.features["environment_state"].shape == (9,)
-    env = make_env(stack, n_envs=1)["nexarm"][0]
+    env = make_env(stack, n_envs=1)["NexArmStackBowls-v0"][0]
     obs, _ = env.reset(seed=0)
-    assert obs["environment_state"].shape == (1, 9)
+    assert obs["observation.environment_state"].shape == (1, 9)
     assert len(env.call("task_description")[0]) > 0
     env.close()
 
@@ -734,7 +734,7 @@ def test_lerobot_eval_reports_stack_bowls_success_and_stage_rates():
 
     cfg = NexArmEnv(task="NexArmStackBowls-v0", obs_type="state", episode_length=30)
     envs = make_env(cfg, n_envs=1)
-    env = envs["nexarm"][0].envs[0].unwrapped
+    env = envs["NexArmStackBowls-v0"][0]._envs[0].unwrapped
 
     class StackThenHold(PreTrainedPolicy):
         """Puts the bowls in a released stack without picking them, then holds the arm still."""

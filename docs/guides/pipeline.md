@@ -188,7 +188,7 @@ uv run lerobot-train \
     --batch_size=32 \
     --steps=100000 \
     --save_freq=25000 \
-    --wandb.enable=false
+    --trackio.enable=false
 ```
 
 If VRAM is limited (< 8 GB), reduce `--batch_size=16` or `--batch_size=8`. How many steps and which batch to use: [Training tips](training-tips.md#3-how-long-should-i-train). Checkpoints are saved to:
