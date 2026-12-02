@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8">
+<title>Kiến trúc DEM + Q(s), φ</title>
+<style>
+:root{--ink:#111827;--mute:#4b5563;--line:#94a3b8}
+*{box-sizing:border-box}
+body{margin:0;padding:20px 24px;background:#f8fafc;color:var(--ink);font-family:"Segoe UI",system-ui,-apple-system,sans-serif}
+h1{font-size:18px;margin:0 0 2px}
+.sub{color:var(--mute);font-size:13px;margin-bottom:12px}
+svg{display:block;width:100%;height:auto;background:#fff;border:1px solid #e2e8f0;border-radius:10px}
+svg text{font-family:"Segoe UI",system-ui,sans-serif;fill:var(--ink)}
+.col{font-size:12px;font-weight:700;fill:#334155;letter-spacing:.3px}
+.bt{font-size:13px;font-weight:600}
+.bs{font-size:11.5px;fill:#475569}
+.m{font-family:"Cambria Math","Times New Roman",serif;font-size:14px;font-style:italic}
+.ms{font-family:"Cambria Math","Times New Roman",serif;font-size:12.5px;font-style:italic;fill:#1f2937}
+.grid{display:grid;grid-template-columns:1fr 1.2fr 1.25fr 1fr;gap:12px;margin-top:14px}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px}
+.card h3{margin:0 0 8px;font-size:13.5px;color:#1e3a8a}
+.eq{font-family:"Cambria Math","Times New Roman",serif;font-size:14.5px;white-space:nowrap;line-height:1.9;margin:2px 0}
+.eq i{font-style:italic}
+.eq .n{color:#64748b;font-family:"Segoe UI",sans-serif;font-size:11px;margin-left:10px}
+.txt{font-size:12px;color:var(--mute);line-height:1.5;margin:4px 0}
+table{border-collapse:collapse;width:100%;font-size:12px}
+th,td{border-bottom:1px solid #e5e7eb;padding:4px 6px;text-align:left}
+th{color:#334155;background:#f1f5f9}
+td{white-space:nowrap} td.r{text-align:right;font-variant-numeric:tabular-nums}
+</style></head><body>
+<h1>DEM + đường cong Q(s) + đồng hồ đơn điệu φ</h1>
+<div class="sub">Cấu hình vòng A trên sweep6: 2 camera 224 px, head <b>small</b>, chunk <i>H</i> = 16, hành động <i>A</i> = 8 (7 khớp + gripper), <i>L</i> = 12 điểm điều khiển, <i>K</i> = 5 nút đồng hồ. Tham số train được 116M / tổng 338M.</div>
+
+<svg viewBox="0 0 1240 540" xmlns="http://www.w3.org/2000/svg">
+<defs>
+ <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1L10,5L0,9z" fill="#64748b"/></marker>
+ <marker id="arb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1L10,5L0,9z" fill="#2563eb"/></marker>
+ <pattern id="frz" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#ecfdf5"/><line x1="0" y1="0" x2="0" y2="8" stroke="#a7f3d0" stroke-width="3"/></pattern>
+</defs>
+<style>.a{stroke:#64748b;stroke-width:1.4;fill:none;marker-end:url(#ar)} .ab{stroke:#2563eb;stroke-width:1.6;fill:none;marker-end:url(#arb)} .bx{stroke-width:1.4}</style>
+
+<!-- column headers -->
+<text class="col" x="20" y="26">① ĐẦU VÀO</text>
+<text class="col" x="200" y="26">② BACKBONE</text>
+<text class="col" x="440" y="26">③ ĐIỀU KIỆN</text>
+<text class="col" x="700" y="26">④ MEANFLOW HEAD (small, ~27M)</text>
+<text class="col" x="1000" y="26">⑤ GIẢI MÃ ĐẦU RA</text>
+<line x1="185" y1="36" x2="185" y2="525" stroke="#eef2f7"/><line x1="425" y1="36" x2="425" y2="525" stroke="#eef2f7"/>
+<line x1="685" y1="36" x2="685" y2="525" stroke="#eef2f7"/><line x1="985" y1="36" x2="985" y2="525" stroke="#eef2f7"/>
+
+<!-- ① inputs -->
+<rect class="bx" x="20" y="50" width="150" height="70" rx="8" fill="#eef2ff" stroke="#6366f1"/>
+<text class="bt" x="32" y="74">Ảnh RGB</text><text class="bs" x="32" y="93">exterior + wrist</text><text class="bs" x="32" y="109">2 × 224 × 224</text>
+<rect class="bx" x="20" y="150" width="150" height="70" rx="8" fill="#ecfdf5" stroke="#10b981"/>
+<text class="bt" x="32" y="174">Câu lệnh</text><text class="bs" x="32" y="193">≤ 32 token</text>
+<rect class="bx" x="20" y="250" width="150" height="70" rx="8" fill="#fff7ed" stroke="#f97316"/>
+<text class="bt" x="32" y="274">Proprio <tspan class="m">q</tspan> ∈ ℝ<tspan dy="-5" font-size="10">9</tspan></text><text class="bs" x="32" y="293">state 8 + tốc độ băng</text><text class="bs" x="32" y="309"><tspan class="ms">v</tspan> = (|v<tspan font-size="9" dy="3">belt</tspan><tspan dy="-3">| − 0,25)/0,15</tspan></text>
+<rect class="bx" x="20" y="375" width="150" height="70" rx="8" fill="#fdf2f8" stroke="#db2777"/>
+<text class="bt" x="32" y="399">Chunk nhiễu</text><text class="ms" x="32" y="420">z<tspan font-size="9" dy="3">t</tspan><tspan dy="-3"> = (1−t) x + t ε</tspan></text><text class="bs" x="32" y="437">16 × 8</text>
+<rect class="bx" x="20" y="465" width="150" height="55" rx="8" fill="#f5f3ff" stroke="#8b5cf6"/>
+<text class="bt" x="32" y="488">Khoảng (<tspan class="m">r</tspan>, <tspan class="m">t</tspan>)</text><text class="bs" x="32" y="507">0 ≤ r ≤ t ≤ 1</text>
+
+<!-- ② backbones -->
+<rect class="bx" x="200" y="50" width="210" height="70" rx="8" fill="#e0e7ff" stroke="#4338ca"/>
+<text class="bt" x="212" y="72">DINOv3 ConvNeXt-B · ~88M</text><text class="bs" x="212" y="91">stage 3, stride 16 → 512-d</text><text class="bs" x="212" y="108">fine-tune, bf16 → <tspan class="ms">V</tspan> ∈ ℝ<tspan dy="-4" font-size="9">392×512</tspan></text>
+<rect class="bx" x="200" y="150" width="210" height="70" rx="8" fill="url(#frz)" stroke="#047857"/>
+<text class="bt" x="212" y="172">NeoBERT · ~220M ❄</text><text class="bs" x="212" y="191">đóng băng, cache theo câu lệnh</text><text class="bs" x="212" y="208"><tspan class="ms">L</tspan> ∈ ℝ<tspan dy="-4" font-size="9">32×768</tspan></text>
+<rect class="bx" x="200" y="250" width="210" height="70" rx="8" fill="#ffedd5" stroke="#c2410c"/>
+<text class="bt" x="212" y="274">Chuẩn hoá z-score</text><text class="bs" x="212" y="293">thống kê của dataset</text>
+<rect class="bx" x="200" y="465" width="210" height="55" rx="8" fill="#ede9fe" stroke="#7c3aed"/>
+<text class="bt" x="212" y="488">Sinusoidal + MLP</text><text class="bs" x="212" y="507">emb<tspan font-size="9" dy="3">r</tspan><tspan dy="-3">(r), emb</tspan><tspan font-size="9" dy="3">t</tspan><tspan dy="-3">(t) ∈ ℝ³⁸⁴</tspan></text>
+<path class="a" d="M170,85H198"/><path class="a" d="M170,185H198"/><path class="a" d="M170,285H198"/><path class="a" d="M170,492H198"/>
+
+<!-- ③ conditioning -->
+<rect class="bx" x="440" y="50" width="230" height="180" rx="8" fill="#f8fafc" stroke="#475569"/>
+<text class="bt" x="452" y="72">Context <tspan class="m">C</tspan> ∈ ℝ<tspan dy="-5" font-size="10">425×384</tspan></text>
+<rect x="452" y="84" width="206" height="38" rx="5" fill="#e0e7ff"/><text class="ms" x="462" y="108">V W<tspan font-size="9" dy="3">v</tspan><tspan dy="-3"> + e</tspan><tspan font-size="9" dy="3">v</tspan></text><text class="bs" x="650" y="108" text-anchor="end">392 token</text>
+<rect x="452" y="130" width="206" height="38" rx="5" fill="#d1fae5"/><text class="ms" x="462" y="154">L W<tspan font-size="9" dy="3">l</tspan><tspan dy="-3"> + e</tspan><tspan font-size="9" dy="3">l</tspan></text><text class="bs" x="650" y="154" text-anchor="end">32 token</text>
+<rect x="452" y="176" width="206" height="38" rx="5" fill="#ffedd5"/><text class="ms" x="462" y="200">q W<tspan font-size="9" dy="3">q</tspan><tspan dy="-3"> + e</tspan><tspan font-size="9" dy="3">q</tspan></text><text class="bs" x="650" y="200" text-anchor="end">1 token</text>
+<rect class="bx" x="440" y="275" width="230" height="80" rx="8" fill="#fefce8" stroke="#ca8a04"/>
+<text class="bt" x="452" y="297">Vector toàn cục <tspan class="m">g</tspan> ∈ ℝ³⁸⁴</text>
+<text class="ms" x="452" y="319">g = MLP(LN[Pool<tspan font-size="9" dy="3">1..4</tspan><tspan dy="-3">(L) ‖ qW′</tspan><tspan font-size="9" dy="3">q</tspan><tspan dy="-3">])</tspan></text>
+<text class="bs" x="452" y="340">4 query học được pool câu lệnh</text>
+<rect class="bx" x="440" y="455" width="230" height="65" rx="8" fill="#f5f3ff" stroke="#7c3aed"/>
+<text class="bt" x="452" y="477">Điều kiện AdaLN</text>
+<text class="ms" x="452" y="501">c = emb<tspan font-size="9" dy="3">r</tspan><tspan dy="-3">(r) + emb</tspan><tspan font-size="9" dy="3">t</tspan><tspan dy="-3">(t) + g</tspan></text>
+<path class="a" d="M410,85H450"/><path class="a" d="M410,185H425V149H450"/><path class="a" d="M410,285H430V195H450"/>
+<path class="a" d="M410,200H418V300H438"/><path class="a" d="M410,300H438"/>
+<path class="a" d="M555,355V453"/><path class="a" d="M410,492H438"/>
+
+<!-- ④ head -->
+<rect class="bx" x="700" y="45" width="270" height="480" rx="10" fill="#eff6ff" stroke="#1d4ed8"/>
+<rect class="bx" x="716" y="60" width="238" height="44" rx="6" fill="#fff" stroke="#93c5fd"/>
+<text class="bt" x="728" y="80">LayerNorm</text><text class="ms" x="728" y="97">h ∈ ℝ<tspan dy="-4" font-size="9">16×384</tspan></text>
+<rect x="716" y="128" width="238" height="300" rx="8" fill="none" stroke="#1d4ed8" stroke-dasharray="5 4"/>
+<text class="bt" x="912" y="148" fill="#1d4ed8">× 8</text><text class="bs" x="728" y="148">CrossBlock</text>
+<rect class="bx" x="728" y="160" width="214" height="100" rx="6" fill="#fff" stroke="#93c5fd"/>
+<text class="bt" x="740" y="182">Gated cross-attention</text>
+<text class="ms" x="740" y="206">h ← h + λ ⊙ CA(LN h, C)</text>
+<text class="bs" x="740" y="228">token hành động → 425 token</text><text class="bs" x="740" y="246">λ khởi tạo 0</text>
+<rect class="bx" x="728" y="290" width="214" height="124" rx="6" fill="#fff" stroke="#93c5fd"/>
+<text class="bt" x="740" y="312">AdaLN-Zero block</text>
+<text class="ms" x="740" y="336">(β,γ,α)<tspan font-size="9" dy="3">1,2</tspan><tspan dy="-3"> = W</tspan><tspan font-size="9" dy="3">ada</tspan><tspan dy="-3"> SiLU(c)</tspan></text>
+<text class="ms" x="740" y="360">h ← h + α₁⊙SA(γ₁⊙LN h + β₁)</text>
+<text class="ms" x="740" y="384">h ← h + α₂⊙MLP(γ₂⊙LN h + β₂)</text>
+<text class="bs" x="740" y="404">self-attention giữa 16 token</text>
+<rect class="bx" x="716" y="452" width="238" height="58" rx="6" fill="#fff" stroke="#93c5fd"/>
+<text class="bt" x="728" y="474">Embedding hành động</text><text class="ms" x="728" y="497">h⁰ = z<tspan font-size="9" dy="3">t</tspan><tspan dy="-3"> W</tspan><tspan font-size="9" dy="3">a</tspan><tspan dy="-3"> + P</tspan><tspan font-size="9" dy="3">pos</tspan></text>
+<path class="a" d="M835,452V416"/><path class="a" d="M835,290V262"/><path class="a" d="M835,160V106"/>
+<text class="bs" x="845" y="280" fill="#b91c1c">block 4 → 𝓛_disp</text>
+<path class="a" d="M170,410H690V481H714"/>
+<path class="a" d="M670,140H700V210H726"/>
+<path class="a" d="M670,487H690V352H726"/>
+
+<!-- ⑤ decoders -->
+<rect class="bx" x="1000" y="45" width="222" height="88" rx="8" fill="#fef2f2" stroke="#dc2626"/>
+<text class="bt" x="1012" y="66">e0 · xuất vận tốc</text>
+<text class="ms" x="1012" y="91">u<tspan font-size="9" dy="3">θ</tspan><tspan dy="-3"> = h W</tspan><tspan font-size="9" dy="3">o</tspan><tspan dy="-3"> ∈ ℝ</tspan><tspan dy="-5" font-size="9">16×8</tspan></text>
+<text class="bs" x="1012" y="115">không có Q, không có φ</text>
+<rect class="bx" x="1000" y="150" width="222" height="375" rx="8" fill="#faf5ff" stroke="#9333ea"/>
+<text class="bt" x="1012" y="171">e3 / e4 · đường cong + đồng hồ</text>
+<rect x="1010" y="190" width="98" height="90" rx="5" fill="#fff" stroke="#e9d5ff"/>
+<text class="bs" x="1016" y="206" font-weight="600">Đường cong</text>
+<text class="ms" x="1016" y="226">Y = h W<tspan font-size="9" dy="3">o</tspan></text>
+<text class="ms" x="1016" y="246">C = P Y</text>
+<text class="bs" x="1016" y="268">12 × 8 điểm đk.</text>
+<rect x="1114" y="190" width="100" height="90" rx="5" fill="#fff" stroke="#e9d5ff"/>
+<text class="bs" x="1120" y="206" font-weight="600">Đồng hồ</text>
+<text class="ms" x="1120" y="226">ℓ = Pool<tspan font-size="9" dy="3">5</tspan><tspan dy="-3">(h w</tspan><tspan font-size="9" dy="3">φ</tspan><tspan dy="-3">)</tspan></text>
+<text class="ms" x="1120" y="246">φ = cumsum Δ</text>
+<text class="bs" x="1120" y="268">0=φ₀&lt;…&lt;φ₁₅=1</text>
+<rect x="1010" y="300" width="204" height="54" rx="5" fill="#fff" stroke="#e9d5ff"/>
+<text class="bs" x="1016" y="318" font-weight="600">Lấy mẫu đường theo đồng hồ</text>
+<text class="ms" x="1016" y="341">x̂<tspan font-size="9" dy="3">h</tspan><tspan dy="-3"> = Q(φ</tspan><tspan font-size="9" dy="3">h</tspan><tspan dy="-3">) = B(φ</tspan><tspan font-size="9" dy="3">h</tspan><tspan dy="-3">) C</tspan></text>
+<rect x="1010" y="380" width="204" height="60" rx="5" fill="#fff" stroke="#e9d5ff"/>
+<text class="bs" x="1016" y="398" font-weight="600">Vận tốc ngầm định (khi train)</text>
+<text class="ms" x="1016" y="424">u<tspan font-size="9" dy="3">θ</tspan><tspan dy="-3"> = (z</tspan><tspan font-size="9" dy="3">t</tspan><tspan dy="-3"> − x̂) / max(t, 10⁻³)</tspan></text>
+<rect x="1010" y="460" width="204" height="54" rx="5" fill="#ecfdf5" stroke="#86efac"/>
+<text class="bs" x="1016" y="478" font-weight="600">Suy luận 1 bước (r=0, t=1, z=ε)</text>
+<text class="ms" x="1016" y="501">ε − u<tspan font-size="9" dy="3">θ</tspan><tspan dy="-3">(ε,0,1) = x̂ → chạy 8/16</tspan></text>
+<path class="a" d="M1059,280V298"/><path class="a" d="M1164,280V289H1112V298"/>
+<path class="a" d="M1112,354V378"/><path class="a" d="M1112,440V458"/>
+<path class="ab" d="M954,82H980V89H998"/>
+<path class="ab" d="M980,89V235H1008"/>
+<path class="ab" d="M980,183H1164V188"/>
+</svg>
+
+<div class="grid">
+<div class="card"><h3>③ Điều kiện</h3>
+<div class="eq"><i>C</i> = [<i>VW</i><sub>v</sub>+<i>e</i><sub>v</sub> ‖ <i>LW</i><sub>l</sub>+<i>e</i><sub>l</sub> ‖ <i>qW</i><sub>q</sub>+<i>e</i><sub>q</sub>]</div>
+<div class="eq"><i>g</i> = MLP(LN[Pool<sub>1..4</sub>(<i>L</i>) ‖ <i>qW</i>′<sub>q</sub>])</div>
+<div class="eq"><i>c</i> = emb<sub>r</sub>(<i>r</i>) + emb<sub>t</sub>(<i>t</i>) + <i>g</i></div>
+<p class="txt">Quan sát đi vào head qua hai đường: từng token qua cross-attention vào <i>C</i>, và tổng hợp qua AdaLN bằng <i>c</i>. Tốc độ băng nằm trong <i>q</i>, nên có ở cả hai đường. Lớp cuối của MLP tạo <i>g</i> khởi tạo bằng 0.</p></div>
+
+<div class="card"><h3>⑤ Bộ giải mã Q–φ (e3, e4)</h3>
+<div class="eq"><i>Q</i>(<i>s</i>) = Σ<sub>l=1..12</sub> <i>B</i><sub>l</sub>(<i>s</i>) <i>C</i><sub>l</sub></div><div class="eq"><i>C</i> = <i>P Y</i>, &nbsp;<i>P</i> = <i>B</i>(<i>s̄</i>)<sup>+</sup><span class="n">s̄<sub>j</sub> = j/15</span></div>
+<div class="eq">ℓ̃ = interp<sub>5→15</sub>(ℓ) ∈ ℝ<sup>15</sup></div><div class="eq">Δ<sub>i</sub> = ε + (1 − 15ε) · softmax(ℓ̃)<sub>i</sub></div>
+<div class="eq">φ<sub>0</sub> = 0, &nbsp;φ<sub>h</sub> = Σ<sub>i≤h</sub> Δ<sub>i</sub>, &nbsp;<i>x̂</i><sub>h</sub> = <i>Q</i>(φ<sub>h</sub>)<span class="n">ε = 10⁻⁴</span></div>
+<p class="txt"><i>B</i> là cơ sở B-spline bậc ba đều. <i>P</i> cố định (giả nghịch đảo), nên head vẫn giữ 16 token. e3 dùng φ<sub>h</sub> = h/15; e4a/e4b lấy ℓ từ <i>h</i> (khởi tạo 0, tức là bắt đầu từ đồng hồ đều); e4g dùng ℓ là tham số toàn cục.</p></div>
+
+<div class="card"><h3>Mục tiêu huấn luyện</h3>
+<div class="eq"><i>u</i><sub>tgt</sub> = (ε − <i>x</i>) − (<i>t</i> − <i>r</i>) · d<i>u</i><sub>θ</sub>/d<i>t</i></div><div class="eq" style="margin-top:-6px"><span class="n" style="margin:0">d/d<i>t</i> tính bằng JVP, sg = stop-grad</span></div>
+<div class="eq">𝓛<sub>MF</sub> = ‖<i>u</i><sub>θ</sub>(<i>z</i><sub>t</sub>, <i>r</i>, <i>t</i>) − sg(<i>u</i><sub>tgt</sub>)‖²</div>
+<div class="eq">𝓛 = 𝓛<sub>MF</sub> + 0,25 𝓛<sub>disp</sub></div><div class="eq">&nbsp;&nbsp;&nbsp;+ λ<sub>mse</sub>‖<i>x̂</i>(ε′, 0, 1) − <i>x</i>‖²<span class="n">điểm suy luận</span></div>
+<div class="eq">&nbsp;&nbsp;&nbsp;+ λ<sub>φ</sub>‖φ − φ*‖² + λ<sub>Q</sub>‖<i>B</i>(<i>s̄</i>)<i>C</i> − <i>Q</i>*‖²</div>
+<p class="txt">φ* là đồng hồ của demo theo độ dài cung: <i>w</i><sub>i</sub> ∝ ‖<i>x</i><sub>i+1</sub> − <i>x</i><sub>i</sub>‖ + η. <i>Q</i>* là demo lấy mẫu lại tại <i>s̄</i>. Một nửa số mẫu có <i>r</i> = <i>t</i> (flow matching thường).</p></div>
+
+<div class="card"><h3>Các nhánh của vòng A</h3>
+<table><tr><th>Nhánh</th><th>Đầu ra</th><th>φ</th><th>λ<sub>mse</sub> / λ<sub>φ</sub>,λ<sub>Q</sub></th><th>Băng chạy</th></tr>
+<tr><td>e0</td><td><i>u</i></td><td>–</td><td>0 / 0</td><td class="r"><b>63,0%</b></td></tr>
+<tr><td>e1</td><td><i>x̂</i></td><td>–</td><td>0 / 0</td><td class="r">55,8%</td></tr>
+<tr><td>e2</td><td><i>x̂</i></td><td>–</td><td>1 / 0</td><td class="r">59,3%</td></tr>
+<tr><td>e3</td><td><i>Q</i>, φ</td><td>đều</td><td>1 / 0</td><td class="r">54,0%</td></tr>
+<tr><td>e4a</td><td><i>Q</i>, φ</td><td>quan sát</td><td>1 / 0</td><td class="r">60,8%</td></tr>
+<tr><td>e4b</td><td><i>Q</i>, φ</td><td>quan sát</td><td>1 / 1</td><td class="r">53,0%</td></tr>
+<tr><td>e4g</td><td><i>Q</i>, φ</td><td>toàn cục</td><td>1 / 1</td><td class="r">47,0%</td></tr>
+<tr><td>e0n</td><td><i>u</i> (bỏ <i>v</i>)</td><td>–</td><td>0 / 0</td><td class="r">24,3%</td></tr></table>
+<p class="txt">Một seed, 400 episode mỗi nhánh. Suy luận: 1 lần gọi head mỗi chunk, khoảng 7 ms trên A5000.</p></div>
+</div>
+</body></html>

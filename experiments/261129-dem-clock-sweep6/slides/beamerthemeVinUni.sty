@@ -1,0 +1,528 @@
+% beamerthemeVinUni.sty -- academic VinUniversity Beamer theme.
+%   \usetheme{VinUni}                     default
+%   \usetheme[nowatermark]{VinUni}        no faint logo behind the cover
+%   \usetheme[nosectionpages]{VinUni}     no outline slide at each \section
+% Fonts: Latin Modern (LaTeX default). Vietnamese: load fontenc T5 + babel in main.tex.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{beamerthemeVinUni}[2026/11/28 v3 VinUniversity academic Beamer theme]
+
+\newif\ifvin@watermark \vin@watermarktrue
+\newif\ifvin@sectionpages \vin@sectionpagestrue
+\DeclareOptionBeamer{nowatermark}{\vin@watermarkfalse}
+\DeclareOptionBeamer{nosectionpages}{\vin@sectionpagesfalse}
+\ProcessOptionsBeamer
+
+\RequirePackage{lmodern}
+\RequirePackage{tikz}
+\usetikzlibrary{shapes.symbols, shapes.geometric, arrows.meta, backgrounds}
+\RequirePackage[most]{tcolorbox}
+\RequirePackage{amssymb}
+\RequirePackage{listings}
+\RequirePackage{algpseudocode}
+\RequirePackage{qrcode}
+
+% ------------------------------------------------------------------ palette
+% Brand colours (sampled from the VinUni logo) plus supporting tones.
+\definecolor{vinblue}{HTML}{314B7C}   % primary
+\definecolor{vinnavy}{HTML}{1D2C4F}   % dark primary
+\definecolor{vinred}{HTML}{C83538}    % accent
+\definecolor{vinsky}{HTML}{3B82C4}
+\definecolor{vingreen}{HTML}{2E8B57}
+\definecolor{vinamber}{HTML}{D48A1E}
+\definecolor{vinslate}{HTML}{5B6475}  % muted text
+\definecolor{vinink}{HTML}{1E2433}    % body text
+\definecolor{vinmist}{HTML}{EEF1F6}   % light surface
+
+\newcommand{\vinunilogo}{VinUniLogo.png}
+\newcommand{\vinunilogowhite}{VinUniLogo-white.png}
+\newcommand{\vinuniicon}{VinUniIcon.png}
+% \instlogo[file]: small logo in front of an affiliation (default: VinUni chevron).
+\newcommand{\instlogo}[1][\vinuniicon]{\raisebox{-0.22em}{\includegraphics[height=1.05em]{#1}}\hspace{0.45em}}
+\newcommand{\faculty}{College of Engineering and Computer Science}
+
+\newlength{\vin@barh}
+\setlength{\vin@barh}{1.25cm}
+
+\mode<presentation>
+
+% ------------------------------------------------------------------ base
+\setbeamersize{text margin left=0.8cm, text margin right=0.8cm}
+\setbeamertemplate{navigation symbols}{}
+
+\setbeamercolor{normal text}{fg=vinink, bg=white}
+\setbeamercolor{structure}{fg=vinblue}
+\setbeamercolor{alerted text}{fg=vinred}
+\setbeamercolor{example text}{fg=vingreen}
+\setbeamercolor{title}{fg=white, bg=vinblue}
+\setbeamercolor{subtitle}{fg=white!80!vinblue}
+\setbeamercolor{author}{fg=vinink}
+\setbeamercolor{institute}{fg=vinslate}
+\setbeamercolor{date}{fg=vinslate}
+\setbeamercolor{author in head/foot}{fg=white, bg=vinnavy}
+\setbeamercolor{title in head/foot}{fg=white, bg=vinblue}
+\setbeamercolor{date in head/foot}{fg=vinnavy, bg=vinmist}
+\setbeamercolor{item}{fg=vinred}
+\setbeamercolor{subitem}{fg=vinblue}
+\setbeamercolor{item projected}{fg=white, bg=vinblue}
+\setbeamercolor{section in toc}{fg=vinink}
+\setbeamercolor{caption name}{fg=vinblue}
+\setbeamercolor{bibliography entry author}{fg=vinink}
+\setbeamercolor{bibliography entry note}{fg=vinslate}
+
+\setbeamerfont{title}{size=\LARGE, series=\bfseries}
+\setbeamerfont{subtitle}{size=\normalsize, series=\mdseries}
+\setbeamerfont{author}{size=\normalsize, series=\bfseries}
+\setbeamerfont{institute}{size=\small}
+\setbeamerfont{date}{size=\small}
+\setbeamerfont{frametitle}{size=\Large, series=\bfseries}
+\setbeamerfont{framesubtitle}{size=\footnotesize}
+\setbeamerfont{block title}{series=\bfseries}
+\setbeamerfont{footline}{size=\tiny}
+\setbeamerfont{caption}{size=\footnotesize}
+
+\setbeamertemplate{itemize items}[triangle]
+\setbeamertemplate{itemize subitem}[circle]
+\setbeamertemplate{enumerate items}[circle]
+\setbeamertemplate{section in toc}[circle]
+\setbeamertemplate{subsection in toc}[square]
+\setbeamertemplate{caption}[numbered]
+\setbeamertemplate{bibliography item}[text]
+
+% Blocks: blue, red (alert) and green (example) titles on light bodies.
+% Drawn with tcolorbox: beamer's own rounded blocks paint title and body as two
+% abutting shapes, which shows a light hairline between them at low zoom.
+% The frame (under both parts) takes the body colour so no edge colour leaks.
+\tcbset{vinblock/.style={enhanced, arc=4pt, boxrule=0pt, left=6pt, right=6pt, top=4pt, bottom=5pt,
+    toptitle=2pt, bottomtitle=2pt, fonttitle=\usebeamerfont{block title}, before skip=0pt, after skip=0pt}}
+\newcommand{\vin@blockbegin}[1]{%
+    \par\vskip\medskipamount
+    \usebeamercolor{block title#1}\colorlet{vin@bt}{bg}\colorlet{vin@btf}{fg}%
+    \usebeamercolor{block body#1}\colorlet{vin@bb}{bg}\colorlet{vin@bbf}{fg}%
+    \ifx\insertblocktitle\@empty\tcbset{vin@title/.style={}}%
+    \else\tcbset{vin@title/.style={title={\insertblocktitle}}}\fi
+    \begin{tcolorbox}[vinblock, vin@title, colframe=vin@bb, colback=vin@bb,
+        coltext=vin@bbf, colbacktitle=vin@bt, coltitle=vin@btf]}
+\newcommand{\vin@blockend}{\end{tcolorbox}\par\vskip\smallskipamount}
+\setbeamertemplate{block begin}{\vin@blockbegin{}}
+\setbeamertemplate{block end}{\vin@blockend}
+\setbeamertemplate{block alerted begin}{\vin@blockbegin{ alerted}}
+\setbeamertemplate{block alerted end}{\vin@blockend}
+\setbeamertemplate{block example begin}{\vin@blockbegin{ example}}
+\setbeamertemplate{block example end}{\vin@blockend}
+\setbeamercolor{block title}{fg=white, bg=vinblue}
+\setbeamercolor{block body}{fg=vinink, bg=vinmist}
+\setbeamercolor{block title alerted}{fg=white, bg=vinred}
+\setbeamercolor{block body alerted}{fg=vinink, bg=vinred!7}
+\setbeamercolor{block title example}{fg=white, bg=vingreen}
+\setbeamercolor{block body example}{fg=vinink, bg=vingreen!7}
+
+% ------------------------------------------------------------------ frame title
+% Full-width blue bar with the title, a thin red rule, white logo at the right.
+\setbeamertemplate{headline}{}
+\setbeamertemplate{frametitle}{%
+    \nointerlineskip
+    \vbox to \dimexpr\vin@barh+0.3cm\relax{%
+        \hbox{%
+        \begin{tikzpicture}[remember picture, overlay]
+            % Blue runs under the red rule (and past the page edge) so viewers
+            % that anti-alias each fill separately show no light seam between them.
+            \fill[vinblue] ([xshift=-1pt, yshift=1pt]current page.north west)
+                rectangle ([xshift=1pt, yshift=-\vin@barh-1pt]current page.north east);
+            \fill[vinred] ([xshift=-1pt, yshift=-\vin@barh]current page.north west)
+                rectangle ([xshift=1pt, yshift=-\vin@barh-1.5pt]current page.north east);
+            \node[anchor=west, inner sep=0pt, text width=\dimexpr\paperwidth-4.4cm\relax, align=left]
+                at ([xshift=0.8cm, yshift=-0.5*\vin@barh]current page.north west) {%
+                    {\raggedright\usebeamerfont{frametitle}\color{white}\insertframetitle\par}%
+                    \ifx\insertframesubtitle\@empty\else
+                        \vspace{1pt}%
+                        {\raggedright\usebeamerfont{framesubtitle}\color{white!78!vinblue}\insertframesubtitle\par}%
+                    \fi};
+            \node[anchor=east, inner sep=0pt]
+                at ([xshift=-0.8cm, yshift=-0.5*\vin@barh]current page.north east)
+                {\includegraphics[height=0.72cm]{\vinunilogowhite}};
+        \end{tikzpicture}}%
+        \vss}%
+}
+
+% ------------------------------------------------------------------ footline
+% Three parts: author | title | date and frame number.
+% The three backgrounds are drawn first as overlapping rectangles that bleed
+% past the page edge; separate abutting boxes leave hairline seams at low zoom.
+\setbeamertemplate{footline}{%
+    \leavevmode%
+    \hbox{%
+        \begin{tikzpicture}[overlay]
+            \usebeamercolor{title in head/foot}%
+            \fill[bg] (-1pt,-1.2ex-1pt) rectangle (\paperwidth+1pt,2.6ex);
+            \usebeamercolor{author in head/foot}%
+            \fill[bg] (-1pt,-1.2ex-1pt) rectangle (.28\paperwidth+0.5pt,2.6ex);
+            \usebeamercolor{date in head/foot}%
+            \fill[bg] (.75\paperwidth-0.5pt,-1.2ex-1pt) rectangle (\paperwidth+1pt,2.6ex);
+        \end{tikzpicture}%
+        \hbox to .28\paperwidth{\hskip0.8cm\usebeamercolor[fg]{author in head/foot}\usebeamerfont{footline}%
+            \vrule width0pt height2.6ex depth1.2ex\insertshortauthor\hfil}%
+        \hbox to .47\paperwidth{\hfil\usebeamercolor[fg]{title in head/foot}\usebeamerfont{footline}%
+            \insertshorttitle\hfil}%
+        \hbox to .25\paperwidth{\hfil\usebeamercolor[fg]{date in head/foot}\usebeamerfont{footline}%
+            \insertshortdate\hspace{1.5em}\textbf{\insertframenumber}\,/\,\inserttotalframenumber\hskip0.8cm}}%
+    \vskip0pt%
+}
+
+% ------------------------------------------------------------------ title page
+% Cover: title at the top, paper-style author list with affiliations, date,
+% logo at the bottom, and a large faint logo watermark behind everything.
+% Authors: \author{A\inst{1} \and B\inst{2}}  \institute{\inst{1}Dept X \and \inst{2}Dept Y}
+\setbeamertemplate{title page}{%
+    \ifvin@watermark
+    \begin{tikzpicture}[remember picture, overlay]
+        % Raised so its wordmark clears the small logo at the bottom.
+        \node[opacity=0.05, inner sep=0pt] at ([yshift=1.2cm]current page.center)
+            {\includegraphics[height=0.82\paperheight]{\vinunilogo}};
+    \end{tikzpicture}%
+    \fi
+    \vbox to \dimexpr\textheight-0.3cm\relax{%
+        \vspace*{0.35cm}
+        \begin{beamercolorbox}[sep=10pt, center, rounded=true, shadow=false]{title}
+            {\usebeamerfont{title}\inserttitle\par}%
+            \ifx\insertsubtitle\@empty\else
+                \vskip0.35em
+                {\usebeamerfont{subtitle}\usebeamercolor[fg]{subtitle}\insertsubtitle\par}%
+            \fi
+        \end{beamercolorbox}
+        \vskip0.55cm
+        \begin{centering}
+            {\usebeamerfont{author}\usebeamercolor[fg]{author}\insertauthor\par}
+            \vskip0.3cm
+            {\usebeamerfont{institute}\usebeamercolor[fg]{institute}\insertinstitute\par}
+            \vskip0.3cm
+            {\usebeamerfont{date}\usebeamercolor[fg]{date}\insertdate\par}
+        \end{centering}
+        \vfill
+        \begin{centering}
+            \includegraphics[height=1.15cm]{\vinunilogo}\par
+        \end{centering}
+    }%
+}
+% ------------------------------------------------------------------ section outline
+% At each \section: the outline with the current section highlighted.
+\ifvin@sectionpages
+\AtBeginSection[]{%
+    \begin{frame}{\contentsname}
+        \vspace{0.3cm}
+        \tableofcontents[currentsection, hideallsubsections]
+    \end{frame}%
+}
+\fi
+
+% ------------------------------------------------------------------ helpers
+% \closingslide{Title}{Subtitle}: last slide, centred, without a number.
+\newcommand{\closingslide}[2]{%
+    \begin{frame}[plain, c, noframenumbering]
+        \centering
+        \includegraphics[height=1.5cm]{\vinunilogo}\par
+        \vspace{0.7cm}
+        {\usebeamerfont{title}\color{vinblue}#1\par}
+        \vspace{0.3cm}
+        {\color{vinred}\rule{2.4cm}{1.5pt}\par}
+        \vspace{0.3cm}
+        {\large\color{vinslate}#2\par}
+    \end{frame}%
+}
+
+% \placeholder[height]{file}: dashed box for a figure that does not exist yet.
+\newcommand{\placeholder}[2][3.6cm]{%
+    \tikz\node[draw=vinslate!60, dashed, fill=vinmist, rounded corners=3pt,
+        minimum width=\linewidth, minimum height=#1, font=\scriptsize\ttfamily, text=vinslate]
+        {\detokenize{#2}};%
+}
+
+% ================================================================== components
+% Cards share one look: Mist background, 4pt corners, no frame.
+\tcbset{vincard/.style={enhanced, frame hidden, colback=vinmist, coltext=vinink, arc=4pt,
+    left=8pt, right=8pt, top=7pt, bottom=7pt, before skip=0pt, after skip=0pt}}
+
+% \keynumber[colour]{value}{label}: large number on a card. Cards in one row share a height.
+\newcommand{\keynumber}[3][vinblue]{%
+    \begin{tcolorbox}[vincard, equal height group=vinkey, valign=top]
+        {\fontsize{24}{26}\selectfont\bfseries\color{#1}#2\par}
+        \vspace{4pt}
+        {\scriptsize\raggedright\color{vinslate}#3\par}
+    \end{tcolorbox}}
+
+% \featurecard[colour]{symbol}{title}{text}: badge, title and short text.
+\newcommand{\vinbadge}[2][vinblue]{%
+    \tikz[baseline=(b.base)]\node[circle, fill=#1, text=white, minimum size=1.6em,
+        inner sep=0pt, font=\footnotesize\bfseries](b){#2};}
+\newcommand{\featurecard}[4][vinblue]{%
+    \begin{tcolorbox}[vincard, equal height group=vinfeat, valign=top]
+        \vinbadge[#1]{#2}\hspace{0.5em}{\small\bfseries\color{vinnavy}#3\par}
+        \vspace{4pt}
+        {\scriptsize\raggedright #4\par}
+    \end{tcolorbox}}
+
+% \takeaway{text}: the one message of a slide, white on navy.
+\newcommand{\takeaway}[1]{%
+    \begin{tcolorbox}[vincard, colback=vinnavy, coltext=white, left=12pt, top=9pt, bottom=9pt]
+        {\small\bfseries\color{white!70!vinsky}KẾT LUẬN CHÍNH\par}
+        \vspace{3pt}
+        {\normalsize #1\par}
+    \end{tcolorbox}}
+
+% \vinquote{text}{source}
+\newcommand{\vinquote}[2]{%
+    \begin{minipage}{0.85\linewidth}
+        {\fontsize{44}{30}\selectfont\color{vinblue}\bfseries``\par}
+        {\Large\itshape\color{vinnavy}#1\par}
+        \vspace{0.3cm}
+        {\small\color{vinslate}--- #2\par}
+    \end{minipage}}
+
+% \tagpill[colour]{text}: small rounded label.
+\newcommand{\tagpill}[2][vinblue]{%
+    \tikz[baseline=(t.base)]\node[fill=#1, text=white, rounded corners=5pt,
+        inner xsep=5pt, inner ysep=2.5pt, font=\tiny\bfseries](t){#2};}
+
+% \progressbar[colour]{label}{percent}
+\newcommand{\progressbar}[3][vinblue]{%
+    \par\noindent\begin{tikzpicture}
+        \node[anchor=south west, inner sep=0pt, font=\small] at (0,0.16) {#2};
+        \node[anchor=south east, inner sep=0pt, font=\small\bfseries, text=#1] at (\linewidth,0.16) {#3\%};
+        \fill[vinmist, rounded corners=2pt] (0,0) rectangle (\linewidth,0.12);
+        \fill[#1, rounded corners=2pt] (0,0) rectangle ({#3/100*\linewidth},0.12);
+    \end{tikzpicture}\par\vspace{0.25cm}}
+
+% \vintimeline{2024/Đề xuất, 2025/Thiết kế, ...}: milestones on a line; the last one is red.
+\newcommand{\vintimeline}[1]{%
+    \par\noindent\begin{tikzpicture}
+        \gdef\vin@n{0}%
+        \foreach \vin@yr/\vin@lbl in {#1}{\xdef\vin@n{\the\numexpr\vin@n+1\relax}}%
+        \pgfmathsetlengthmacro{\vin@step}{\linewidth/\vin@n}%
+        \draw[vinblue!25, line width=2pt] (1pt,0) -- (\linewidth-1pt,0); % inset by half the width so the picture fits \linewidth
+        \foreach[count=\i] \vin@yr/\vin@lbl in {#1}{%
+            \ifnum\i=\vin@n\def\vin@c{vinred}\else\def\vin@c{vinblue}\fi
+            \fill[\vin@c, draw=white, line width=1.5pt] ({(\i-0.5)*\vin@step},0) circle (5pt);
+            \node[above=7pt, font=\small\bfseries, text=\vin@c] at ({(\i-0.5)*\vin@step},0) {\vin@yr};
+            \node[below=7pt, inner xsep=0pt, text width=\vin@step-0.2cm, align=center, font=\scriptsize]
+                at ({(\i-0.5)*\vin@step},0) {\vin@lbl};
+        }
+    \end{tikzpicture}\par}
+
+% \processflow{Thiết kế, Mô phỏng, ...}: chevron steps, blue fading to sky.
+\newcommand{\processflow}[1]{%
+    \par\noindent\begin{tikzpicture}
+        \gdef\vin@n{0}%
+        \foreach \vin@lbl in {#1}{\xdef\vin@n{\the\numexpr\vin@n+1\relax}}%
+        \pgfmathsetlengthmacro{\vin@step}{\linewidth/\vin@n}%
+        \foreach[count=\i] \vin@lbl in {#1}{%
+            \pgfmathtruncatemacro{\vin@sh}{100-(\i-1)*60/max(\vin@n-1,1)}%
+            \ifnum\i=1\def\vin@from{nowhere}\else\def\vin@from{west}\fi
+            \node[signal, signal to=east, signal from=\vin@from, signal pointer angle=120,
+                fill=vinblue!\vin@sh!vinsky, text=white, font=\footnotesize\bfseries,
+                minimum width=\vin@step-1pt, minimum height=1cm, inner sep=2pt,
+                text width=\vin@step-0.7cm, align=center]
+                at ({(\i-0.5)*\vin@step},0) {\vin@lbl};
+        }
+    \end{tikzpicture}\par}
+
+% \personcard[photo]{initials}{name}{role}: round photo, or initials without one.
+\newcommand{\personcard}[4][]{%
+    \begin{center}
+        \begin{tikzpicture}
+            \if\relax\detokenize{#1}\relax
+                \node[circle, fill=vinblue, text=white, minimum size=1.5cm, font=\large\bfseries] {#2};
+            \else
+                \clip (0,0) circle (0.75cm);
+                \node at (0,0) {\includegraphics[height=1.5cm]{#1}};
+            \fi
+        \end{tikzpicture}\par
+        \vspace{0.15cm}
+        {\small\bfseries #3\par}
+        {\scriptsize\color{vinslate}#4\par}
+    \end{center}}
+
+% In itemize: \pro{text} (green tick) and \con{text} (red cross).
+\newcommand{\pro}{\item[\textcolor{vingreen}{\checkmark}]}
+\newcommand{\con}{\item[\textcolor{vinred}{$\times$}]}
+
+% Code listings (use a [fragile] frame).
+\lstdefinestyle{vinuni}{
+    basicstyle=\ttfamily\scriptsize, keywordstyle=\color{vinblue}\bfseries,
+    commentstyle=\color{vinslate}\itshape, stringstyle=\color{vinred},
+    backgroundcolor=\color{vinmist}, frame=none, breaklines=true,
+    numbers=left, numberstyle=\tiny\color{vinslate}, numbersep=6pt, xleftmargin=1.8em,
+    aboveskip=4pt, belowskip=4pt, showstringspaces=false,
+}
+\lstset{style=vinuni}
+% ================================================================== more components
+% \quadmatrix{T1}{text1}{T2}{text2}{T3}{text3}{T4}{text4}: 2 x 2 matrix (SWOT, priorities, ...).
+\newcommand{\vin@quad}[5]{%
+    \node[anchor=north west, fill=#1!10, rounded corners=3pt, inner sep=0.2cm,
+        text width=\vin@w-0.4cm, minimum height=2.15cm, align=left] at (#2,#3)
+        {{\small\bfseries\color{#1}#4\par}\vspace{2pt}{\scriptsize #5\par}};}
+\newcommand{\quadmatrix}[8]{%
+    \par\noindent\begin{tikzpicture}
+        \pgfmathsetlengthmacro{\vin@w}{(\linewidth-0.2cm)/2}%
+        \vin@quad{vinblue}{0}{0}{#1}{#2}
+        \vin@quad{vinred}{\vin@w+0.2cm}{0}{#3}{#4}
+        \vin@quad{vingreen}{0}{-2.35cm}{#5}{#6}
+        \vin@quad{vinamber}{\vin@w+0.2cm}{-2.35cm}{#7}{#8}
+    \end{tikzpicture}\par}
+
+% \vincycle[centre label]{A, B, C, D}: steps on a circle joined by arrows.
+\newcommand{\vincycle}[2][]{%
+    \begin{tikzpicture}
+        \gdef\vin@n{0}%
+        \foreach \vin@lbl in {#2}{\xdef\vin@n{\the\numexpr\vin@n+1\relax}}%
+        \foreach[count=\i] \vin@lbl in {#2}{%
+            \pgfmathsetmacro{\vin@ang}{90-(\i-1)*360/\vin@n}%
+            \ifodd\i\def\vin@c{vinblue}\else\def\vin@c{vinsky}\fi
+            \node[circle, fill=\vin@c, text=white, minimum size=1.55cm, text width=1.35cm,
+                inner sep=1pt, align=center, font=\scriptsize\bfseries] (vc\i) at (\vin@ang:1.95cm) {\vin@lbl};
+        }
+        \foreach \i in {1,...,\vin@n}{%
+            \pgfmathtruncatemacro{\vin@nx}{mod(\i,\vin@n)+1}%
+            \draw[-{Stealth[length=5pt]}, vinslate, thick, shorten <=2pt, shorten >=2pt]
+                (vc\i) to[bend left=22] (vc\vin@nx);
+        }
+        \node[text width=1.9cm, align=center, font=\small\bfseries, text=vinnavy] at (0,0) {#1};
+    \end{tikzpicture}}
+
+% \vinpyramid{Level/description, ...}: top level first; labels on the right.
+\newcommand{\vinpyramid}[1]{%
+    \begin{tikzpicture}
+        \gdef\vin@n{0}%
+        \foreach \vin@lbl/\vin@desc in {#1}{\xdef\vin@n{\the\numexpr\vin@n+1\relax}}%
+        \foreach[count=\i] \vin@lbl/\vin@desc in {#1}{%
+            \pgfmathsetmacro{\vin@yb}{(\vin@n-\i)*0.85}%
+            \pgfmathsetmacro{\vin@yt}{(\vin@n-\i+1)*0.85-0.07}%
+            \pgfmathsetmacro{\vin@wb}{2.6*(1-\vin@yb/(\vin@n*0.85))}%
+            \pgfmathsetmacro{\vin@wt}{2.6*(1-\vin@yt/(\vin@n*0.85))}%
+            \pgfmathsetmacro{\vin@ym}{(\vin@yb+\vin@yt)/2}%
+            \pgfmathtruncatemacro{\vin@sh}{100-(\i-1)*70/max(\vin@n-1,1)}%
+            \fill[vinnavy!\vin@sh!vinsky] (-\vin@wb,\vin@yb) -- (\vin@wb,\vin@yb) -- (\vin@wt,\vin@yt) -- (-\vin@wt,\vin@yt) -- cycle;
+            \draw[vinslate!40, dashed] ({(\vin@wb+\vin@wt)/2+0.15},\vin@ym) -- (3.0,\vin@ym);
+            \node[anchor=west, text width=6.2cm, align=left, inner sep=0pt] at (3.1,\vin@ym)
+                {{\small\bfseries\color{vinnavy}\vin@lbl\par}{\scriptsize\color{vinslate}\vin@desc\par}};
+        }
+    \end{tikzpicture}}
+
+% \vinvenn{A}{B}{C}{centre}: three overlapping sets.
+\newcommand{\vinvenn}[4]{%
+    \begin{tikzpicture}
+        \fill[vinblue, opacity=0.6] (90:0.95) circle (1.45);
+        \fill[vinred, opacity=0.5] (210:0.95) circle (1.45);
+        \fill[vinsky, opacity=0.5] (330:0.95) circle (1.45);
+        \node[font=\small\bfseries, text=white, text width=1.6cm, align=center] at (90:1.6) {#1};
+        \node[font=\small\bfseries, text=white, text width=1.6cm, align=center] at (210:1.6) {#2};
+        \node[font=\small\bfseries, text=white, text width=1.6cm, align=center] at (330:1.6) {#3};
+        \node[font=\scriptsize\bfseries, text=white] at (0,0) {#4};
+    \end{tikzpicture}}
+
+% \begin{vingantt}{weeks} \ganttbar[colour]{Task}{from}{to} \ganttmilestone{Label}{week} \end{vingantt}
+\newenvironment{vingantt}[1]{%
+    \gdef\vin@row{0}\def\vin@weeks{#1}%
+    \pgfmathsetlengthmacro{\vin@gx}{(\linewidth-3.2cm)/#1}%
+    \par\noindent\begin{tikzpicture}[x=\vin@gx, y=-0.55cm]
+        \foreach \w in {1,...,#1}{\node[font=\tiny\bfseries, text=vinslate] at ({\w-0.5},0) {T\w};}
+}{%
+        \begin{scope}[on background layer]
+            \foreach \w in {0,...,\vin@weeks}{\draw[vinslate!20] (\w,0.45) -- (\w,\vin@row+0.5);}
+        \end{scope}
+    \end{tikzpicture}\par}
+\newcommand{\ganttbar}[4][vinblue]{%
+    \xdef\vin@row{\the\numexpr\vin@row+1\relax}%
+    \node[anchor=east, font=\scriptsize, inner sep=0pt] at ([xshift=-0.25cm]0,\vin@row) {#2};
+    \fill[#1, rounded corners=2pt] ({#3-1},\vin@row-0.24) rectangle (#4,\vin@row+0.24);}
+\newcommand{\ganttmilestone}[2]{%
+    \xdef\vin@row{\the\numexpr\vin@row+1\relax}%
+    \node[anchor=east, font=\scriptsize\bfseries, text=vinred, inner sep=0pt] at ([xshift=-0.25cm]0,\vin@row) {#1};
+    \node[diamond, fill=vinred, inner sep=0pt, minimum size=0.3cm] at (#2,\vin@row) {};}
+
+% In itemize: \checkdone{text} (green box with tick) and \checktodo{text} (empty box).
+\newcommand{\checkdone}{\item[{\tikz[baseline=-0.6ex]{\fill[vingreen, rounded corners=1.5pt] (-0.16,-0.16) rectangle (0.16,0.16);
+    \draw[white, line width=1.2pt] (-0.09,0) -- (-0.02,-0.08) -- (0.1,0.08);}}]}
+\newcommand{\checktodo}{\item[{\tikz[baseline=-0.6ex]{\draw[vinslate, line width=0.8pt, rounded corners=1.5pt] (-0.15,-0.15) rectangle (0.15,0.15);}}]}
+
+% \labelbox[colour]{RQ1}{text}: labelled statement (research question, hypothesis, contribution).
+\newcommand{\labelbox}[3][vinblue]{%
+    \begin{tcolorbox}[vincard, sidebyside, lefthand width=1.2cm, sidebyside gap=8pt, segmentation hidden,
+        halign upper=center, valign upper=center, valign lower=center, left=6pt, after skip=5pt]
+        {\large\bfseries\color{#1}#2}
+        \tcblower
+        {\small #3}
+    \end{tcolorbox}}
+
+% \keyeq{equation}{caption}: highlighted display equation.
+\newcommand{\keyeq}[2]{%
+    \begin{tcolorbox}[enhanced, colback=vinmist, colframe=vinblue, boxrule=0.8pt, arc=4pt,
+        halign=center, top=6pt, bottom=6pt, before skip=4pt, after skip=4pt]
+        $\displaystyle #1$\par
+        \vspace{4pt}{\scriptsize\color{vinslate}#2\par}
+    \end{tcolorbox}}
+
+% \statup{value}{change}{label} and \statdown{...}: metric with a coloured change arrow.
+\newcommand{\vin@delta}[5]{%
+    \begin{tcolorbox}[vincard, equal height group=vindelta, valign=top]
+        {\fontsize{22}{24}\selectfont\bfseries\color{vinnavy}#3\par}
+        \vspace{3pt}
+        {\small\bfseries\color{#1}\tikz[baseline=-0.6ex]\fill[#1] (-0.1,{-0.07*(#2)}) -- (0.1,{-0.07*(#2)}) -- (0,{0.1*(#2)}) -- cycle;\ #4\par}
+        \vspace{2pt}
+        {\scriptsize\raggedright\color{vinslate}#5\par}
+    \end{tcolorbox}}
+\newcommand{\statup}[3]{\vin@delta{vingreen}{1}{#1}{#2}{#3}}
+\newcommand{\statdown}[3]{\vin@delta{vinred}{-1}{#1}{#2}{#3}}
+
+% \statementslide{statement}{source}: one sentence on a blue slide.
+\newcommand{\statementslide}[2]{%
+    {\setbeamercolor{background canvas}{bg=vinblue}%
+    \begin{frame}[plain, c]
+        \hspace{0.6cm}\begin{minipage}{0.8\textwidth}
+            {\color{white}\fontsize{22}{28}\selectfont\bfseries #1\par}
+            \vspace{0.4cm}
+            {\color{white!75!vinblue}\normalsize #2\par}
+        \end{minipage}
+    \end{frame}}}
+
+% \faq{question}{answer}
+\newcommand{\faq}[2]{%
+    \par\noindent\begin{tabular}{@{}p{0.65cm}@{}p{\dimexpr\linewidth-0.65cm\relax}@{}}
+        \vinbadge{?} & {\small\bfseries\color{vinnavy}#1\par}{\scriptsize #2\par}
+    \end{tabular}\par\vspace{0.2cm}}
+
+% Glossary: the standard description environment, in theme colours.
+\setbeamercolor{description item}{fg=vinblue}
+\setbeamerfont{description item}{series=\bfseries}
+
+% \begin{annotatedimage}{width}{file} \annot[colour]{x}{y}{label x}{label y}{text} \end{annotatedimage}
+% Coordinates run from 0 to 1 across the image; a placeholder stands in until the file exists.
+\newenvironment{annotatedimage}[2]{%
+    \begin{tikzpicture}
+        \node[anchor=south west, inner sep=0pt] (vimg) at (0,0) {%
+            \IfFileExists{#2}{\includegraphics[width=#1]{#2}}{\IfFileExists{fig/#2}{\includegraphics[width=#1]{fig/#2}}%
+            {\begin{minipage}{#1}\placeholder[0.5625\linewidth]{#2}\end{minipage}}}};
+        \begin{scope}[x={(vimg.south east)}, y={(vimg.north west)}]
+}{\end{scope}\end{tikzpicture}}
+\newcommand{\annot}[6][vinred]{%
+    \draw[#1, thick] (#2,#3) -- (#4,#5);
+    \fill[#1] (#2,#3) circle (2.5pt);
+    \node[fill=#1, text=white, rounded corners=2pt, font=\tiny\bfseries, inner sep=3pt] at (#4,#5) {#6};}
+
+% \qrcard{url}{caption}: QR code with a caption.
+\newcommand{\qrcard}[2]{%
+    \begin{tcolorbox}[enhanced, colback=white, colframe=vinslate!30, boxrule=0.8pt, arc=4pt, halign=center, width=3.4cm, before skip=0pt, after skip=0pt]
+        \qrcode[height=2.2cm]{#1}\par\vspace{4pt}
+        {\scriptsize\color{vinslate}#2\par}
+    \end{tcolorbox}}
+
+% \slidecite{text}: small source note above the footline.
+\newcommand{\slidecite}[1]{%
+    \begin{tikzpicture}[remember picture, overlay]
+        \node[anchor=south west, inner sep=0pt, font=\tiny, text=vinslate, text width=\paperwidth-1.6cm]
+            at ([xshift=0.8cm, yshift=0.55cm]current page.south west) {#1};
+    \end{tikzpicture}}
+
+% \best{value}: best result in a table.
+\newcommand{\best}[1]{\textbf{\color{vingreen}#1}}
+\mode<all>
+
+\endinput

@@ -1,0 +1,1075 @@
+% SECD and the Clock-DEM changes, on the VinUni Beamer theme (github.com/khanhthanhdev/vinuni-template).
+% Build in this folder: latexmk -pdf main.tex   (pdfLaTeX), or xelatex / tectonic main.tex
+\documentclass[aspectratio=169, 11pt, t]{beamer}
+\usepackage{iftex}
+\ifPDFTeX
+    \usepackage[utf8]{inputenc}
+    \usepackage[T1,T5]{fontenc}   % T5: Vietnamese glyphs (Latin Modern)
+\else
+    \usepackage{fontspec}         % XeTeX/LuaTeX: Latin Modern OpenType has the Vietnamese glyphs
+\fi
+\usepackage[english,vietnamese]{babel}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{amsmath}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetheme{VinUni}
+
+\title{Monotone Clock cho Action Chunk}
+\subtitle{Tách “đi đâu” và “khi nào”: từ SECD tới các cải tiến trên DEM}
+\author[khanhthanhdev]{khanhthanhdev\inst{1}}
+\institute{\instlogo\inst{1}College of Engineering and Computer Science, VinUniversity}
+\date[01/12/2026]{Lerobot-NexArm, nhóm nghiên cứu · 01/12/2026}
+
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\smallnote}[1]{{\scriptsize\color{vinslate}#1\par}}
+
+% Clock plot: \clockaxis{plots}; the dashed diagonal is the uniform clock.
+\newcommand{\clockaxis}[1]{%
+    \begin{tikzpicture}
+        \begin{axis}[
+            width=6.4cm, height=5.0cm, xmin=0, xmax=1, ymin=0, ymax=1,
+            xtick={0,0.5,1}, ytick={0,0.5,1},
+            xlabel={thời gian thực thi $u_h = h/(H-1)$}, ylabel={tiến độ $\varphi$},
+            grid=both, grid style={vinslate!20}, axis line style={vinslate},
+            tick label style={font=\scriptsize}, label style={font=\scriptsize},
+            legend style={font=\tiny, draw=none, fill=white, fill opacity=0.8, text opacity=1,
+                at={(0.03,0.97)}, anchor=north west},
+        ]
+            \addplot[vinslate, dashed, domain=0:1] {x};
+            \addlegendentry{clock đều}
+            #1
+        \end{axis}
+    \end{tikzpicture}}
+
+% Same path Q(s), two clocks: dots are the 16 commands of each chunk.
+\newcommand{\pathaxis}[3]{%
+    \begin{axis}[at={#1}, width=6.6cm, height=2.9cm, xmin=-0.05, xmax=1.05, ymin=-0.05, ymax=0.55,
+        axis lines=none, title={#2}, title style={font=\scriptsize, yshift=-6pt}]
+        \addplot[vinslate!50, line width=2.5pt, domain=0:1, samples=50] ({x}, {0.35*sin(deg(pi*x))+0.15*x});
+        #3
+        \addplot[only marks, mark=square*, mark size=2.5pt, vingreen] coordinates {(1,0.15)};
+    \end{axis}}
+\newcommand{\pathfigure}{%
+    \begin{tikzpicture}
+        \pathaxis{(0,0)}{clock đều: 16 lệnh cách đều}{
+            \addplot[only marks, mark=*, mark size=1.5pt, vinblue] coordinates {(0.000,0.000) (0.067,0.083) (0.133,0.162) (0.200,0.236) (0.267,0.300) (0.333,0.353) (0.400,0.393) (0.467,0.418) (0.533,0.428) (0.600,0.423) (0.667,0.403) (0.733,0.370) (0.800,0.326) (0.867,0.272) (0.933,0.213) (1.000,0.150)};}
+        \pathaxis{(0,-2.6cm)}{nhanh rồi chậm: cùng đường, lệnh dồn về cuối}{
+            \addplot[only marks, mark=*, mark size=1.5pt, vinred] coordinates {(0.000,0.000) (0.051,0.064) (0.110,0.135) (0.176,0.210) (0.256,0.291) (0.352,0.365) (0.462,0.417) (0.579,0.426) (0.696,0.390) (0.799,0.327) (0.872,0.268) (0.916,0.229) (0.945,0.202) (0.967,0.181) (0.985,0.164) (1.000,0.150)};}
+    \end{tikzpicture}}
+
+\begin{document}
+
+\begin{frame}[plain, noframenumbering]
+    \titlepage
+\end{frame}
+
+\begin{frame}{Câu hỏi của bài trình bày}
+    \vspace{0.4cm}
+    \labelbox[vinred]{?}{Học riêng một \alert{đồng hồ thực thi} (execution clock) có giúp một policy nhỏ, một bước (DEM) bắt vật trên băng chuyền tốt hơn không, hay phần lợi đến từ thứ khác?}
+    \vspace{0.3cm}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{enumerate}
+                \item Bối cảnh: action chunk và các hướng liên quan
+                \item Ý tưởng SECD: curve + monotone clock
+                \item Đọc kỹ kết quả SECD
+            \end{enumerate}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{enumerate}
+                \setcounter{enumi}{3}
+                \item Cải tiến của tôi: Clock-DEM
+                \item Thí nghiệm trên SWEEP-Bench
+            \end{enumerate}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ====================================================================
+\section{Bối cảnh và các hướng liên quan}
+
+\begin{frame}{Action chunking là gì?}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.52\textwidth}
+            \begin{itemize}
+                \item Policy nhận quan sát $o$ và xuất cả một \textbf{chunk} $H$ lệnh:
+                \[ \pi(o) = [a_0, a_1, \dots, a_{H-1}] \]
+                lệnh $a_h$ được gửi tại thời điểm $t + h\,\Delta t$.
+                \item Robot thực thi $k$ lệnh đầu rồi \textbf{replan} (receding horizon). Ở đây $H = 16$, $k = 8$, $\Delta t = 50$ ms (20 Hz).
+                \item Phổ biến từ ACT và Diffusion Policy.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.44\textwidth}
+            \begin{block}{Vì sao chunk tốt hơn từng lệnh một}
+                \begin{itemize}
+                    \item Ít lần gọi policy hơn $\Rightarrow$ ít lỗi tích luỹ.
+                    \item Các lệnh trong chunk nhất quán với nhau $\Rightarrow$ chuyển động mượt.
+                    \item Mô hình sinh (diffusion, flow) giữ được nhiều cách làm (đa mode).
+                \end{itemize}
+            \end{block}
+        \end{column}
+    \end{columns}
+    \vspace{0.15cm}
+    \centering
+    \begin{tikzpicture}[x=0.62cm]
+        \foreach \i in {0,...,15}{
+            \ifnum\i<8 \def\c{vinred}\else\def\c{vinslate!40}\fi
+            \fill[\c, rounded corners=1pt] (\i,0) rectangle (\i+0.85,0.45);
+            \node[font=\tiny, text=white] at (\i+0.42,0.22) {$a_{\i}$};
+        }
+        \draw[-{Stealth[length=4pt]}, vinblue, thick] (0,-0.2) -- (16,-0.2) node[right, font=\scriptsize] {thời gian};
+        \node[font=\scriptsize, text=vinred, anchor=north] at (4,-0.25) {thực thi $k = 8$ lệnh (0.4 s)};
+        \node[font=\scriptsize, text=vinslate, anchor=north] at (12,-0.25) {bỏ, replan với quan sát mới};
+    \end{tikzpicture}
+\end{frame}
+
+\begin{frame}{Các họ policy sinh action chunk}
+    \small
+    \centering
+    \begin{tabular}{@{}llcl@{}}
+        \toprule
+        Họ & Cách sinh chunk & NFE & Ghi chú \\
+        \midrule
+        Diffusion Policy & khử nhiễu nhiều bước & 16--100 & 252 ms trên Thor (SECD) \\
+        Flow matching & tích phân trường vận tốc & $\sim$9 & \\
+        Consistency Policy, OneDP & chưng cất về một bước & 1 & 26 ms; cần mô hình thầy \\
+        MeanFlow, MP1 & học vận tốc \emph{trung bình} & 1 & DEM dùng họ này \\
+        Drifting, DBPO & kéo/đẩy mẫu sinh về demo & 1 & 24 ms; SECD dùng họ này \\
+        \bottomrule
+    \end{tabular}
+    \vspace{0.3cm}
+    \raggedright
+    \begin{itemize}
+        \item Các họ khác nhau ở \textbf{cách sinh}, nhưng giống nhau ở \textbf{đầu ra}: một ma trận $H \times A$ các lệnh đặt trên lưới thời gian cố định.
+        \item Policy một bước đã giải quyết \textbf{độ trễ}. Câu hỏi còn lại: đầu ra có nên có cấu trúc thời gian riêng không?
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Vấn đề: ``đi đâu'' và ``khi nào'' dính vào nhau}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.47\textwidth}
+            \begin{itemize}
+                \item Khoảng cách giữa hai lệnh liền nhau \emph{chính là} vận tốc: không có biến nào riêng cho nhịp.
+                \item Cùng một đường đi, đổi nhịp $\Rightarrow$ \textbf{gần như mọi số} trong chunk đổi. Network phải học lại cả $H \times A$ số cho từng nhịp.
+                \item $\Delta t$, $H$, $k$ cố định; nhịp chỉ đổi được khi sang chunk mới (mỗi 0.4 s).
+                \item Nhiệm vụ có hạn chót cần nhịp khớp cảnh: trên băng chuyền 16 m/phút, DP đạt \alert{0\%}, các policy một bước 31--56\%.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.5\textwidth}
+            \centering
+            \pathfigure\par
+            \smallnote{Hai chunk 16 lệnh trên \emph{cùng} một đường đi. Trên: đều. Dưới: nhanh lúc đầu, chậm khi tới gần vật để nắm.}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Các hướng liên quan}{Cấu trúc và thời gian của chuyển động}
+    \footnotesize
+    \centering
+    \begin{tabular}{@{}p{3.1cm}p{5.6cm}p{4.6cm}@{}}
+        \toprule
+        Hướng & Ý chính & Khác SECD ở đâu \\
+        \midrule
+        Movement primitives (DMP) & Một biến \textbf{pha} giảm đơn điệu điều khiển tiến trình; hằng số $\tau$ quyết định tốc độ & $\tau$ cố định cho cả quỹ đạo, không sinh lại từ quan sát mỗi chunk \\
+        Waypoints, Spline Policy & Biểu diễn chuyển động gọn bằng điểm mốc hoặc spline & Có ``curve'', chưa có clock học được \\
+        TimewarpVAE & Học \textbf{time warp đơn điệu} và hình dạng từ cả quỹ đạo & Ngoại tuyến, cả quỹ đạo, không phải policy \\
+        PACE, SPECTRA, ISR & Chọn số lệnh thực thi; điều tốc độ pha; resample demo & Đổi $k$ hoặc dữ liệu, không đổi bên trong chunk \\
+        \midrule
+        \textbf{SECD} & Curve + \textbf{clock đơn điệu trong mỗi chunk}, sinh từ quan sát và nhiễu, 1 NFE & Giữ nguyên $\Delta t$, $H$, $k$ \\
+        \bottomrule
+    \end{tabular}
+    \vspace{0.2cm}
+    \raggedright
+    \smallnote{Ý tưởng ``pha đơn điệu'' không mới (DMP, time warping). Cái mới của SECD là sinh nó cho từng chunk, cùng lúc với curve, trong policy một bước.}
+\end{frame}
+
+% ====================================================================
+\section{Ý tưởng SECD}
+
+\begin{frame}{Từ điển nhanh}{Các từ dùng trong phần này}
+    \small
+    \centering
+    \begin{tabular}{@{}p{3.4cm}p{10.2cm}@{}}
+        \toprule
+        Từ & Nghĩa đơn giản \\
+        \midrule
+        \textbf{Chunk} & 16 lệnh mà policy xuất ra một lần; mỗi lệnh cách nhau 50 ms. \\
+        \textbf{Curve} (``đường ray'') & Con đường tay robot đi qua, đánh dấu từ 0\% tới 100\%. \\
+        \textbf{Tiến độ} $s$ & Đã đi được bao nhiêu phần con đường (0 = đầu, 1 = cuối). \\
+        \textbf{Clock} $\varphi_h$ & Tới lệnh thứ $h$, tay đang ở tiến độ nào. \\
+        \textbf{Monotone} (đơn điệu) & Chỉ tăng, không bao giờ giảm: tay chỉ tiến, không lùi. \\
+        \textbf{Logits} & Các số tuỳ ý (âm, dương) mà network xuất ra. \\
+        \textbf{Softmax} & Biến logits thành các phần \emph{dương}, cộng lại \emph{bằng 1}. \\
+        \textbf{PMF / CDF} & Phân phối xác suất / phân phối cộng dồn (môn xác suất). \\
+        \textbf{Demo} & Chuyển động mẫu do người điều khiển robot làm. \\
+        \bottomrule
+    \end{tabular}
+\end{frame}
+
+\begin{frame}{Ý tưởng: tách chunk làm hai}{Shared Execution-Clock Drifting, arXiv 2609.23305}
+    \small
+    \centering
+    \begin{tikzpicture}[
+            box/.style={draw=vinblue, fill=vinmist, rounded corners=3pt, align=center,
+                font=\scriptsize, inner sep=5pt, thick},
+            arr/.style={-{Stealth[length=5pt]}, vinred, thick}]
+        \node[box] (o) at (0,0) {Quan sát $o$\\+ nhiễu $z$};
+        \node[box] (g) at (2.5,0) {Generator\\\textbf{1 NFE}};
+        \node[box, text width=4.3cm] (q) at (6.3,0.65) {\textbf{Curve} $Q(s)$: đi qua đâu\\theo tiến độ $s \in [0,1]$};
+        \node[box, text width=4.3cm] (p) at (6.3,-0.65) {\textbf{Clock} $\varphi$: tới bước $h$\\đã đi được bao xa};
+        \node[box, fill=vinblue, text=white] (a) at (10.4,0) {$\hat a_h = Q(\varphi_h)$\\20 Hz, $H = 16$};
+        \draw[arr] (o) -- (g);
+        \draw[arr] (g.east) -- (q.west);
+        \draw[arr] (g.east) -- (p.west);
+        \draw[arr] (q.east) -- (a.west);
+        \draw[arr] (p.east) -- (a.west);
+    \end{tikzpicture}
+    \vspace{0.2cm}
+    \raggedright
+    \begin{columns}[T]
+        \begin{column}{0.5\textwidth}
+            \begin{itemize}
+                \item \textbf{Curve} là ``đường ray'': $s = 0$ đầu ray, $s = 1$ cuối ray. Nó không nói lúc nào tới đâu.
+                \item \textbf{Clock} nói ở bước $h$ tay đang ở tiến độ $\varphi_h$ trên ray.
+                \item Lệnh thực thi: đọc ray tại tiến độ đó, $\hat a_h = Q(\varphi_h)$.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.46\textwidth}
+            \begin{exampleblock}{Ví von}
+                Curve là \textbf{lộ trình} trên Google Maps; clock là cách \textbf{tài xế nhấn ga}. Cùng lộ trình, chạy nhanh đoạn thẳng, chậm ở khúc cua, không cần vẽ lại đường.
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Hình dung: đi hết một con đường trong 4 giây}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.5\textwidth}
+            Bạn phải đi hết con đường 100 m trong đúng 4 giây. Có \textbf{hai câu hỏi tách rời}:
+            \begin{enumerate}
+                \item \textbf{Đi qua đâu?} Vẽ con đường trên bản đồ $\Rightarrow$ \alert{curve}.
+                \item \textbf{Mỗi giây đi bao xa?} Lập kế hoạch tốc độ $\Rightarrow$ \alert{clock}.
+            \end{enumerate}
+            \vspace{0.1cm}
+            \footnotesize
+            \begin{tabular}{@{}lcccc@{}}
+                \toprule
+                Giây & 1 & 2 & 3 & 4 \\
+                \midrule
+                Kế hoạch đều (m) & 25 & 25 & 25 & 25 \\
+                Đã đi được & 25\% & 50\% & 75\% & 100\% \\
+                \midrule
+                Chậm--nhanh--chậm (m) & 10 & 20 & 40 & 30 \\
+                Đã đi được & 10\% & 30\% & 70\% & 100\% \\
+                \bottomrule
+            \end{tabular}
+        \end{column}
+        \begin{column}{0.46\textwidth}
+            \centering
+            \begin{tikzpicture}[x=0.058cm, y=1cm]
+                \node[anchor=west, font=\scriptsize\bfseries, text=vinblue] at (0,0.55) {Kế hoạch đều};
+                \draw[vinslate!35, line width=4pt] (0,0) -- (100,0);
+                \foreach \p/\l in {0/0,25/1,50/2,75/3,100/4} {
+                    \fill[vinblue] (\p,0) circle (3pt);
+                    \node[below=4pt, font=\tiny] at (\p,0) {\l s};
+                }
+                \node[anchor=west, font=\scriptsize\bfseries, text=vinred] at (0,-0.95) {Chậm -- nhanh -- chậm};
+                \draw[vinslate!35, line width=4pt] (0,-1.5) -- (100,-1.5);
+                \foreach \p/\l in {0/0,10/1,30/2,70/3,100/4} {
+                    \fill[vinred] (\p,-1.5) circle (3pt);
+                    \node[below=4pt, font=\tiny] at (\p,-1.5) {\l s};
+                }
+                \draw[vinslate, -{Stealth[length=4pt]}] (0,-2.4) -- (104,-2.4);
+                \foreach \p in {0,50,100} {\node[below, font=\tiny] at (\p,-2.4) {\p\,m};}
+            \end{tikzpicture}
+            \par\vspace{0.15cm}
+            \raggedright
+            \footnotesize
+            \begin{itemize}
+                \item \textbf{Cùng con đường}, chỉ khác \textbf{nhịp}: chấm đỏ dày ở hai đầu (chậm), thưa ở giữa (nhanh).
+                \item Hàng ``đã đi được'' \textbf{chính là clock}: $\varphi = (0.1, 0.3, 0.7, 1)$.
+            \end{itemize}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Hai luật của clock = chia một chiếc bánh}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.5\textwidth}
+            \footnotesize
+            Một kế hoạch tốc độ hợp lệ phải theo \textbf{hai luật}:
+            \begin{enumerate}
+                \item Mỗi giây phải \textbf{tiến lên một chút} (phần $> 0$).
+                \item Cộng các phần = \textbf{đúng cả con đường} (tổng $= 1$).
+            \end{enumerate}
+            Giống \textbf{chia một chiếc bánh}: mỗi giây một miếng, miếng nào cũng có, cả bánh được chia hết.
+            \begin{itemize}
+                \item Network xuất số tuỳ ý (có thể âm). \textbf{Softmax} là ``con dao'' biến chúng thành các miếng hợp lệ.
+                \item \textbf{Cộng dồn} các miếng $=$ đã ăn bao nhiêu phần bánh $=$ clock. Ăn thêm thì chỉ tăng: \alert{clock tự động đơn điệu}.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.46\textwidth}
+            \centering
+            {\scriptsize\bfseries Các miếng bánh (PMF): mỗi giây đi bao nhiêu phần đường\par}
+            \vspace{0.15cm}
+            \begin{tikzpicture}[x=0.058cm]
+                \foreach \a/\b/\cc/\vv in {0/10/vinsky!45/0.1, 10/30/vinsky!80/0.2, 30/70/vinred!75/0.4, 70/100/vinblue!70/0.3} {
+                    \fill[\cc] (\a,0) rectangle (\b,0.7);
+                    \draw[white, line width=1.2pt] (\a,0) -- (\a,0.7);
+                    \node[font=\scriptsize\bfseries, text=white] at ({(\a+\b)/2},0.35) {\vv};
+                }
+                \foreach \p/\l in {0/0,10/0.1,30/0.3,70/0.7,100/1} {
+                    \draw[vinink] (\p,0) -- (\p,-0.18);
+                    \node[below, font=\scriptsize] at (\p,-0.18) {\l};
+                }
+                \node[font=\scriptsize\bfseries, text=vinred] at (50,-0.95) {Cộng dồn (CDF) $=$ clock: 0, 0.1, 0.3, 0.7, 1};
+            \end{tikzpicture}
+            \par\vspace{0.35cm}
+            \begin{exampleblock}{Đúng như môn xác suất}
+                Các miếng bánh là một \textbf{PMF} (dương, tổng bằng 1). Clock là \textbf{CDF} của nó, và CDF thì luôn không giảm, đi từ 0 tới 1.
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Monotone clock trong một câu}
+    \takeaway{Network vẽ \textbf{con đường} (curve) và \textbf{chia 100\% con đường cho 15 khoảng thời gian} (clock). Vì mỗi khoảng luôn nhận một phần dương, tay robot \textbf{chỉ tiến, không lùi}; muốn nhanh hay chậm ở đâu thì chỉ cần chia lại các phần, không phải vẽ lại đường.}
+    \vspace{0.3cm}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.32\textwidth}\featurecard{1}{Curve}{Đi qua đâu. Như bản đồ.}\end{column}
+        \begin{column}{0.32\textwidth}\featurecard{2}{Clock}{Mỗi lệnh đã đi bao nhiêu phần. Như chân ga.}\end{column}
+        \begin{column}{0.32\textwidth}\featurecard[vinred]{3}{Lệnh}{Đọc bản đồ tại vị trí clock chỉ: $\hat a_h = Q(\varphi_h)$.}\end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Từng bước: từ logits tới lệnh cho robot}
+    \small
+    \vspace{0.1cm}
+    \processflow{Logits $v$ (15 số tự do), softmax: PMF, + sàn $\epsilon$: $w_j$, cộng dồn: CDF $\varphi_h$, đọc ray: $\hat a_h = Q(\varphi_h)$}
+    \vspace{0.25cm}
+    \begin{columns}[T]
+        \begin{column}{0.5\textwidth}
+            \begin{enumerate}
+                \item \textbf{Logits} $v_0, \dots, v_{14}$: network xuất số thực bất kỳ, âm hay dương đều được.
+                \item \textbf{Softmax}: $\pi_j = e^{v_j} / \sum_i e^{v_i}$. Mỗi $\pi_j > 0$ và tổng bằng 1, như một phân phối xác suất trên 15 khoảng thời gian.
+                \item \textbf{Sàn} $\epsilon$: $w_j = \epsilon + (1 - 15\epsilon)\,\pi_j$. Tổng vẫn bằng 1, nhưng không khoảng nào nhỏ hơn $\epsilon$.
+            \end{enumerate}
+        \end{column}
+        \begin{column}{0.46\textwidth}
+            \begin{enumerate}
+                \setcounter{enumi}{3}
+                \item \textbf{Cộng dồn}: $\varphi_0 = 0$, $\varphi_{h} = w_0 + \dots + w_{h-1}$. Đây là CDF: bắt đầu ở 0, kết thúc ở 1, chỉ đi lên.
+                \item \textbf{Đọc ray}: lệnh thứ $h$ là điểm trên curve tại tiến độ $\varphi_h$. Curve và clock cùng đến từ \emph{một} lần chạy network.
+            \end{enumerate}
+            \smallnote{Mọi bước đều khả vi, nên loss trên lệnh $\hat a_h$ truyền gradient ngược về cả logits $v$ lẫn curve.}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Monotone clock = CDF của một phân phối}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.53\textwidth}
+            \footnotesize
+            \begin{tabular}{@{}ll@{}}
+                \toprule
+                Xác suất & Clock \\
+                \midrule
+                PMF $p_j \ge 0$, $\sum_j p_j = 1$ & $w_j > 0$, $\sum_j w_j = 1$ \\
+                CDF $F(k) = \sum_{j<k} p_j$ & $\varphi_h = \sum_{j<h} w_j$ \\
+                $F$ không giảm, từ 0 tới 1 & $0 = \varphi_0 < \dots < \varphi_{H-1} = 1$ \\
+                phân phối đều & clock đều \\
+                $\mathrm{KL}(p \,\|\, \text{đều})$ & \code{clock\_kl} \\
+                \bottomrule
+            \end{tabular}
+            \vspace{0.2cm}
+            \small
+            \begin{itemize}
+                \item 15 khoảng thời gian chia nhau một ``ngân sách tiến độ'' bằng 1, như xác suất chia cho các kết cục.
+                \item Clock là CDF của phân phối đó, nên \textbf{luôn đơn điệu theo cấu trúc}: không cần loss nào phạt việc đi lùi.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.43\textwidth}
+            \keyeq{w_j = \epsilon + \bigl(1-(H-1)\epsilon\bigr)\,\mathrm{softmax}(v)_j}{softmax cho một PMF; sàn $\epsilon$ cho mỗi khoảng một phần dương}
+            \keyeq{\varphi_h = \sum_{j<h} w_j}{CDF: cộng dồn các phần}
+            \begin{itemize}
+                \item $\sum_j w_j = (H-1)\epsilon + (1-(H-1)\epsilon) = 1 \Rightarrow \varphi_{H-1} = 1$.
+                \item $w_j \ge \epsilon > 0 \Rightarrow \varphi$ \textbf{tăng chặt}.
+            \end{itemize}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Vì sao softmax, và vì sao cần sàn $\epsilon$?}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.5\textwidth}
+            \textbf{Cần ba tính chất cho các phần tiến độ $w_j$:}
+            \begin{enumerate}
+                \item $w_j > 0$: không lùi (clock tăng).
+                \item $\sum_j w_j = 1$: chunk đi hết ray, từ $s = 0$ tới $s = 1$.
+                \item Khả vi, để học bằng gradient.
+            \end{enumerate}
+            \vspace{0.1cm}
+            \footnotesize
+            \begin{tabular}{@{}lccc@{}}
+                \toprule
+                Cách lấy $w$ từ $v$ & $>0$ & tổng $=1$ & khả vi \\
+                \midrule
+                dùng thẳng $v$ & \textcolor{vinred}{$\times$} & \textcolor{vinred}{$\times$} & \textcolor{vingreen}{\checkmark} \\
+                $\mathrm{ReLU}(v) / \sum$ & \textcolor{vinred}{$\ge 0$} & \textcolor{vingreen}{\checkmark} & gradient $= 0$ khi $v<0$ \\
+                $v^2 / \sum$ & \textcolor{vinred}{$\ge 0$} & \textcolor{vingreen}{\checkmark} & \textcolor{vingreen}{\checkmark} \\
+                \textbf{softmax} & \textcolor{vingreen}{\checkmark} & \textcolor{vingreen}{\checkmark} & \textcolor{vingreen}{\checkmark} \\
+                \bottomrule
+            \end{tabular}
+            \smallnote{Softmax là cách quen thuộc nhất để biến số thực bất kỳ thành một phân phối xác suất.}
+        \end{column}
+        \begin{column}{0.46\textwidth}
+            \footnotesize
+            \textbf{Vì sao thêm sàn $\epsilon$?}
+            \begin{itemize}
+                \item Softmax cho $\pi_j > 0$ về lý thuyết, nhưng có thể nhỏ tới mức $10^{-9}$: hai lệnh liền nhau gần như trùng nhau, robot \textbf{đứng yên} một nhịp.
+                \item $\epsilon$ giữ cho mỗi khoảng ít nhất một phần tiến độ, nên $\varphi$ \textbf{tăng chặt}.
+                \item Kiểm tra tổng ($H = 16$):
+                \[ \textstyle\sum_j w_j = 15\epsilon + (1 - 15\epsilon) \cdot 1 = 1 \]
+                \item SECD dùng $\epsilon = 10^{-4}$: chỉ dành 0.15\% tiến độ cho sàn, phần còn lại do network quyết định.
+            \end{itemize}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Ví dụ: chunk 5 bước, 4 khoảng thời gian}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.53\textwidth}
+            \centering
+            \footnotesize
+            \begin{tabular}{@{}lcccc@{}}
+                \toprule
+                Khoảng & 0$\to$1 & 1$\to$2 & 2$\to$3 & 3$\to$4 \\
+                \midrule
+                logit $v_j$ & $-2.30$ & $-1.61$ & $-0.92$ & $-1.20$ \\
+                PMF $w_j$ & 0.10 & 0.20 & \alert{0.40} & 0.30 \\
+                CDF $\varphi$ sau khoảng & 0.10 & 0.30 & 0.70 & 1.00 \\
+                \bottomrule
+            \end{tabular}
+            \vspace{0.2cm}
+            \raggedright
+            \footnotesize
+            \begin{itemize}
+                \item Khoảng đầu chỉ đi 10\% đường ray (\textbf{chậm}); khoảng 2$\to$3 đi 40\% (\textbf{nhanh nhất}).
+                \item Mọi logit bằng nhau $\Rightarrow$ mỗi khoảng 0.25: clock đều, tức chunk thông thường.
+                \item Chỉnh \emph{một} logit là dời tiến độ giữa các khoảng; điểm đầu và cuối không đổi.
+            \end{itemize}
+            \smallnote{Ví dụ bỏ qua sàn $\epsilon$; $w = \mathrm{softmax}(v)$ với $v = \log w$.}
+        \end{column}
+        \begin{column}{0.43\textwidth}
+            \centering
+            \begin{tikzpicture}
+                \begin{axis}[
+                    width=5.9cm, height=5.0cm, xmin=-0.5, xmax=4.5, ymin=0, ymax=1.05,
+                    xtick={0,1,2,3,4}, ytick={0,0.25,0.5,0.75,1},
+                    xlabel={bước $h$}, grid=major, grid style={vinslate!20}, axis line style={vinslate},
+                    tick label style={font=\scriptsize}, label style={font=\scriptsize},
+                    legend style={font=\tiny, draw=none, fill=none, at={(0.5,1.02)}, anchor=south, legend columns=3},
+                ]
+                    \addplot[ybar, area legend, bar width=0.5, fill=vinsky!60, draw=none] coordinates {(0.5,0.1) (1.5,0.2) (2.5,0.4) (3.5,0.3)};
+                    \addlegendentry{PMF $w_j$}
+                    \addplot[vinred, thick, mark=*, mark size=1.6pt] coordinates {(0,0) (1,0.1) (2,0.3) (3,0.7) (4,1.0)};
+                    \addlegendentry{CDF $\varphi_h$}
+                    \addplot[vinslate, dashed] coordinates {(0,0) (4,1)};
+                    \addlegendentry{đều}
+                \end{axis}
+            \end{tikzpicture}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Đọc ray tại clock: ví dụ số đầy đủ}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.52\textwidth}
+            Ray 1 chiều (vị trí tay, cm) cho bởi 5 điểm, nối thẳng giữa các điểm:
+            \[ Q(0, .25, .5, .75, 1) = (0, 10, 20, 25, 27) \]
+            Ví dụ đọc: $Q(0.3) = 10 + \tfrac{0.3 - 0.25}{0.25} \cdot (20 - 10) = 12$.
+            \vspace{0.15cm}
+
+            \footnotesize
+            \centering
+            \begin{tabular}{@{}lccccc@{}}
+                \toprule
+                Bước $h$ & 0 & 1 & 2 & 3 & 4 \\
+                \midrule
+                clock đều $\varphi_h$ & 0 & .25 & .50 & .75 & 1 \\
+                lệnh $Q(\varphi_h)$ (cm) & 0 & 10 & 20 & 25 & 27 \\
+                quãng mỗi bước & & 10 & 10 & 5 & 2 \\
+                \midrule
+                clock học được $\varphi_h$ & 0 & .10 & .30 & .70 & 1 \\
+                lệnh $Q(\varphi_h)$ (cm) & 0 & 4 & 12 & 24 & 27 \\
+                quãng mỗi bước & & 4 & 8 & \alert{12} & 3 \\
+                \bottomrule
+            \end{tabular}
+        \end{column}
+        \begin{column}{0.44\textwidth}
+            \centering
+            \begin{tikzpicture}
+                \begin{axis}[
+                    width=5.9cm, height=4.4cm, xmin=-0.2, xmax=4.2, ymin=0, ymax=29,
+                    xtick={0,1,2,3,4}, xlabel={bước $h$}, ylabel={vị trí (cm)},
+                    grid=major, grid style={vinslate!20}, axis line style={vinslate},
+                    tick label style={font=\scriptsize}, label style={font=\scriptsize},
+                    legend style={font=\tiny, draw=none, fill=white, at={(0.03,0.97)}, anchor=north west},
+                ]
+                    \addplot[vinslate, dashed, mark=*, mark size=1.5pt] coordinates {(0,0) (1,10) (2,20) (3,25) (4,27)};
+                    \addlegendentry{clock đều}
+                    \addplot[vinred, thick, mark=*, mark size=1.5pt] coordinates {(0,0) (1,4) (2,12) (3,24) (4,27)};
+                    \addlegendentry{clock học được}
+                \end{axis}
+            \end{tikzpicture}
+            \raggedright
+            \begin{itemize}
+                \item \textbf{Cùng ray}, cùng điểm đầu (0) và điểm cuối (27 cm).
+                \item Chỉ \textbf{nhịp} khác: clock học được khởi động chậm, tăng tốc ở giữa, rồi phanh lại.
+            \end{itemize}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Nếu clock không đơn điệu thì sao?}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.5\textwidth}
+            Giả sử network xuất thẳng clock, không qua softmax và cộng dồn, rồi đọc cùng ray như slide trước:
+            \[ \varphi = (0,\ .4,\ \alert{.2},\ .7,\ 1) \]
+            \[ \Rightarrow\ Q(\varphi) = (0,\ 16,\ \alert{8},\ 24,\ 27)\ \text{cm} \]
+            \begin{itemize}
+                \item Tay tiến 16 cm, \alert{lùi 8 cm}, rồi tiến 16 cm, trong 0.15 s.
+                \item Ở 20 Hz đây là rung giật; khi đang nắm vật thì có thể làm rơi vật.
+                \item Demo không bao giờ làm vậy, nên network phải tốn dữ liệu để học ``đừng lùi''.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.46\textwidth}
+            \centering
+            \begin{tikzpicture}
+                \begin{axis}[
+                    width=5.9cm, height=4.6cm, xmin=-0.2, xmax=4.2, ymin=0, ymax=29,
+                    xtick={0,1,2,3,4}, xlabel={bước $h$}, ylabel={vị trí (cm)},
+                    grid=major, grid style={vinslate!20}, axis line style={vinslate},
+                    tick label style={font=\scriptsize}, label style={font=\scriptsize},
+                    legend style={font=\tiny, draw=none, fill=white, at={(0.03,0.97)}, anchor=north west},
+                ]
+                    \addplot[vinred, thick, mark=*, mark size=1.5pt] coordinates {(0,0) (1,4) (2,12) (3,24) (4,27)};
+                    \addlegendentry{clock đơn điệu}
+                    \addplot[vinamber, thick, mark=square*, mark size=1.5pt] coordinates {(0,0) (1,16) (2,8) (3,24) (4,27)};
+                    \addlegendentry{clock không đơn điệu}
+                \end{axis}
+            \end{tikzpicture}\par
+            \smallnote{Với CDF, chuyện này không thể xảy ra: lùi trên ray cần một khoảng có phần tiến độ âm, mà softmax không cho số âm.}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Vì sao đơn điệu, và vì sao có thể tốt hơn}
+    \begin{columns}[T]
+        \begin{column}{0.32\textwidth}\featurecard{1}{Không đi lùi}{$\varphi$ chỉ tăng nên tay đi đúng thứ tự trên ray: không có kiểu tới gần vật, lùi lại, rồi tới lại trong một chunk.}\end{column}
+        \begin{column}{0.32\textwidth}\featurecard{2}{Nhịp là núm riêng}{Muốn nhanh hơn chỉ cần dời khối lượng của PMF; curve giữ nguyên. Nhịp thành một ``núm vặn'' riêng.}\end{column}
+        \begin{column}{0.32\textwidth}\featurecard{3}{Đồng hồ chung}{Cùng $\varphi_h$ cho cánh tay và gripper: tay chậm lại thì gripper cũng chậm theo, phối hợp giữ như demo.}\end{column}
+    \end{columns}
+    \vspace{0.12cm}
+    \begin{columns}[T]
+        \begin{column}{0.32\textwidth}\featurecard{4}{Không mất gì}{Clock đều là trường hợp riêng; 20 Hz, $H$, $k$ và 1 NFE giữ nguyên.}\end{column}
+        \begin{column}{0.32\textwidth}\featurecard{5}{Gradient rõ nghĩa}{Sai số \emph{dọc} ray (``lẽ ra đi xa hơn'') dạy clock; sai số \emph{lệch sang bên} dạy curve.}\end{column}
+        \begin{column}{0.32\textwidth}\featurecard[vinred]{!}{Nhưng}{Không mở rộng những gì policy làm được: chỉ là một \textbf{thiên kiến cấu trúc}. Có giúp hay không phải đo.}\end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Vì sao phải neo: một chunk, nhiều cách tách}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.5\textwidth}
+            Lấy $\psi(s) = s^2$ (tăng trên $[0,1]$) và đặt
+            \[ Q'(s) = Q(\sqrt{s}), \qquad \varphi'_h = \varphi_h^2 \]
+            Khi đó $Q'(\varphi'_h) = Q(\varphi_h)$: \textbf{cùng một chuỗi lệnh}.
+            \vspace{0.15cm}
+
+            \footnotesize
+            \centering
+            \begin{tabular}{@{}lccccc@{}}
+                \toprule
+                $h$ & 0 & 1 & 2 & 3 & 4 \\
+                \midrule
+                $\varphi_h$ (cặp 1) & 0 & .10 & .30 & .70 & 1 \\
+                $\varphi'_h = \varphi_h^2$ (cặp 2) & 0 & .01 & .09 & .49 & 1 \\
+                lệnh (cả hai cặp, cm) & 0 & 4 & 12 & 24 & 27 \\
+                \bottomrule
+            \end{tabular}
+        \end{column}
+        \begin{column}{0.46\textwidth}
+            \begin{alertblock}{Hệ quả}
+                \begin{itemize}
+                    \item Loss chỉ nhìn lệnh $\hat a_h$ thì không phân biệt được hai cặp.
+                    \item Network có thể dồn hết nhịp vào curve và để clock đứng yên ở clock đều: clock tồn tại nhưng \textbf{vô nghĩa}.
+                    \item Phù hợp với ablation của SECD: clock không căn chỉnh (C) gần như không hơn drifting thuần (A).
+                \end{itemize}
+            \end{alertblock}
+            \smallnote{Cách chữa: chọn một quy ước cho ``tiến độ'' và kéo clock về quy ước đó. Slide sau: quy ước theo quãng đường của demo.}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Neo bằng demo: tiến độ = quãng đường đã đi}
+    \footnotesize
+    \begin{columns}[T]
+        \begin{column}{0.5\textwidth}
+            \begin{itemize}
+                \item Tổng quát hoá ví dụ trước ($\psi(s) = s^2$): với mọi song ánh tăng $\psi$, $(Q, \varphi)$ và $(Q \circ \psi^{-1}, \psi \circ \varphi)$ cho cùng lệnh.
+                \item \textbf{Quy ước của SECD:} tiến độ của demo là \textbf{tỉ lệ quãng đường đã đi}. Quãng đường mỗi khoảng, chuẩn hoá, lại là một PMF:
+                \[ r_h = \|N(a^*_{h+1}) - N(a^*_h)\|_2, \quad w^*_h \propto r_h + \eta \]
+                \item $N$: chuẩn hoá theo thống kê dataset, để góc khớp (rad) và gripper cùng thang đo. $\eta > 0$: demo đứng yên ($r_h = 0$) vẫn có tiến độ xác định.
+                \item Clock demo $\varphi^*$ là CDF của PMF đó; $\mathcal L_{\mathrm{clock}}$ kéo CDF dự đoán về CDF demo. Curve demo là demo đọc lại tại tiến độ đều.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.46\textwidth}
+            \begin{block}{Ví dụ: demo 1 chiều, 5 bước}
+                \centering
+                \begin{tabular}{@{}lcccc@{}}
+                    vị trí & 0 $\to$ 0.5 & $\to$ 1.0 & $\to$ 1.2 & $\to$ 1.3 \\
+                    \midrule
+                    $r_h$ & 0.5 & 0.5 & 0.2 & 0.1 \\
+                    $w^*_h$ & .38 & .38 & .15 & .08 \\
+                    $\varphi^*$ & .38 & .77 & .92 & 1.00 \\
+                \end{tabular}
+                \vspace{0.1cm}
+                \raggedright
+
+                Demo chậm lại ở cuối (sắp nắm) nên clock demo phẳng dần: hai khoảng cuối chỉ chiếm 23\% tiến độ.
+            \end{block}
+            \smallnote{Đây là quy ước theo thay đổi của lệnh đã chuẩn hoá, không phải tiến độ ngữ nghĩa của nhiệm vụ.}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Huấn luyện, nói đơn giản}
+    \small
+    Khi học, mỗi chunk được so với demo theo ba câu hỏi:
+    \vspace{0.15cm}
+
+    \centering
+    \begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{5.6cm}>{\raggedright\arraybackslash}p{5.4cm}@{}}
+        \toprule
+        Loss & Câu hỏi & Ví dụ \\
+        \midrule
+        $\mathcal L_{\mathrm{drift}}$ & Chuỗi \textbf{lệnh} sinh ra có giống demo không? & lệnh 0, 4, 12, 24, 27 cm so với lệnh của demo \\
+        $\mathcal L_{\mathrm{clock}}$ & \textbf{Cách chia quãng đường} có giống demo không? & demo chia 38\%, 38\%, 15\%, 8\% \\
+        $\mathcal L_{\mathrm{curve}}$ & \textbf{Con đường} có giống đường demo không? & so vị trí tại 0\%, 25\%, \dots, 100\% \\
+        \bottomrule
+    \end{tabular}
+    \vspace{0.3cm}
+    \raggedright
+    \begin{itemize}
+        \item $\mathcal L_{\mathrm{drift}}$ một mình chỉ nhìn \emph{lệnh cuối cùng}, nên không biết nhịp nằm ở clock hay ở curve. Hai loss căn chỉnh nói rõ: \textbf{nhịp thuộc về clock}.
+        \item Lúc chạy trên robot: \textbf{không cần demo}. Network tự sinh curve và clock trong một lần chạy.
+    \end{itemize}
+    \smallnote{Công thức đầy đủ và đạo hàm của clock: xem Phụ lục ở cuối.}
+\end{frame}
+
+\begin{frame}{Kết quả SECD}{Robot thật, suy luận trên NVIDIA Thor; tỉ lệ thành công (\%)}
+    \centering
+    \small
+    \begin{tabular}{@{}lcccccc@{}}
+        \toprule
+        Phương pháp & NFE & Cup Place & Fold (phẳng) & Fold (nhàu) & Băng chuyền & TB \\
+        \midrule
+        DP & 16 & \best{98} & \best{74} & 30 & 0 & 50.5 \\
+        OneDP & 1 & 71 & 38 & 22 & 31 & 40.5 \\
+        Native Drifting & 1 & 83 & 48 & 26 & 56 & 53.3 \\
+        SECD & 1 & 95 & 68 & \best{54} & \best{91} & \best{77.0} \\
+        \midrule
+        Clock cố định & 1 & -- & -- & -- & 79 & -- \\
+        \bottomrule
+    \end{tabular}
+    \vspace{0.4cm}
+    \raggedright
+    \begin{itemize}
+        \item Lợi lớn nhất ở hai nhiệm vụ có hạn chót: băng chuyền $+35$ điểm, gấp áo nhàu $+28$ điểm so với Native Drifting.
+        \item RoboMimic (state): trung bình 0.94 so với 0.91 của Native Drifting; Transport 0.78 so với 0.68.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Đọc kỹ: phần nào của SECD thực sự giúp?}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.5\textwidth}
+            \textbf{Băng chuyền 16 m/phút}
+            \vspace{0.1cm}
+
+            \begin{columns}[T]
+                \begin{column}{0.48\linewidth}\statup{79\%}{+23}{clock cố định so với Native Drifting (56\%)}\end{column}
+                \begin{column}{0.48\linewidth}\statup{91\%}{+12}{SECD đầy đủ so với clock cố định}\end{column}
+            \end{columns}
+            \smallnote{Với $L = H$, ``clock cố định + curve target'' chính là \textbf{drifting + action MSE}.}
+            \vspace{0.1cm}
+            {\small\textbf{Transport (Bảng III, Best / Final)}\par}
+            {\footnotesize A drifting .68/.58 · B đều + MSE .74/.60 \\ C SECD không căn chỉnh .70/.56 · D SECD .78/.68\par}
+        \end{column}
+        \begin{column}{0.46\textwidth}
+            \begin{alertblock}{Nhận xét}
+                \small
+                \begin{itemize}
+                    \item Phần lớn mức tăng trên băng chuyền đến từ \textbf{MSE và tham số hoá đầu ra}, không phải từ clock.
+                    \item Clock học được \textbf{không căn chỉnh} (C) gần như không hơn drifting thuần (A).
+                    \item Chỉ một tốc độ băng chuyền; khoảng tin cậy theo lượt thử, không theo seed.
+                \end{itemize}
+            \end{alertblock}
+            \smallnote{$\Rightarrow$ Cần tách từng thành phần, trên một policy khác và nhiều tốc độ.}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ====================================================================
+\section{Cải tiến của tôi: Clock-DEM}
+
+\begin{frame}{Nền: DEM và các thay đổi trước đó}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.5\textwidth}
+            \begin{block}{DEM (Decoupled Embodiment Model)}
+                \begin{itemize}
+                    \item Thị giác DINOv3 ConvNeXt-B, ngôn ngữ NeoBERT (đóng băng), đầu hành động \textbf{MeanFlow}: chunk 16 bước trong 1 lần chạy.
+                    \item Khác SECD: SECD dùng U-Net và \textbf{drifting}; DEM dùng transformer và \textbf{MeanFlow}, mục tiêu cần JVP qua đầu ra.
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.46\textwidth}
+            \textbf{Đã thêm trước Clock-DEM}
+            \begin{itemize}
+                \item \code{global\_conditioning}: lệnh và trạng thái vào mọi block qua AdaLN, khởi tạo 0 nên bước 0 là head gốc.
+                \item LR thấp + warmup: \code{meanflow\_mse} hết spike (12\,554 $\to$ 1.9).
+                \item Lịch sử hành động (TEMPO), che camera (M3), nhiễu cố định và temporal ensemble khi rollout.
+            \end{itemize}
+        \end{column}
+    \end{columns}
+    \vspace{0.2cm}
+    \smallnote{Mọi lựa chọn Clock-DEM đều tắt mặc định (\code{action\_param=velocity} là bài báo DEM), bật bằng cờ \code{-{}-policy.*}.}
+\end{frame}
+
+\begin{frame}{Năm cải tiến}
+    \begin{columns}[T]
+        \begin{column}{0.32\textwidth}\featurecard{1}{x-prediction trong MeanFlow}{Mẫu một bước đúng bằng chunk được giải mã; objective của \code{dem} giữ nguyên.}\end{column}
+        \begin{column}{0.32\textwidth}\featurecard{2}{Curve B-spline bậc 3}{$L = 12$ chọn từ dữ liệu; head giữ nguyên $H$ action token.}\end{column}
+        \begin{column}{0.32\textwidth}\featurecard{3}{Clock 5 nút}{Trơn hơn clock tự do 15 bậc, khởi đầu đều, ba chế độ.}\end{column}
+    \end{columns}
+    \vspace{0.12cm}
+    \begin{columns}[T]
+        \begin{column}{0.32\textwidth}\featurecard[vinred]{4}{Loss trên mẫu một bước}{MSE và căn chỉnh trên mẫu từ nhiễu mới, đúng thứ robot thực thi.}\end{column}
+        \begin{column}{0.32\textwidth}\featurecard[vinred]{5}{Công cụ để bác bỏ}{Thay clock lúc suy luận, clock chung, đầu vào tốc độ băng chuyền.}\end{column}
+        \begin{column}{0.32\textwidth}\featurecard[vingreen]{$\checkmark$}{Kiểm thử}{7 test \code{test\_curve\_clock.py} qua, gồm JVP đi qua clock.}\end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Cải tiến 1: x-prediction trong MeanFlow}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.55\textwidth}
+            SECD tính loss drifting trên action đã giải mã; MeanFlow lại học \textbf{vận tốc trung bình} $u(z, r, t)$. Cầu nối:
+            \keyeq{u = (z - \hat x)\,/\max(t, t_{\mathrm{floor}}), \quad \hat x = \mathrm{decode}(z, r, t)}{\code{CurveClockHead.forward}}
+            \begin{itemize}
+                \item Mục tiêu MeanFlow của \code{dem} giữ \textbf{nguyên}.
+                \item Mẫu một bước $z - u(z, 0, 1) = \hat x$ \textbf{chính xác}: thứ được giải mã là thứ được thực thi.
+                \item x-prediction của pixel MeanFlow (như SOAR cho action).
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.41\textwidth}
+            \begin{block}{\code{action\_param=action}}
+                Head xuất thẳng $\hat x \in \mathbb R^{H \times A}$.
+            \end{block}
+            \begin{block}{\code{action\_param=curve}}
+                Head xuất curve, $\hat x_h = Q(\varphi_h)$.
+            \end{block}
+            \smallnote{Mọi phép tính viết bằng phép toán từng phần tử để JVP của MeanFlow đi qua clock và spline.}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Cải tiến 2: curve B-spline bậc 3}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.56\textwidth}
+            \begin{itemize}
+                \item SECD: basis tuyến tính từng đoạn, $L = H$ hệ số.
+                \item Clock-DEM: B-spline bậc 3 đều, $L = 12$ điểm điều khiển: curve trơn, $Q'$ liên tục cho tín hiệu clock.
+                \item Head \textbf{không} xuất $C$: nó xuất curve lấy mẫu tại $H$ tiến độ đều $S$; một ma trận bình phương tối thiểu cố định đưa về $C$.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.4\textwidth}
+            \begin{exampleblock}{Chọn $L$ từ dữ liệu}
+                Kiểm tra trên CPU: tái tạo chunk 16 bước với sai số max p99 $\le 0.1\sigma$ dưới clock demo cần
+                \begin{itemize}
+                    \item \textbf{12} điểm cho Franka (SWEEP-Bench)
+                    \item \textbf{8} điểm cho NexArm
+                \end{itemize}
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+    \keyeq{C = M S, \quad M = B(s_{\text{đều}})^{+} \in \mathbb R^{L \times H}, \quad \hat x_h = B(\varphi_h)\, C}{Head giữ nguyên $H$ action token, attention và AdaLN không đổi; với clock đều, giải mã chỉ là phép chiếu lên không gian spline.}
+\end{frame}
+
+\begin{frame}{Cải tiến 3: clock trơn, khởi đầu đều, ba chế độ}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.52\textwidth}
+            \begin{itemize}
+                \item \textbf{Ít nút:} $K = 5$ logits nội suy tuyến tính lên $H - 1 = 15$, rồi softmax + sàn $\epsilon$ như SECD. Clock tự do 15 bậc làm chunk \alert{giật hơn demo} trong thử CPU.
+                \item \textbf{Khởi đầu đều:} logits đọc từ action token qua phép chiếu khởi tạo 0, nên bước 0 là clock đều, tức mô hình \code{action}.
+                \item \textbf{Ba chế độ} \code{clock=}:
+                \begin{itemize}
+                    \item \code{uniform}: không clock (đối chứng)
+                    \item \code{global}: một clock chung cho mọi quan sát
+                    \item \code{conditioned}: clock dự đoán từ quan sát
+                \end{itemize}
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.44\textwidth}
+            \centering
+            \clockaxis{
+                \addplot[vinblue, thick, mark=*, mark size=1.2pt] coordinates {(0.000,0.000) (0.067,0.027) (0.133,0.053) (0.200,0.087) (0.267,0.133) (0.333,0.200) (0.400,0.287) (0.467,0.393) (0.533,0.500) (0.600,0.600) (0.667,0.693) (0.733,0.773) (0.800,0.840) (0.867,0.900) (0.933,0.953) (1.000,1.000)};
+                \addlegendentry{5 nút (trơn)}
+                \addplot[vinred, thick, mark=*, mark size=1.2pt] coordinates {(0.000,0.000) (0.067,0.014) (0.133,0.064) (0.200,0.079) (0.267,0.143) (0.333,0.171) (0.400,0.286) (0.467,0.336) (0.533,0.479) (0.600,0.543) (0.667,0.679) (0.733,0.736) (0.800,0.843) (0.867,0.886) (0.933,0.964) (1.000,1.000)};
+                \addlegendentry{15 nút tự do}
+            }
+            \smallnote{Minh hoạ: cả hai đều đơn điệu, nhưng tốc độ của clock tự do nhảy giữa các bước.}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Cải tiến 4: loss trên mẫu một bước}
+    Mỗi batch thêm một lượt chạy từ \textbf{nhiễu mới} với $r = 0,\ t = 1$, đúng mẫu mà robot sẽ thực thi:
+    \vspace{0.2cm}
+
+    \centering
+    \begin{tabular}{@{}lll@{}}
+        \toprule
+        Cờ & Loss & Vai trò \\
+        \midrule
+        \code{action\_mse\_weight} & $\|\hat x - A^*\|^2$ & kéo mẫu về demo (biến thể B của SECD) \\
+        \code{clock\_align\_weight} & $(\varphi_h - \varphi^*_h)^2$ & căn chỉnh clock theo độ dài cung demo \\
+        \code{curve\_align\_weight} & $\|Q(s_j) - Q^*(s_j)\|^2$ & căn chỉnh curve tại tiến độ đều \\
+        \bottomrule
+    \end{tabular}
+    \vspace{0.3cm}
+    \raggedright
+    \begin{itemize}
+        \item Tách được từng thành phần: MSE bật được mà không cần curve; căn chỉnh chỉ bật khi có clock.
+        \item Log thêm \code{clock\_kl} (KL của clock so với clock đều; 0 là đều) để thấy clock có thực sự rời đường chéo không.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Cải tiến 5: công cụ để bác bỏ, không chỉ để thắng}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{Clock có phụ thuộc quan sát không?}
+                \begin{itemize}
+                    \item \code{clock\_override=uniform}: thay clock học được bằng clock đều \textbf{lúc suy luận}.
+                    \item \code{clock\_override=demo\_mean}: thay bằng clock demo trung bình (trung bình trượt lưu trong checkpoint).
+                    \item \code{clock=global}: một clock chung cho mọi quan sát.
+                \end{itemize}
+            \end{block}
+            \smallnote{Nếu thay thế không làm giảm thành công, lợi ích không đến từ việc thích nghi nhịp.}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{block}{Cho policy thấy tốc độ băng chuyền}
+                \begin{itemize}
+                    \item \code{env\_state\_as\_proprio}: nối \code{observation.environment\_state} (tốc độ mã hoá $(|v| - 0.25)/0.15$) vào trạng thái head đọc.
+                    \item Arm \code{e0n} (không có tốc độ) đo xem thông tin tốc độ đáng bao nhiêu.
+                \end{itemize}
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Quan sát từ dữ liệu: tốc độ nằm ở đâu?}
+    1\,200 demo SWEEP-Bench (băng chuyền 0.10--0.40 m/s, hai chiều), tương quan theo từng họ nhiệm vụ:
+    \vspace{0.1cm}
+
+    \centering
+    \small
+    \begin{tabular}{@{}lc@{}}
+        \toprule
+        Đại lượng so với tốc độ băng chuyền & Tương quan $r$ \\
+        \midrule
+        Thời lượng episode & $-0.71$ đến $-0.94$ \\
+        Độ dài cung cả episode & $|r| \le 0.3$ (trừ FruitDrop $+0.67$) \\
+        Độ dài cung mỗi chunk & $\approx +0.5$ \\
+        KL clock demo so với đều; tiến độ tại điểm replan & $\le 0.17$ (trừ HexSocket 0.39, 0.46) \\
+        \bottomrule
+    \end{tabular}
+    \vspace{0.2cm}
+    \raggedright
+    \takeaway{Tốc độ nằm ở \textbf{nhịp}, nhưng không ở \textbf{hình dạng clock bên trong chunk}: thứ thay đổi là chunk phủ \textbf{bao nhiêu} quãng đường, điều mà một clock luôn kết thúc ở 1 không biểu diễn được.}
+\end{frame}
+
+% ====================================================================
+\section{Thí nghiệm}
+
+\begin{frame}{Thiết kế: mỗi bậc thêm đúng một thành phần}
+    \begin{columns}[T]
+        \begin{column}{0.52\textwidth}
+            \footnotesize
+            \begin{tabular}{@{}ll@{}}
+                \toprule
+                Arm & Cờ thêm vào \code{base.yaml} \\
+                \midrule
+                \code{e0n} & không có tốc độ băng chuyền \\
+                \code{e0} & vận tốc (bài báo DEM) \\
+                \code{e1} & \code{action\_param=action} \\
+                \code{e2} & \code{e1} + \code{action\_mse\_weight=1} \\
+                \code{e3} & curve 12 điểm, clock đều + MSE \\
+                \code{e4a} & \code{e3} + \code{clock=conditioned} (5 nút) \\
+                \code{e4b} & \code{e4a} + căn chỉnh clock và curve \\
+                \code{e4g} & \code{e4b} với \code{clock=global} \\
+                \bottomrule
+            \end{tabular}
+        \end{column}
+        \begin{column}{0.44\textwidth}
+            \labelbox{Q1}{\code{e0}$\to$\code{e2}: x-prediction và MSE có giúp DEM?}
+            \labelbox{Q2}{\code{e3}$\to$\code{e4}: clock học được có hơn clock đều \textbf{cùng loss}?}
+            \labelbox{Q3}{\code{e4} vs \code{e4g}, override: clock có phụ thuộc quan sát?}
+            \smallnote{Một hiệu ứng được tính khi chênh lệch gộp qua \textbf{3 seed} $\ge 5$ điểm và \textbf{cùng dấu} ở mọi seed.}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Giao thức và trạng thái}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.5\textwidth}
+            \textbf{Dữ liệu và huấn luyện}
+            \begin{itemize}
+                \item 6 nhiệm vụ SWEEP-Bench, 200 demo mỗi nhiệm vụ, 103\,005 khung hình ở 20 fps.
+                \item DEM head \code{small}, 224 px, camera ngoài + cổ tay, EMA 0.999, 60k bước, batch 32.
+            \end{itemize}
+            \textbf{Đánh giá}
+            \begin{itemize}
+                \item 5 nhiệm vụ $\times$ (0.10 / 0.20 / 0.30 / 0.40 m/s + đứng yên) $\times$ 20 episode, seed 1000.
+                \item Mốc: planbind 18.5\% (không tốc độ), 33.0\% (có tốc độ).
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.46\textwidth}
+            \textbf{Trạng thái (01/12/2026)}
+            \begin{itemize}
+                \checkdone Code Clock-DEM, 7 test \code{test\_curve\_clock.py} qua
+                \checkdone Script \code{run.sh}, \code{serve\_policy.py}, \code{summarize.sh}
+                \checktodo Vòng A: 1 seed, sàng lọc
+                \checktodo 3 seed cho các bậc qua sàng lọc
+                \checktodo \code{e4g}, chỉ khi \code{e4} thắng \code{e3}
+            \end{itemize}
+            \vspace{0.1cm}
+            \smallnote{Chưa có kết quả tỉ lệ thành công.}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Tóm tắt}
+    \begin{itemize}
+        \item \textbf{SECD:} tách chunk thành curve theo tiến độ và clock đơn điệu, căn chỉnh bằng độ dài cung demo; 91\% trên băng chuyền.
+        \item \textbf{Nhưng:} clock cố định + MSE đã đạt 79\%, và clock không căn chỉnh gần như không giúp, nên cần tách thành phần.
+        \item \textbf{Clock-DEM, cải tiến của tôi:}
+        \begin{enumerate}
+            \item Đưa curve + clock vào \textbf{MeanFlow} qua x-prediction; mẫu một bước bằng chunk giải mã.
+            \item Curve \textbf{B-spline bậc 3}, $L = 12$ chọn từ dữ liệu; head giữ $H$ token.
+            \item Clock \textbf{5 nút}, khởi đầu đều, ba chế độ uniform / global / conditioned.
+            \item Loss MSE và căn chỉnh trên \textbf{mẫu một bước từ nhiễu mới}.
+            \item Công cụ bác bỏ: thay clock lúc suy luận, đầu vào tốc độ băng chuyền.
+        \end{enumerate}
+        \item \textbf{Câu hỏi mở:} tốc độ đổi \alert{quãng đường mỗi chunk}, không đổi hình dạng clock; clock có điểm cuối cố định có thể là giới hạn.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[allowframebreaks]{Tài liệu tham khảo}
+    \footnotesize
+    \begin{thebibliography}{9}
+        \bibitem{secd} Z. Dong, Q. Wu, J. Fu, J. Wu, F. Chen, H. Yu, Y. Liu.
+            \newblock Shared Execution-Clock Drifting Policy for Dynamic Precision Manipulation.
+            \newblock arXiv:2609.23305, 2026.
+        \bibitem{dem} Apollo Lab, Yale. Decoupled Embodiment Model (DEM).
+            \newblock \url{https://github.com/Apollo-Lab-Yale/decoupled-embodiment-model}.
+        \bibitem{meanflow} Z. Geng, M. Deng, X. Bai, J. Z. Kolter, K. He.
+            \newblock Mean flows for one-step generative modeling.
+            \newblock NeurIPS, 2025.
+        \bibitem{drift} M. Deng, H. Li, T. Li, Y. Du, K. He.
+            \newblock Generative modeling via drifting.
+            \newblock arXiv:2602.04770, 2026.
+        \bibitem{act} T. Z. Zhao, V. Kumar, S. Levine, C. Finn.
+            \newblock Learning fine-grained bimanual manipulation with low-cost hardware (ACT).
+            \newblock RSS, 2023.
+        \bibitem{dp} C. Chi et al. Diffusion Policy: visuomotor policy learning via action diffusion.
+            \newblock IJRR, 2025.
+        \bibitem{dmp} A. J. Ijspeert et al. Dynamical movement primitives.
+            \newblock Neural Computation, 2013.
+        \bibitem{twvae} T. Rhodes, D. D. Lee. TimewarpVAE.
+            \newblock arXiv:2310.16027, 2023.
+        \bibitem{sweep} SWEEP-Bench, \code{Damin3927/SWEEP-Bench}.
+    \end{thebibliography}
+\end{frame}
+
+\closingslide{Xin cảm ơn!}{Câu hỏi và thảo luận}
+
+% ==================================================================== appendix
+\begin{frame}{Phụ lục: mục tiêu huấn luyện đầy đủ của SECD}
+    \small
+    \keyeq{\mathcal L = \mathcal L_{\mathrm{drift}}
+        + \lambda_\varphi \underbrace{\tfrac{1}{H-2}\textstyle\sum_h (\varphi_h - \varphi^*_h)^2}_{\mathcal L_{\mathrm{clock}}:\ \text{CDF so với CDF demo}}
+        + \lambda_Q \underbrace{\tfrac{1}{J d_a}\textstyle\sum_j \|Q(s_j) - Q^*(s_j)\|^2}_{\mathcal L_{\mathrm{curve}}:\ \text{ray so với ray demo}}}{SECD, Eq.~12; $\lambda_\varphi = \lambda_Q = 1$}
+    \begin{itemize}
+        \item $\mathcal L_{\mathrm{drift}}$: loss của mô hình sinh (drifting) trên chunk đã giải mã $\hat a_h = Q(\varphi_h)$, nên gradient chảy vào cả curve lẫn clock.
+        \item Tín hiệu cho clock:
+        \[ \frac{\partial \mathcal L}{\partial v_j} \propto -\sum_h \big\langle Q'(\varphi_h),\, V_h \big\rangle\, \frac{\partial \varphi_h}{\partial v_j} \]
+        chỉ phần trường drift $V_h$ \alert{dọc tiếp tuyến} $Q'$ của ray mới dạy clock; trên đoạn ray đứng yên, clock chỉ học được từ $\mathcal L_{\mathrm{clock}}$.
+        \item Lúc chạy: một mẫu nhiễu sinh cả curve lẫn clock, không cần demo.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Phụ lục: một logit thay đổi clock thế nào?}
+    \small
+    \begin{columns}[T]
+        \begin{column}{0.52\textwidth}
+            Đạo hàm của clock theo logit $v_j$ (SECD, Eq.~16; $\alpha = 1 - (H-1)\epsilon$):
+            \keyeq{\frac{\partial \varphi_h}{\partial v_j} = \alpha\,\pi_j \Big(\mathbf 1\{j < h\} - \varphi^{\pi}_h\Big), \quad \varphi^{\pi}_h = \sum_{i<h} \pi_i}{$\varphi^{\pi}_h$: CDF của softmax tại bước $h$}
+            \begin{itemize}
+                \item Điểm \textbf{trước} khoảng $j$ ($h \le j$): đạo hàm $= -\alpha\pi_j\varphi^{\pi}_h \le 0$, lùi về.
+                \item Điểm \textbf{sau} khoảng $j$ ($h > j$): đạo hàm $= \alpha\pi_j(1 - \varphi^{\pi}_h) \ge 0$, tiến lên.
+                \item Hai đầu ($\varphi^{\pi}_0 = 0$, $\varphi^{\pi}_{H-1} = 1$): đạo hàm $= 0$, \textbf{đứng yên}.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.44\textwidth}
+            \begin{exampleblock}{Ví dụ: tăng $v_2$ (khoảng 2$\to$3)}
+                $\pi = (.1, .2, .4, .3)$, $\varphi = (0, .1, .3, .7, 1)$, bỏ qua $\epsilon$:
+                \vspace{0.1cm}
+
+                \centering
+                \footnotesize
+                \begin{tabular}{@{}lccccc@{}}
+                    $h$ & 0 & 1 & 2 & 3 & 4 \\
+                    \midrule
+                    $\partial \varphi_h / \partial v_2$ & 0 & $-.04$ & $-.12$ & $+.12$ & 0 \\
+                \end{tabular}
+                \vspace{0.1cm}
+                \raggedright
+
+                Khoảng 2$\to$3 \textbf{giãn ra}: bước 1, 2 đi chậm hơn, bước 3 đi xa hơn, hai đầu giữ nguyên.
+            \end{exampleblock}
+            \smallnote{Một logit không dời một điểm riêng lẻ: nó \textbf{phân bổ lại} tiến độ trên cả chunk, giống tăng xác suất một kết cục thì các kết cục khác giảm theo.}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+
+\end{document}

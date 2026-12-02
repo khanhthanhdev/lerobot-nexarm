@@ -16,10 +16,11 @@ from torch import Tensor
 
 from lerobot.policies.act.modeling_act import ACTTemporalEnsembler
 from lerobot.policies.pretrained import PreTrainedPolicy
-from lerobot.utils.constants import ACTION, OBS_STATE
+from lerobot.utils.constants import ACTION, OBS_ENV_STATE, OBS_STATE
 
 from .configuration_dem import DEMConfig
-from .head_dem import GlobalCondMeanFlowHead
+from .curve_clock import cubic_basis, demo_clock, demo_curve
+from .head_dem import CurveClockHead, GlobalCondMeanFlowHead
 
 T = TypeVar("T", bound="DEMPolicy")
 
@@ -46,7 +47,7 @@ def make_model_config(config: DEMConfig, load_backbone_weights: bool = True) -> 
         language_pretrained=load_backbone_weights,
         max_language_tokens=config.max_language_tokens,
         head_size=config.head_size,
-        proprio_dim=state.shape[0],
+        proprio_dim=config.proprio_dim,
         action_dim=action.shape[0],
         chunk=config.chunk_size,
         ratio_r_eq_t=config.ratio_r_eq_t,
@@ -79,18 +80,27 @@ class DEMPolicy(PreTrainedPolicy):
         if config.global_conditioning:
             head = self.model.head
             dim, depth, heads = MeanFlowTokenHead.SIZES[config.head_size]
-            self.model.head = GlobalCondMeanFlowHead(
-                head.vis_dim,
-                head.lang_dim,
-                head.proprio_dim,
-                head.action_dim,
-                head.chunk,
-                dim=dim,
-                depth=depth,
-                heads=heads,
-                num_language_queries=config.num_language_queries,
-                num_history_buckets=config.history_buckets,
-            )
+            head_args = (head.vis_dim, head.lang_dim, head.proprio_dim, head.action_dim, head.chunk)
+            head_kwargs: dict[str, Any] = {
+                "dim": dim,
+                "depth": depth,
+                "heads": heads,
+                "num_language_queries": config.num_language_queries,
+                "num_history_buckets": config.history_buckets,
+            }
+            if config.action_param == "velocity":
+                self.model.head = GlobalCondMeanFlowHead(*head_args, **head_kwargs)
+            else:
+                self.model.head = CurveClockHead(
+                    *head_args,
+                    action_param=config.action_param,
+                    curve_ctrl_points=config.curve_ctrl_points,
+                    clock=config.clock,
+                    clock_knots=config.clock_knots,
+                    clock_override=config.clock_override,
+                    t_floor=config.clock_t_floor,
+                    **head_kwargs,
+                )
         self._ensembler = (
             None
             if config.temporal_ensemble_coeff is None
@@ -195,8 +205,52 @@ class DEMPolicy(PreTrainedPolicy):
         return [task or self.config.default_task or "" for task in tasks]
 
     def _states(self, batch: dict[str, Any]) -> Tensor:
+        """`[B, proprio_dim]`: the state, with `observation.environment_state` appended if configured."""
         states = batch[OBS_STATE]
-        return states[:, -1] if states.ndim == 3 else states  # (batch, n_obs_steps=1, state_dim)
+        states = states[:, -1] if states.ndim == 3 else states  # (batch, n_obs_steps=1, state_dim)
+        if not self.config.env_state_as_proprio:
+            return states
+        env = batch[OBS_ENV_STATE]
+        env = env[:, -1] if env.ndim == 3 else env.reshape(states.shape[0], -1)
+        return torch.cat([states, env.to(states)], dim=-1)
+
+    def _endpoint_losses(self, cond: dict[str, Tensor], target: Tensor) -> tuple[Tensor, dict[str, float]]:
+        """Auxiliary losses on the one-step sample from fresh noise (`r = 0`, `t = 1`), as at inference.
+
+        `action_mse_weight` pulls the sample to the demonstrated chunk; the alignment weights pull the clock
+        and the curve to SECD's demonstration targets (`curve_clock.demo_clock`, `demo_curve`).
+        """
+        config, head = self.config, self.model.head
+        batch = target.shape[0]
+        noise = torch.randn_like(target)
+        zero, one = torch.zeros(batch, device=target.device), torch.ones(batch, device=target.device)
+        if isinstance(head, CurveClockHead):
+            out = head.decode(noise, zero, one, cond)
+        else:
+            out = {"x": noise - head(noise, zero, one, cond)}
+        loss = target.new_zeros(())
+        logs: dict[str, float] = {}
+        if config.action_mse_weight > 0:
+            mse = (out["x"] - target).pow(2).mean()
+            loss = loss + config.action_mse_weight * mse
+            logs["action_mse"] = mse.item()
+        if "clock" in out:
+            target_clock = demo_clock(target.float()).to(target)
+            with torch.no_grad():
+                head.demo_clock_mean.lerp_(target_clock.mean(dim=0), 0.01)
+                steps = out["clock"].diff(dim=-1)
+                logs["clock_kl"] = (steps * (steps * (steps.shape[-1])).log()).sum(-1).mean().item()
+            if config.clock_align_weight > 0:
+                align = (out["clock"][:, 1:-1] - target_clock[:, 1:-1]).pow(2).mean()
+                loss = loss + config.clock_align_weight * align
+                logs["clock_align"] = align.item()
+            if config.curve_align_weight > 0:
+                uniform = torch.linspace(0.0, 1.0, target.shape[1], device=target.device)
+                curve = cubic_basis(uniform, head.fit.shape[0]).to(target) @ out["ctrl"]
+                align = (curve - demo_curve(target, target_clock)).pow(2).mean()
+                loss = loss + config.curve_align_weight * align
+                logs["curve_align"] = align.item()
+        return loss, logs
 
     @contextlib.contextmanager
     def _vision_autocast(self) -> Iterator[None]:
@@ -296,7 +350,12 @@ class DEMPolicy(PreTrainedPolicy):
                 self._training_masks(cond, states.shape[0], vis_tokens.shape[1])
             target = model.action_norm.normalize(actions[:, past_frames:].to(model.device).float())
             loss, aux = model.objective.loss(model.head, target.to(model.compute_dtype), cond)
+            logs: dict[str, float] = {}
+            if self.config.action_param == "curve" or self.config.action_mse_weight > 0:
+                extra, logs = self._endpoint_losses(cond, target.to(model.compute_dtype))
+                loss = loss + extra
         return loss, {
             "meanflow_mse": aux["raw_mse"],
             **({"dispersive": aux["disp"]} if "disp" in aux else {}),
+            **logs,
         }

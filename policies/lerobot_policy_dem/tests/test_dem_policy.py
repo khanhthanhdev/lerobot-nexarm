@@ -8,12 +8,12 @@ pytest.importorskip("lerobot_policy_dem", reason="install the `dem` extra")
 import torch  # noqa: E402
 from dem.head import MeanFlowTokenHead  # noqa: E402
 from lerobot_policy_dem import DEMConfig  # noqa: E402
-from lerobot_policy_dem.head_dem import GlobalCondMeanFlowHead  # noqa: E402
+from lerobot_policy_dem.head_dem import CurveClockHead, GlobalCondMeanFlowHead  # noqa: E402
 from lerobot_policy_dem.modeling_dem import _LOAD_BACKBONE_WEIGHTS, DEMPolicy  # noqa: E402
 
 from lerobot.configs import FeatureType, PolicyFeature, PreTrainedConfig  # noqa: E402
 from lerobot.policies.factory import get_policy_class, make_pre_post_processors  # noqa: E402
-from lerobot.utils.constants import ACTION, OBS_STATE  # noqa: E402
+from lerobot.utils.constants import ACTION, OBS_ENV_STATE, OBS_STATE  # noqa: E402
 from lerobot.utils.import_utils import register_third_party_plugins  # noqa: E402
 
 CAMERAS = ["observation.images.front", "observation.images.wrist"]
@@ -432,3 +432,133 @@ def test_paper_head_without_global_conditioning():
     finally:
         _LOAD_BACKBONE_WEIGHTS.reset(token)
     assert type(policy.model.head) is MeanFlowTokenHead
+
+
+def make_curve_head(**kwargs) -> CurveClockHead:
+    """A small `CurveClockHead` on 8-step chunks with its zero-initialised layers opened, as training would."""
+    torch.manual_seed(0)
+    head = CurveClockHead(32, 48, 6, 6, 8, dim=64, depth=2, heads=4, **kwargs)
+    with torch.no_grad():
+        torch.nn.init.normal_(head.out.weight, std=0.1)
+        torch.nn.init.normal_(head.global_mlp[-1].weight, std=0.1)
+        for block in head.blocks:
+            block.gate.fill_(0.5)
+            torch.nn.init.normal_(block.ada_block.ada[-1].weight, std=0.1)
+    return head
+
+
+@pytest.mark.parametrize("action_param", ["action", "curve"])
+def test_clean_chunk_head_returns_the_velocity_of_its_chunk(action_param):
+    head = make_curve_head(action_param=action_param, curve_ctrl_points=6)
+    z, zero, one, cond = torch.randn(3, 8, 6), torch.zeros(3), torch.ones(3), make_cond()
+    # The one-step sample z - u(z, 0, 1) is the decoded chunk.
+    assert torch.allclose(z - head(z, zero, one, cond), head.decode(z, zero, one, cond)["x"], atol=1e-5)
+    # The MeanFlow target differentiates u = (z - x) / t in t with forward-mode AD (dem embeds t in float32).
+    r, t = torch.rand(3) * 0.2, 0.3 + torch.rand(3) * 0.5
+    _, jvp = torch.func.jvp(lambda t_: head(z, r, t_, cond), (t,), (torch.ones_like(t),))
+    h = 1e-2
+    finite = (head(z, r, t + h, cond) - head(z, r, t - h, cond)) / (2 * h)
+    assert torch.allclose(jvp, finite, rtol=1e-2, atol=1e-2)
+    assert jvp.abs().mean() > 0.1  # u = (z - x) / t depends on t, so a zero derivative would be wrong
+
+
+def test_conditioned_clock_starts_uniform_then_reads_the_observation():
+    head = make_curve_head(action_param="curve", curve_ctrl_points=6, clock="conditioned", clock_knots=3)
+    reference = make_curve_head(action_param="curve", curve_ctrl_points=6)  # same weights, uniform clock
+    reference.load_state_dict(head.state_dict(), strict=False)
+    z, zero, one, cond = torch.randn(3, 8, 6), torch.zeros(3), torch.ones(3), make_cond()
+    out = head.decode(z, zero, one, cond)
+    assert torch.allclose(out["clock"], torch.linspace(0, 1, 8).expand(3, -1), atol=1e-6)
+    assert torch.allclose(out["x"], reference.decode(z, zero, one, cond)["x"], atol=1e-6)
+    with torch.no_grad():
+        torch.nn.init.normal_(head.clock_out.weight, std=1.0)
+    clock = head.decode(z, zero, one, cond)["clock"]
+    other = head.decode(z, zero, one, {**cond, "proprio": cond["proprio"].flip(0)})["clock"]
+    assert (clock - other).abs().max() > 1e-3
+    assert torch.all(clock.diff(dim=-1) > 0) and torch.allclose(clock[:, -1], torch.ones(3))
+
+
+def test_global_clock_ignores_the_observation_and_override_replaces_any_clock():
+    head = make_curve_head(action_param="curve", curve_ctrl_points=6, clock="global", clock_knots=3)
+    with torch.no_grad():
+        head.global_clock_logits.copy_(torch.tensor([2.0, -1.0, 0.5]))
+    z, zero, one, cond = torch.randn(3, 8, 6), torch.zeros(3), torch.ones(3), make_cond()
+    clock = head.decode(z, zero, one, cond)["clock"]
+    uniform = torch.linspace(0, 1, 8).expand(3, -1)
+    assert torch.allclose(clock[0], clock[1]) and not torch.allclose(clock, uniform, atol=1e-2)
+    head.eval()
+    head.clock_override = "uniform"
+    assert torch.allclose(head.decode(z, zero, one, cond)["clock"], uniform)
+    head.clock_override = "demo_mean"
+    head.demo_clock_mean.copy_(clock[0])
+    assert torch.allclose(head.decode(z, zero, one, cond)["clock"], clock)
+    head.train()  # overrides apply at inference only
+    assert torch.allclose(head.decode(z, zero, one, cond)["clock"], clock)
+
+
+def test_curve_clock_policy_trains_reads_the_speed_and_round_trips(tmp_path):
+    token = _LOAD_BACKBONE_WEIGHTS.set(False)
+    try:
+        config = make_config(
+            head_size="small",
+            image_size=64,
+            chunk_size=8,
+            n_action_steps=4,
+            action_param="curve",
+            curve_ctrl_points=6,
+            clock="conditioned",
+            clock_knots=3,
+            action_mse_weight=1.0,
+            clock_align_weight=1.0,
+            curve_align_weight=1.0,
+            env_state_as_proprio=True,
+        )
+        config.input_features[OBS_ENV_STATE] = PolicyFeature(type=FeatureType.ENV, shape=(1,))
+        policy = DEMPolicy(config)
+    except OSError as error:
+        pytest.skip(f"NeoBERT tokenizer is neither cached nor downloadable: {error}")
+    finally:
+        _LOAD_BACKBONE_WEIGHTS.reset(token)
+    head = policy.model.head
+    assert head.proprio_dim == 7
+    with torch.no_grad():  # open the zero-initialised layers, as training would
+        torch.nn.init.normal_(head.out.weight, std=0.02)
+        torch.nn.init.normal_(head.global_mlp[-1].weight, std=0.02)
+        for block in head.blocks:
+            torch.nn.init.normal_(block.ada_block.ada[-1].weight, std=0.02)
+    batch = make_batch(chunk=8)
+    batch[OBS_ENV_STATE] = torch.randn(2, 1)
+    policy.train()
+    loss, info = policy.forward(batch)
+    assert torch.isfinite(loss)
+    assert set(info) == {"meanflow_mse", "dispersive", "action_mse", "clock_kl", "clock_align", "curve_align"}
+    loss.backward()
+    assert head.clock_out.weight.grad.abs().sum() > 0  # the clock alignment reaches the clock projection
+    assert not torch.allclose(head.demo_clock_mean, torch.linspace(0, 1, 8))  # running demo clock moved
+
+    observation = {k: v[:1] for k, v in batch.items() if k != ACTION}
+
+    def chunk(model: DEMPolicy, obs: dict) -> torch.Tensor:
+        torch.manual_seed(0)
+        return model.predict_action_chunk(obs)
+
+    faster = {**observation, OBS_ENV_STATE: observation[OBS_ENV_STATE] + 1.0}
+    assert not torch.allclose(chunk(policy, observation), chunk(policy, faster))  # the speed is read
+    flat = {**observation, OBS_ENV_STATE: observation[OBS_ENV_STATE][:, 0]}  # (B,) as well as (B, 1)
+    assert torch.allclose(chunk(policy, flat), chunk(policy, observation))
+
+    policy.save_pretrained(tmp_path)
+    loaded = DEMPolicy.from_pretrained(tmp_path)
+    assert torch.equal(loaded.model.head.demo_clock_mean, head.demo_clock_mean)
+    assert torch.allclose(chunk(loaded, observation), chunk(policy, observation), atol=1e-5)
+
+
+def test_curve_options_are_validated():
+    with pytest.raises(ValueError, match="needs `action_param=curve`"):
+        make_config(clock="conditioned")
+    with pytest.raises(ValueError, match="learned clock"):
+        make_config(action_param="curve", clock_align_weight=1.0)
+    with pytest.raises(ValueError, match="curve_ctrl_points"):
+        make_config(action_param="curve", curve_ctrl_points=20)
+    with pytest.raises(ValueError, match="global_conditioning"):
+        make_config(action_param="action", global_conditioning=False)

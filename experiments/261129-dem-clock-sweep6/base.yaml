@@ -1,0 +1,35 @@
+# Shared config of the Clock-DEM ladder (README.md). run.sh adds each arm's policy flags:
+#   CUDA_VISIBLE_DEVICES=3 .venv/bin/lerobot-train --config_path experiments/261129-dem-clock-sweep6/base.yaml <flags>
+# sweep6: 6 SWEEP-Bench conveyor tasks, 1200 expert demos, converted by sweep_to_lerobot.py;
+# observation.environment_state = (|belt speed| - 0.25) / 0.15.
+dataset:
+  repo_id: local/sweep6
+  root: /home/25thanh.tk/data/sweep6
+  image_transforms:
+    enable: true
+
+policy:
+  type: dem
+  push_to_hub: false
+  device: cuda
+  camera_keys: [observation.images.exterior, observation.images.wrist]
+  image_size: 224
+  head_size: small
+  env_state_as_proprio: true
+  scheduler_warmup_steps: 2000
+  scheduler_decay_steps: 60000
+
+ema:
+  enable: true
+  decay: 0.999
+
+seed: 1000
+batch_size: 32
+num_workers: 3
+steps: 60000
+save_freq: 20000
+log_freq: 200
+env_eval_freq: 0
+
+wandb:
+  enable: false

@@ -10,6 +10,9 @@ VISION_FEATURE_STAGES = ("stage3", "final")
 LANGUAGE_BACKENDS = ("neobert", "hf")
 HEAD_SIZES = ("small", "new100m", "large")
 INFERENCE_NOISE = ("random", "fixed", "zero")
+ACTION_PARAMS = ("velocity", "action", "curve")
+CLOCKS = ("uniform", "global", "conditioned")
+CLOCK_OVERRIDES = ("none", "uniform", "demo_mean")
 
 
 @PreTrainedConfig.register_subclass("dem")
@@ -78,6 +81,25 @@ class DEMConfig(PreTrainedConfig):
             has moved since the data was recorded. Set it at rollout (`--policy.hidden_camera_keys=[...]`) on
             a checkpoint that had these views in `camera_dropout_keys`, so it learned to act without them.
             The camera still has to be connected. Needs `global_conditioning`.
+        env_state_as_proprio: Append `observation.environment_state` (such as an encoded conveyor speed) to the
+            state the head reads, through cross-attention and AdaLN.
+        action_param: What the head outputs (research, see `curve_clock.py`). `velocity` is the paper: the
+            MeanFlow average velocity. `action` outputs the clean chunk and converts it to the velocity
+            `u = (z - x) / t` (pixel MeanFlow's x-prediction). `curve` outputs the chunk as a cubic curve over
+            progress read through a monotone clock. `action` and `curve` need `global_conditioning`.
+        curve_ctrl_points: Control points of the `curve` (4 to `chunk_size`).
+        clock: `uniform` (no clock), `global` (one learned clock for every observation) or `conditioned`
+            (predicted by the head). Only with `action_param=curve`.
+        clock_knots: Logits of a learned clock (2 to `chunk_size - 1`); `chunk_size - 1` is SECD's free clock.
+        clock_override: Inference only: replace the learned clock by the `uniform` one or the running mean
+            of the demonstration clocks seen in training (`demo_mean`). `none` keeps it.
+        clock_t_floor: Lower bound on `t` in `u = (z - x) / t`.
+        action_mse_weight: Weight of the MSE between the one-step sample (at `r = 0, t = 1`) and the
+            demonstrated chunk. Works with every `action_param`.
+        clock_align_weight: Weight of SECD's clock alignment (MSE to the demonstration clock), on the
+            one-step sample. Needs a learned clock.
+        curve_align_weight: Weight of SECD's curve alignment (MSE to the demonstration resampled at uniform
+            progress), on the one-step sample. Needs `action_param=curve`.
         default_task: Instruction used when a batch has no task.
         optimizer_lr: Learning rate of the action head.
         optimizer_vision_lr: Learning rate of the vision encoder (and of the language encoder if trained).
@@ -119,6 +141,17 @@ class DEMConfig(PreTrainedConfig):
     camera_dropout_keys: list[str] = field(default_factory=list)
     camera_dropout_prob: float = 0.3
     hidden_camera_keys: list[str] = field(default_factory=list)
+    env_state_as_proprio: bool = False
+
+    action_param: str = "velocity"
+    curve_ctrl_points: int = 12
+    clock: str = "uniform"
+    clock_knots: int = 5
+    clock_override: str = "none"
+    clock_t_floor: float = 1e-3
+    action_mse_weight: float = 0.0
+    clock_align_weight: float = 0.0
+    curve_align_weight: float = 0.0
 
     default_task: str | None = None
 
@@ -199,6 +232,35 @@ class DEMConfig(PreTrainedConfig):
             raise ValueError(
                 "`history_buckets`, `camera_dropout_keys` and `hidden_camera_keys` need `global_conditioning=true`."
             )
+        for name, allowed in (
+            ("action_param", ACTION_PARAMS),
+            ("clock", CLOCKS),
+            ("clock_override", CLOCK_OVERRIDES),
+        ):
+            if getattr(self, name) not in allowed:
+                raise ValueError(f"`{name}` must be one of {allowed}. Got {getattr(self, name)!r}.")
+        if self.action_param != "velocity" and not self.global_conditioning:
+            raise ValueError("`action_param` other than `velocity` needs `global_conditioning=true`.")
+        is_curve = self.action_param == "curve"
+        if is_curve and not 4 <= self.curve_ctrl_points <= self.chunk_size:
+            raise ValueError(f"`curve_ctrl_points` must be in [4, chunk_size]. Got {self.curve_ctrl_points}.")
+        learned_clock = is_curve and self.clock != "uniform"
+        if self.clock != "uniform" and not is_curve:
+            raise ValueError("A learned `clock` needs `action_param=curve`.")
+        if learned_clock and not 2 <= self.clock_knots <= self.chunk_size - 1:
+            raise ValueError(f"`clock_knots` must be in [2, chunk_size - 1]. Got {self.clock_knots}.")
+        if self.clock_override != "none" and not is_curve:
+            raise ValueError("`clock_override` needs `action_param=curve`.")
+        if min(self.action_mse_weight, self.clock_align_weight, self.curve_align_weight) < 0:
+            raise ValueError("Loss weights must be >= 0.")
+        if self.clock_align_weight > 0 and not learned_clock:
+            raise ValueError(
+                "`clock_align_weight` needs a learned clock (`action_param=curve`, `clock` != uniform)."
+            )
+        if self.curve_align_weight > 0 and not is_curve:
+            raise ValueError("`curve_align_weight` needs `action_param=curve`.")
+        if not 0.0 < self.clock_t_floor < 1.0:
+            raise ValueError(f"`clock_t_floor` must be in (0, 1). Got {self.clock_t_floor}.")
 
     @property
     def history_frames(self) -> int:
@@ -225,6 +287,16 @@ class DEMConfig(PreTrainedConfig):
             unused = [key for key in getattr(self, name) if key not in self.ordered_camera_keys]
             if unused:
                 raise ValueError(f"`{name}` {unused} are not in the cameras {self.ordered_camera_keys}")
+        if self.env_state_as_proprio and self.env_state_feature is None:
+            raise ValueError("`env_state_as_proprio` needs an `observation.environment_state` input feature.")
+
+    @property
+    def proprio_dim(self) -> int:
+        """State width the head reads: the robot state, plus the environment state if appended."""
+        dim = self.robot_state_feature.shape[0]
+        if self.env_state_as_proprio:
+            dim += self.env_state_feature.shape[0]
+        return dim
 
     @property
     def observation_delta_indices(self) -> None:

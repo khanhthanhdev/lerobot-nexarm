@@ -24,9 +24,12 @@ Two optional inputs, read from `cond`:
 """
 
 import torch
+import torch.nn.functional as F  # noqa: N812
 from dem.head import MeanFlowTokenHead
 from dem.head.layers import ManualCrossAttention
 from torch import Tensor, nn
+
+from .curve_clock import clock_from_logits, decode, fit_matrix, uniform_clock
 
 
 class GlobalCondMeanFlowHead(MeanFlowTokenHead):
@@ -91,15 +94,92 @@ class GlobalCondMeanFlowHead(MeanFlowTokenHead):
             mask = torch.cat([mask, cond["history_mask"].bool()], dim=1)
         return ctx, mask
 
-    def forward(self, z: Tensor, r: Tensor, t: Tensor, cond: dict, return_hidden: bool = False):
-        """`MeanFlowTokenHead.forward` with `global_cond` added to the AdaLN conditioning."""
+    def hidden(self, z: Tensor, r: Tensor, t: Tensor, cond: dict) -> tuple[Tensor, Tensor]:
+        """Normalized last hidden state `[B, H, dim]` and the hidden state after block `depth // 2`."""
         ctx, mask = cond["_ctx"] if "_ctx" in cond else self.build_ctx(cond)
         c = self.r_emb(r) + self.t_emb(t) + self.global_cond(cond)
         h = self.a_in(z) + self.pos
-        mid = None
+        mid = h
         for i, blk in enumerate(self.blocks):
             h = blk(h, c, ctx, mask)
-            if return_hidden and i == len(self.blocks) // 2:
+            if i == len(self.blocks) // 2:
                 mid = h
-        u = self.out(self.out_norm(h))
+        return self.out_norm(h), mid
+
+    def forward(self, z: Tensor, r: Tensor, t: Tensor, cond: dict, return_hidden: bool = False):
+        """`MeanFlowTokenHead.forward` with `global_cond` added to the AdaLN conditioning."""
+        h, mid = self.hidden(z, r, t, cond)
+        u = self.out(h)
         return (u, mid) if return_hidden else u
+
+
+class CurveClockHead(GlobalCondMeanFlowHead):
+    """`GlobalCondMeanFlowHead` that outputs a clean chunk and returns the MeanFlow velocity it implies.
+
+    `decode` gives the chunk `x`: the output layer's `[B, H, A]` directly (`action_param="action"`), or read as
+    the curve sampled at uniform progress and decoded through a clock (`"curve"`, `curve_clock.py`).
+    `forward` returns `u = (z - x) / max(t, t_floor)`, so `dem`'s MeanFlow objective trains it unchanged and
+    its one-step sample `z - u(z, 0, 1)` is exactly `x`. A `conditioned` clock reads its `clock_knots`
+    logits from a zero-initialised projection of the action tokens (pooled over the chunk), so training
+    starts from the uniform clock. `demo_clock_mean` is the running mean of the demonstration clocks, kept
+    for `clock_override="demo_mean"`.
+    """
+
+    def __init__(
+        self,
+        *args: object,
+        action_param: str = "action",
+        curve_ctrl_points: int = 12,
+        clock: str = "uniform",
+        clock_knots: int = 5,
+        clock_override: str = "none",
+        t_floor: float = 1e-3,
+        **kwargs: object,
+    ) -> None:
+        """Build the globally conditioned head, then the curve and clock parts."""
+        super().__init__(*args, **kwargs)
+        self.action_param, self.clock, self.clock_override, self.t_floor = (
+            action_param,
+            clock,
+            clock_override,
+            t_floor,
+        )
+        if action_param == "curve":
+            self.register_buffer("fit", fit_matrix(self.chunk, curve_ctrl_points), persistent=False)
+            self.register_buffer("demo_clock_mean", torch.linspace(0.0, 1.0, self.chunk))
+        if clock == "conditioned":
+            self.clock_out = nn.Linear(self.dim, 1)
+            nn.init.zeros_(self.clock_out.weight)
+            nn.init.zeros_(self.clock_out.bias)
+            self.clock_knots = clock_knots
+        elif clock == "global":
+            self.global_clock_logits = nn.Parameter(torch.zeros(clock_knots))
+
+    def _clock(self, h: Tensor) -> Tensor:
+        batch = h.shape[0]
+        if not self.training and self.clock_override == "uniform":
+            return uniform_clock(batch, self.chunk, h.device)
+        if not self.training and self.clock_override == "demo_mean":
+            return self.demo_clock_mean.expand(batch, -1)
+        if self.clock == "conditioned":
+            logits = F.adaptive_avg_pool1d(self.clock_out(h).transpose(1, 2), self.clock_knots)[:, 0]
+            return clock_from_logits(logits, self.chunk)
+        if self.clock == "global":
+            return clock_from_logits(self.global_clock_logits.expand(batch, -1), self.chunk)
+        return uniform_clock(batch, self.chunk, h.device)
+
+    def decode(self, z: Tensor, r: Tensor, t: Tensor, cond: dict) -> dict[str, Tensor]:
+        """`x` `[B, H, A]`, `mid` (the dispersive regularizer's hidden state) and, for a curve, `clock` and `ctrl`."""
+        h, mid = self.hidden(z, r, t, cond)
+        samples = self.out(h)
+        if self.action_param != "curve":
+            return {"x": samples, "mid": mid}
+        clock = self._clock(h)
+        x, ctrl = decode(samples, clock, self.fit)
+        return {"x": x, "mid": mid, "clock": clock, "ctrl": ctrl}
+
+    def forward(self, z: Tensor, r: Tensor, t: Tensor, cond: dict, return_hidden: bool = False):
+        """MeanFlow average velocity implied by the decoded chunk."""
+        out = self.decode(z, r, t, cond)
+        u = (z - out["x"]) / t.clamp_min(self.t_floor)[:, None, None]
+        return (u, out["mid"]) if return_hidden else u
