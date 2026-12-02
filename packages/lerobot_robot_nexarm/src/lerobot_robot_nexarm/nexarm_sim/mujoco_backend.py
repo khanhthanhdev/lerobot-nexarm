@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import json
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -35,6 +36,7 @@ from lerobot_robot_nexarm.motors.mujoco_mapping import (
 from lerobot_robot_nexarm.motors.nexarm import GRIPPER_CLOSED_POS, GRIPPER_OPEN_POS, JOINT_NAMES
 
 __all__ = [
+    "DEFAULT_CAMERA_COLOR_PATH",
     "HOME_POSITIONS",
     "MUJOCO_JOINTS",
     "RAW_RANGES",
@@ -43,8 +45,14 @@ __all__ = [
     "SIM_DYNAMICS_MODEL",
     "DomainRandomizationRanges",
     "NexArmMujocoBackend",
+    "load_camera_color",
     "resolve_model_path",
 ]
+
+# Per-camera colour transforms applied to rendered frames (tools/nexarm/fit_camera_color.py). The scenes are lit
+# and coloured to match the front webcam; the RealSense top camera renders the same scene with a blue, washed-out
+# cast, which its transform reproduces.
+DEFAULT_CAMERA_COLOR_PATH = Path("sim/calibration/camera_color.json")
 
 # Names the servo model (MJCF servo classes plus the setpoint speed and acceleration caps). Calibrations and sim dataset reports
 # record it, so data and fits made under other dynamics are detected.
@@ -81,6 +89,29 @@ def resolve_model_path(model_path: Path | str) -> Path:
             "Export the Fusion model first or pass --robot.model_path."
         )
     return resolved
+
+
+def load_camera_color(path: Path | str | None) -> dict[str, npt.NDArray[np.float32]]:
+    """Per-camera 3x4 affine colour transforms ``rgb_out = matrix @ rgb + offset`` (RGB in [0, 1]).
+
+    ``path`` is relative to the current directory or the checkout; None gives no transforms.
+    """
+    if path is None:
+        return {}
+    raw = json.loads(resolve_model_path(path).read_text(encoding="utf-8"))
+    transforms: dict[str, npt.NDArray[np.float32]] = {}
+    for name, entry in raw["cameras"].items():
+        transform = np.concatenate(
+            [
+                np.asarray(entry["matrix"], dtype=np.float32),
+                np.asarray(entry["offset"], dtype=np.float32)[:, None],
+            ],
+            axis=1,
+        )
+        if transform.shape != (3, 4) or not np.all(np.isfinite(transform)):
+            raise ValueError(f"{path}: camera {name!r} needs a finite 3x3 matrix and 3-vector offset")
+        transforms[name] = transform
+    return transforms
 
 
 @dataclass
@@ -135,8 +166,11 @@ class NexArmMujocoBackend:
         joint_mapping: JointMapping = IDENTITY_MAPPING,
         max_speed_ticks_s: Sequence[float] = SERVO_MAX_SPEED_TICKS_S,
         max_accel_ticks_s2: Sequence[float | None] | None = SERVO_MAX_ACCEL_TICKS_S2,
+        camera_color_path: Path | str | None = DEFAULT_CAMERA_COLOR_PATH,
     ) -> None:
         self.model_path = resolve_model_path(model_path)
+        # Colour transform per camera name, applied to every rendered frame; cameras not listed render as is.
+        self.camera_color = load_camera_color(camera_color_path)
         # Real-to-sim sign and zero offset per arm joint (tools/nexarm/probe_joint_mapping.py).
         self.joint_mapping = joint_mapping
         self.model = mujoco.MjModel.from_xml_path(str(self.model_path))
@@ -333,7 +367,14 @@ class NexArmMujocoBackend:
         # 3. Floor & task-object visual / physical properties
         floor_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, "floor")
         if floor_id >= 0:
-            floor_rgb = rng.uniform(0.65, 0.95, size=3)
+            # Brighten or darken the nominal (material) colour with a slight tint, so a wood tabletop stays
+            # wood-toned. Writing geom_rgba overrides the material colour but keeps its texture.
+            mat_id = self.model.geom_matid[floor_id]
+            nominal_rgb = (
+                self.model.mat_rgba[mat_id, :3] if mat_id >= 0 else self._nominal_geom_rgba[floor_id, :3]
+            )
+            scale = rng.uniform(0.8, 1.15) * rng.uniform(0.93, 1.07, size=3)
+            floor_rgb = np.clip(nominal_rgb * scale, 0.0, 1.0)
             self.model.geom_rgba[floor_id, :3] = floor_rgb
             params["floor_rgb"] = floor_rgb.tolist()
 
@@ -696,7 +737,12 @@ class NexArmMujocoBackend:
                 width=self.camera_width,
             )
         self._renderer.update_scene(self.data, camera=camera_name)
-        return self._renderer.render().copy()
+        frame = self._renderer.render()
+        transform = self.camera_color.get(camera_name)
+        if transform is None:
+            return frame.copy()
+        rgb = frame.astype(np.float32) @ (transform[:, :3].T / 255.0) + transform[:, 3]
+        return (np.clip(rgb, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
 
     def close(self) -> None:
         if self._renderer is not None:

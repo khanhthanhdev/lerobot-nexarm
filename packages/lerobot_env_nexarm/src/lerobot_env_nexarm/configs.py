@@ -7,6 +7,7 @@ from lerobot.envs.configs import EnvConfig
 from lerobot.utils.constants import ACTION, OBS_ENV_STATE, OBS_IMAGES, OBS_STATE
 from lerobot_robot_nexarm.motors.mujoco_mapping import DEFAULT_JOINT_MAPPING_PATH
 from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS
+from lerobot_robot_nexarm.nexarm_sim.mujoco_backend import DEFAULT_CAMERA_COLOR_PATH
 
 
 @EnvConfig.register_subclass("nexarm")
@@ -31,6 +32,9 @@ class NexArmEnv(EnvConfig):
     # Real-to-sim joint mapping JSON from tools/nexarm/probe_joint_mapping.py. Defaults to the standard mapping
     # measured on the real follower; None (--env.joint_mapping_path=null) is the identity.
     joint_mapping_path: str | None = str(DEFAULT_JOINT_MAPPING_PATH)
+    # Per-camera colour transforms from tools/nexarm/fit_camera_color.py (the top camera's RealSense cast);
+    # None (--env.camera_color_path=null) renders every camera as is.
+    camera_color_path: str | None = str(DEFAULT_CAMERA_COLOR_PATH)
     enable_domain_randomization: bool = False
     # None takes the calibrated latency (or 0); an explicit value overrides the calibration.
     action_delay_steps: int | None = None
@@ -115,6 +119,7 @@ class NexArmEnv(EnvConfig):
             "fps": self.fps,
             "calibration_path": self.calibration_path,
             "joint_mapping_path": self.joint_mapping_path,
+            "camera_color_path": self.camera_color_path,
             "enable_domain_randomization": self.enable_domain_randomization,
             "action_delay_steps": self.action_delay_steps,
             "init_qpos_noise_rad": self.init_qpos_noise_rad,

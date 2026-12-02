@@ -20,7 +20,7 @@ from lerobot.robots.config import RobotConfig
 from lerobot_robot_nexarm.motors.mujoco_mapping import DEFAULT_JOINT_MAPPING_PATH
 from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS
 
-from .mujoco_backend import SERVO_MAX_ACCEL_TICKS_S2, SERVO_MAX_SPEED_TICKS_S
+from .mujoco_backend import DEFAULT_CAMERA_COLOR_PATH, SERVO_MAX_ACCEL_TICKS_S2, SERVO_MAX_SPEED_TICKS_S
 
 
 @RobotConfig.register_subclass("nexarm_sim")
@@ -42,6 +42,9 @@ class NexArmSimConfig(RobotConfig):
     # Real-to-sim joint sign and offset from tools/nexarm/probe_joint_mapping.py. Defaults to the standard
     # mapping measured on the real follower; None (--robot.joint_mapping_path=null) is the identity.
     joint_mapping_path: Path | None = DEFAULT_JOINT_MAPPING_PATH
+    # Per-camera colour transforms from tools/nexarm/fit_camera_color.py (the top camera's RealSense cast);
+    # None (--robot.camera_color_path=null) renders every camera as is.
+    camera_color_path: Path | None = DEFAULT_CAMERA_COLOR_PATH
     # Servo setpoint limits in raw ticks, in JOINT_NAMES order. Arm speeds are the HX spec (the real demos never
     # saturate an arm joint); the gripper speed is the real saturated speed. The acceleration cap (None per joint
     # or for all: no cap) keeps the stiff arm's jerk from shaking objects out of a friction grasp.

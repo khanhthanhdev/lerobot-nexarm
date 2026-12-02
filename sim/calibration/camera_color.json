@@ -1,0 +1,43 @@
+{
+  "schema": "nexarm_camera_color_v1",
+  "cameras": {
+    "top": {
+      "matrix": [
+        [
+          0.77105,
+          0.01049,
+          0.01917
+        ],
+        [
+          0.01049,
+          0.74677,
+          0.15817
+        ],
+        [
+          0.01917,
+          0.15817,
+          0.81298
+        ]
+      ],
+      "offset": [
+        -0.05171,
+        -0.01373,
+        0.01634
+      ],
+      "source": {
+        "repo_id": "thanhkt/nexarm_stack_bowls_20fps",
+        "episodes": [
+          0,
+          23,
+          47,
+          70,
+          93,
+          116,
+          140,
+          163
+        ],
+        "model": "sim/description/mjcf/bowl_stack_scene.xml"
+      }
+    }
+  }
+}

@@ -237,6 +237,7 @@ uv run python examples/nexarm/record.py --leader-port /dev/ttyUSB0 --follower-po
 MUJOCO_GL=egl uv run python tools/nexarm/calibrate_sim.py --repo-id <sysid_repo_id> \
     --out outputs/calibration/nexarm_sim_calibration.json                                   # latency and dynamics
 uv run python tools/nexarm/calibrate_camera_alignment.py --camera-name front --cam-index 0  # repeat for wrist, top
+uv run python tools/nexarm/fit_camera_color.py --camera top                                 # top camera colour cast
 ```
 
 Then generate sim data with `--calibration` (and `--joint-mapping` only with a mapping you re-measured). Every step, how to read each result, the files and the flags that take them, and the pre-flight checks for the first real run are in [Calibration: real to sim to real](guides/calibration.md).

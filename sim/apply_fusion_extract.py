@@ -65,12 +65,13 @@ COLLISION_BOXES = {
     "cam_mount": (2, True),
 }
 
-# Fixture colours by Fusion material name (first matching keyword wins).
+# Fixture colours by Fusion material name (first matching keyword wins), matched to the real workcell: silver
+# anodized extrusions, slightly cool white panels, and black base plates (Fusion calls their material aluminum).
 FIXTURE_MATERIALS = (
-    ("extrusion", "workcell_extrusion", "0.08 0.08 0.09 1"),
-    ("pvc", "workcell_panel", "0.92 0.92 0.90 1"),
+    ("extrusion", "workcell_extrusion", "0.72 0.74 0.77 1"),
+    ("pvc", "workcell_panel", "0.86 0.86 0.91 1"),
     ("plywood", "workcell_wood", "0.62 0.47 0.30 1"),
-    ("aluminum", "workcell_plate", "0.72 0.73 0.75 1"),
+    ("aluminum", "workcell_plate", "0.07 0.07 0.08 1"),
 )
 DEFAULT_FIXTURE_MATERIAL = ("workcell_default", "0.5 0.5 0.5 1")
 TABLE_OCCURRENCE_PREFIX = "workbench"

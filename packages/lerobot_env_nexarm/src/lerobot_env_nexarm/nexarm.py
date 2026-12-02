@@ -32,6 +32,7 @@ from lerobot_robot_nexarm.nexarm_sim.calibration import (
     resolve_action_delay_steps,
 )
 from lerobot_robot_nexarm.nexarm_sim.mujoco_backend import (
+    DEFAULT_CAMERA_COLOR_PATH,
     RAW_RANGES,
     SERVO_MAX_ACCEL_TICKS_S2,
     SERVO_MAX_SPEED_TICKS_S,
@@ -108,6 +109,7 @@ class _NexArmMujocoEnv(gym.Env):
         joint_mapping_path: Path | str | None = DEFAULT_JOINT_MAPPING_PATH,
         max_speed_ticks_s: Sequence[float] = SERVO_MAX_SPEED_TICKS_S,
         max_accel_ticks_s2: Sequence[float | None] | None = SERVO_MAX_ACCEL_TICKS_S2,
+        camera_color_path: Path | str | None = DEFAULT_CAMERA_COLOR_PATH,
     ) -> None:
         super().__init__()
         if control_mode not in ("raw", "normalized"):
@@ -147,6 +149,7 @@ class _NexArmMujocoEnv(gym.Env):
             joint_mapping=load_joint_mapping(joint_mapping_path),
             max_speed_ticks_s=max_speed_ticks_s,
             max_accel_ticks_s2=max_accel_ticks_s2,
+            camera_color_path=camera_color_path,
         )
         if calibration_path is not None:
             try:

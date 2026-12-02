@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import mujoco
@@ -122,6 +123,34 @@ def test_backend_steps_and_renders(backend: NexArmMujocoBackend) -> None:
         assert image.shape == (120, 160, 3)
         assert image.dtype == np.uint8
         assert image.std() > 0
+
+
+def test_camera_color_transform_applies_to_its_camera_only() -> None:
+    require_opengl()
+    color_path = MODEL_PATH.parents[2] / "calibration" / "camera_color.json"
+    entry = json.loads(color_path.read_text(encoding="utf-8"))["cameras"]["top"]
+    matrix, offset = np.asarray(entry["matrix"]), np.asarray(entry["offset"])
+    frames = {}
+    for label, path in (("raw", None), ("colored", color_path)):
+        sim = NexArmMujocoBackend(
+            model_path=MODEL_PATH,
+            fps=20,
+            camera_width=64,
+            camera_height=48,
+            camera_names=("front", "top"),
+            camera_color_path=path,
+        )
+        try:
+            sim.reset()
+            frames[label] = {name: sim.render(name) for name in ("front", "top")}
+        finally:
+            sim.close()
+
+    np.testing.assert_array_equal(frames["colored"]["front"], frames["raw"]["front"])
+    expected = np.clip(frames["raw"]["top"] / 255.0 @ matrix.T + offset, 0.0, 1.0) * 255.0
+    assert frames["colored"]["top"].dtype == np.uint8
+    np.testing.assert_allclose(frames["colored"]["top"], expected, atol=1.0)
+    assert np.abs(frames["colored"]["top"].astype(float) - frames["raw"]["top"]).mean() > 5.0
 
 
 def test_gripper_collision_geometry_contacts_cube(backend: NexArmMujocoBackend) -> None:

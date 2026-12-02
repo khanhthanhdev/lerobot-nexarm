@@ -3,19 +3,21 @@
   <include file="nexarm.xml" />
   <include file="workcell.xml" />
   <statistic center="0 0.2 0.2" extent="0.8" />
+  <!-- Environment as in bowl_stack_scene.xml: oak tabletop and diffuse ceiling light, as in the real workcell. -->
   <visual>
-    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0" />
-    <rgba haze="0.15 0.25 0.35 1" />
+    <headlight diffuse="0.12 0.12 0.12" ambient="0.45 0.45 0.45" specular="0 0 0" />
+    <rgba haze="0.85 0.85 0.87 1" />
     <global azimuth="120" elevation="-20" />
   </visual>
   <asset>
-    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072" />
-    <texture type="2d" name="groundplane" builtin="checker" mark="edge" rgb1="0.2 0.3 0.4" rgb2="0.1 0.15 0.2" markrgb="0.8 0.8 0.8" width="300" height="300" />
-    <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="5 5" reflectance="0.2" />
+    <texture type="skybox" builtin="gradient" rgb1="0.88 0.88 0.90" rgb2="0.55 0.55 0.57" width="512" height="3072" />
+    <texture type="2d" name="table_oak" file="../../assets/textures/table_oak.png" />
+    <material name="table" texture="table_oak" texuniform="true" texrepeat="1.6 1.6" rgba="0.80 0.69 0.53 1" specular="0.15" shininess="0.3" reflectance="0.02" />
   </asset>
   <worldbody>
-    <light pos="0 0 3" dir="0 0 -1" directional="true" />
-    <geom name="floor" type="plane" size="1 1 0.05" rgba="0.8 0.8 0.8 1" friction="1 0.005 0.0001" contype="2" conaffinity="2" />
+    <light name="ceiling" type="spot" pos="-0.05 -0.30 0.74" dir="0 0 -1" cutoff="80" exponent="1" bulbradius="0.12" castshadow="true" diffuse="0.30 0.30 0.30" specular="0.1 0.1 0.1" />
+    <light name="room_fill" type="directional" pos="1 -0.35 1" dir="-0.6 0 -0.8" castshadow="false" diffuse="0.20 0.20 0.20" specular="0 0 0" />
+    <geom name="floor" type="plane" size="1 1 0.05" material="table" friction="1 0.005 0.0001" contype="2" conaffinity="2" />
     <camera name="front" mode="fixed" pos="-0.032 -0.868756 0.816789" xyaxes="1 0 0 0 0.709822 0.704381" fovy="37.6" />
     <camera name="top" mode="fixed" pos="-0.0458 -0.349378 0.76965" xyaxes="0 -1 0 1 0 0" fovy="42.6" />
     <body name="cube" pos="-0.000369022999 -0.243972762847 0.01">

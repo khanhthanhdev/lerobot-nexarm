@@ -287,6 +287,7 @@ def _copy_sim_tree(tmp_path):
     sim = tmp_path / "sim"
     shutil.copytree(DESCRIPTION_DIR, sim / "description")
     shutil.copytree(ASSETS_DIR, sim / "assets" / "meshes" / "visual")
+    shutil.copytree(SIM_DIR / "assets" / "textures", sim / "assets" / "textures")
     # What the Fusion exporter stages for the merge.
     shutil.copytree(ASSETS_DIR, sim / "fusion_export" / "meshes")
     return sim

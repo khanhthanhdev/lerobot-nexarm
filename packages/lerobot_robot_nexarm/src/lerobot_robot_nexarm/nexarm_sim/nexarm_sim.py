@@ -86,6 +86,7 @@ class NexArmSim(Robot):
             joint_mapping=load_joint_mapping(self.config.joint_mapping_path),
             max_speed_ticks_s=self.config.max_speed_ticks_s,
             max_accel_ticks_s2=self.config.max_accel_ticks_s2,
+            camera_color_path=self.config.camera_color_path,
         )
         if self.config.calibration_path is not None:
             try:

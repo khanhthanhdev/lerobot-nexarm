@@ -134,7 +134,13 @@ Every model loads from one tree, with no symlinks, from any working directory:
   contact geometry.
 - `description/mjcf/scene.xml` includes the robot and the workcell and adds the
   front and top cameras, floor, lighting, red cube, and green target zone.
-  `description/mjcf/bowl_stack_scene.xml` is the three-bowl scene.
+  `description/mjcf/bowl_stack_scene.xml` is the three-bowl scene. Both scenes
+  match the real workcell's look: oak tabletop (`assets/textures/table_oak.png`,
+  written by `make_table_texture.py`; the `table` material sets its colour),
+  diffuse ceiling light with soft shadows, and bowl colours taken from the front
+  camera of `thanhkt/nexarm_stack_bowls_20fps`. The `top` camera's renders get
+  the RealSense colour cast from `calibration/camera_color.json`
+  (`tools/nexarm/fit_camera_color.py`).
 - `description/mjcf/workcell.xml` holds the fixtures around the arm (mounting
   plate, rails, frame, panels), generated from the Fusion workcell.
 - `description/urdf/nexarm.urdf` and `nexarm.urdf.xacro` describe the same robot

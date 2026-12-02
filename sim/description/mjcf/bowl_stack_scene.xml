@@ -3,9 +3,11 @@
   <include file="nexarm.xml" />
   <include file="workcell.xml" />
   <statistic center="0 0.2 0.2" extent="0.8" />
+  <!-- The environment matches the real workcell: oak tabletop, silver extrusions, white panels and diffuse
+       office ceiling light (soft shadows), so colours render close to their material values. -->
   <visual>
-    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0" />
-    <rgba haze="0.15 0.25 0.35 1" />
+    <headlight diffuse="0.12 0.12 0.12" ambient="0.45 0.45 0.45" specular="0 0 0" />
+    <rgba haze="0.85 0.85 0.87 1" />
     <global azimuth="120" elevation="-20" />
   </visual>
 
@@ -28,22 +30,30 @@
   </default>
 
   <asset>
-    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072" />
-    <texture type="2d" name="groundplane" builtin="checker" mark="edge" rgb1="0.2 0.3 0.4" rgb2="0.1 0.15 0.2" markrgb="0.8 0.8 0.8" width="300" height="300" />
-    <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="5 5" reflectance="0.2" />
+    <texture type="skybox" builtin="gradient" rgb1="0.88 0.88 0.90" rgb2="0.55 0.55 0.57" width="512" height="3072" />
+    <!-- Oak grain (sim/make_table_texture.py); the material sets the oak colour. -->
+    <texture type="2d" name="table_oak" file="../../assets/textures/table_oak.png" />
+    <material name="table" texture="table_oak" texuniform="true" texrepeat="1.6 1.6" rgba="0.80 0.69 0.53 1" specular="0.15" shininess="0.3" reflectance="0.02" />
+    <material name="table_grommet" rgba="0.93 0.93 0.93 1" specular="0.3" />
 
     <!-- One bowl mesh shared by all three bowls; colour comes from the materials -->
     <mesh name="bowl" file="bowl.stl" scale="0.001 0.001 0.001" />
 
-    <!-- Materials with distinct colors -->
-    <material name="mat_bowl_red" rgba="0.88 0.15 0.15 1.0" specular="0.3" shininess="0.5" />
-    <material name="mat_bowl_blue" rgba="0.15 0.35 0.88 1.0" specular="0.3" shininess="0.5" />
-    <material name="mat_bowl_black" rgba="0.12 0.12 0.12 1.0" specular="0.2" shininess="0.4" />
+    <!-- Matte plastic bowls, coloured as in the real front camera -->
+    <material name="mat_bowl_red" rgba="0.82 0.24 0.25 1.0" specular="0.1" shininess="0.2" />
+    <material name="mat_bowl_blue" rgba="0.12 0.40 0.90 1.0" specular="0.1" shininess="0.2" />
+    <material name="mat_bowl_black" rgba="0.12 0.12 0.13 1.0" specular="0.05" shininess="0.1" />
   </asset>
 
   <worldbody>
-    <light pos="0 0 3" dir="0 0 -1" directional="true" />
-    <geom name="floor" type="plane" size="1 1 0.05" rgba="0.8 0.8 0.8 1" friction="1 0.005 0.0001" contype="2" conaffinity="2" />
+    <!-- Diffuse office ceiling light. The key light hangs inside the frame, below the top beams, with a wide bulb so
+         the arm and bowls cast soft shadows and the frame casts none (a distant light striped the table with the
+         beams' shadows, which the real ceiling panels do not). The fill comes in through the open front. -->
+    <light name="ceiling" type="spot" pos="-0.05 -0.30 0.74" dir="0 0 -1" cutoff="80" exponent="1" bulbradius="0.12" castshadow="true" diffuse="0.30 0.30 0.30" specular="0.1 0.1 0.1" />
+    <light name="room_fill" type="directional" pos="1 -0.35 1" dir="-0.6 0 -0.8" castshadow="false" diffuse="0.20 0.20 0.20" specular="0 0 0" />
+    <geom name="floor" type="plane" size="1 1 0.05" material="table" friction="1 0.005 0.0001" contype="2" conaffinity="2" />
+    <!-- Cable grommet set into the real tabletop, in front of the bowls (visual only). -->
+    <geom name="table_grommet" type="cylinder" size="0.03 0.0005" pos="-0.261 -0.329 0.0005" material="table_grommet" contype="0" conaffinity="0" group="2" />
     <!-- front and top are fitted to thanhkt/nexarm_stack_bowls_20fps: bowl centres located by the top camera and the
          jaw positions at grasp (probe run 1 joint mapping), then a perspective-n-point fit of those centres in the front frames. The front
          fit leaves fovy against distance unresolved, so the C270 fovy is kept. -->

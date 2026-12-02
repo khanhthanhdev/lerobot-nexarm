@@ -149,7 +149,7 @@ def test_domain_randomization_holds_a_servo_offset_and_reset_domain_restores_the
     try:
         nominal_gain = backend.model.actuator_gainprm.copy()
         nominal_bias = backend.model.actuator_biasprm.copy()
-        backend.reset(rng=np.random.default_rng(0))
+        backend.reset(rng=np.random.default_rng(2))
         assert not np.allclose(backend.model.actuator_biasprm, nominal_bias)
         command = backend.joint_positions()
         for _ in range(backend.fps):
