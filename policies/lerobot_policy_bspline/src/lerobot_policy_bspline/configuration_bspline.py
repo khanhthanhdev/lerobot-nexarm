@@ -32,8 +32,10 @@ class BsplineConfig(DiffusionConfig):
         bspline_fit_workers: Processes that fit the training windows in parallel; 0 fits them in the
             training process. Under multi-GPU training every GPU process starts its own pool.
         bspline_mode: ``diffusion`` (B-spline Policy, the options above), ``onestep`` (one-step regression
-            of fine control points on a fixed knot grid) or ``planbind`` (a coarse plan, then a residual on
-            its exact lift; one shared UNet). The last two use the `planbind_*` options and ignore
+            of fine control points on a fixed knot grid), ``planbind`` (a coarse plan, then a residual on
+            its exact lift; one shared UNet) or ``mgm`` (a one-step generator of the fine control points from
+            noise, trained with Midpoint Generative Models, `mgm.py`). The last three use the `planbind_*`
+            options and ignore
             `bspline_chunk_size`, `bspline_max_error`, `bspline_speed_up`, `bspline_fit_workers` and the
             diffusion sampling options; `bspline_window` sets the frames one chunk covers.
         planbind_fine_spacing: Frames between fine knots. The network is called once per fine span.
@@ -56,6 +58,10 @@ class BsplineConfig(DiffusionConfig):
             so the input carries sequence position.
         planbind_call_every: Frames between network calls at evaluation, a multiple of
             `planbind_fine_spacing`; 0 calls once per fine span. A call never starts while one is pending.
+        mgm_noise: `mgm` only. Noise level sigma of the interpolant, std ``sqrt(sigma * t * (1 - t))`` in
+            normalized action units (the MGM paper's best CIFAR-10 setting is 0.01).
+        mgm_noise_on_generator: `mgm` only. Also add that noise to the interpolant of the generator loss
+            (off: critic-only noise, the paper's best setting).
         task_condition: ``none`` (default) or ``hash``: condition on the batch's ``task`` instruction text,
             hashed word by word into `task_hash_buckets` ids (at most `task_max_tokens` words).
         bspline_runtime: Evaluation only, `diffusion` mode: run the policy through the same runtime as
@@ -91,6 +97,8 @@ class BsplineConfig(DiffusionConfig):
     planbind_acceleration_limit: float = 0.0
     planbind_call_every: int = 0
     planbind_onestep_input: str = "zeros"
+    mgm_noise: float = 0.01
+    mgm_noise_on_generator: bool = False
     task_condition: str = "none"
     task_hash_buckets: int = 4096
     task_max_tokens: int = 24
@@ -126,10 +134,15 @@ class BsplineConfig(DiffusionConfig):
             raise ValueError(f"`task_condition` must be 'none' or 'hash'. Got {self.task_condition!r}.")
         if self.task_hash_buckets < 2 or self.task_max_tokens < 1:
             raise ValueError("`task_hash_buckets` must be >= 2 and `task_max_tokens` >= 1.")
-        if self.bspline_mode not in ("diffusion", "onestep", "planbind"):
+        if self.bspline_mode not in ("diffusion", "onestep", "planbind", "mgm"):
             raise ValueError(
-                f"`bspline_mode` must be 'diffusion', 'onestep' or 'planbind'. Got {self.bspline_mode!r}."
+                "`bspline_mode` must be 'diffusion', 'onestep', 'planbind' or 'mgm'. "
+                f"Got {self.bspline_mode!r}."
             )
+        if self.mgm_noise < 0:
+            raise ValueError(f"`mgm_noise` must be >= 0. Got {self.mgm_noise}.")
+        if self.bspline_mode == "mgm" and self.compile_model:
+            raise ValueError("`compile_model` is not supported with `bspline_mode='mgm'` (the critic copy).")
         if self.planbind_onestep_input not in ("zeros", "learned"):
             raise ValueError(
                 f"`planbind_onestep_input` must be 'zeros' or 'learned'. Got {self.planbind_onestep_input!r}."

@@ -4,10 +4,12 @@ One folder per plan, named `YYMMDD-HHMM-<slug>`, with a `plan.md` (outcome, deci
 
 ## Open work
 
-| Plan                                                                              | Status      | What is left                                                                                                                                                                               | Needs         |
-| --------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
-| [NexArm CAD zero pose = real Home pose](261019-1440-nexarm-cad-home-pose/plan.md) | backlog     | Measure the joint signs on the real follower (open problem 6), a follower-only recorder for sim fitting (7), regenerate sim datasets and calibrations (8), the Isaac USD and mobile assets | Robot session |
-| [NexArm single-arm sim fidelity](261014-1423-nexarm-sim-fidelity/plan.md)         | in-progress | Phase 0 on the robot (shoulder-pan sign, mount height), the D435i fy read and `top` pose check, a viewer review of the collisions. Phases 1–4 and the kp choice are done                   | Robot session |
+| Plan                                                                                     | Status      | What is left                                                                                                                                                                               | Needs         |
+| ---------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
+| [NexArm CAD zero pose = real Home pose](261019-1440-nexarm-cad-home-pose/plan.md)        | backlog     | Measure the joint signs on the real follower (open problem 6), a follower-only recorder for sim fitting (7), regenerate sim datasets and calibrations (8), the Isaac USD and mobile assets | Robot session |
+| [Clock-DEM: curve + monotone clock on DEM](261129-1138-clock-dem/plan.md)                | in-progress | Round A done (8 arms, one seed, none beats the velocity baseline): `clock_override=uniform` eval of e4a, 2 more seeds for e0, e3, e4a. Written in Vietnamese                               | GPU           |
+| [MGM one-step generative head for B-spline Policy](261122-0834-mgm-onestep-head/plan.md) | in-progress | Phase 0 passes with alternating updates (5 critic steps, `mgm_noise=0.1`): move `mgm` training to that, then the Push-T pilot and comparison against D3                                    | CPU, then GPU |
+| [NexArm single-arm sim fidelity](261014-1423-nexarm-sim-fidelity/plan.md)                | in-progress | Phase 0 on the robot (shoulder-pan sign, mount height), the D435i fy read and `top` pose check, a viewer review of the collisions. Phases 1–4 and the kp choice are done                   | Robot session |
 
 Research runs that the reorganization made possible, tracked in their experiment folders rather than in a plan:
 

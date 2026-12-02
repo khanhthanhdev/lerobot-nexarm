@@ -7,7 +7,8 @@ action-to-spline fit (upstream does it in its dataset) into `forward`, because L
 yield raw action windows.
 
 With `bspline_mode` set to `onestep` or `planbind` the policy instead regresses control points on a fixed
-knot grid (`planbind.py`) and runs them through `SplineRuntime`, which simulates inference latency.
+knot grid (`planbind.py`) and runs them through `SplineRuntime`, which simulates inference latency. `mgm`
+samples them from noise in one call (`mgm.py`) and runs through the same runtime.
 """
 
 import copy
@@ -25,6 +26,7 @@ from lerobot.utils.import_utils import require_package
 
 from .bspline import decode_param_batch, encode_action_batch
 from .configuration_bspline import BsplineConfig
+from .mgm import MgmModel
 from .planbind import PlanBindModel, SplineRuntime, register_fine_grid
 from .task_condition import TASK_TOKENS, TaskConditionMixin, tokenize_tasks
 
@@ -73,6 +75,9 @@ class BsplinePolicy(DiffusionPolicy):
             if config.bspline_runtime:
                 register_fine_grid(self.diffusion, config)
                 self.runtime = SplineRuntime(self.diffusion, config, chunk_fn=self._diffusion_ctrl)
+        elif config.bspline_mode == "mgm":
+            self.diffusion = MgmModel(config)
+            self.runtime = SplineRuntime(self.diffusion, config, chunk_fn=self.diffusion.sample)
         else:
             self.diffusion = PlanBindModel(config)
             self.runtime = SplineRuntime(self.diffusion, config)
@@ -181,6 +186,8 @@ class BsplinePolicy(DiffusionPolicy):
         global_cond = self._global_cond(batch)
         if self.config.bspline_mode == "onestep":
             ctrl = model.onestep(global_cond)
+        elif isinstance(model, MgmModel):
+            ctrl = model.sample(global_cond)
         else:
             zero = torch.zeros(global_cond.shape[0], dtype=torch.long, device=global_cond.device)
             lifted = model.lifted_plan(model.plan(global_cond), zero)
@@ -208,12 +215,21 @@ class BsplinePolicy(DiffusionPolicy):
 
         return self.runtime.step(global_cond)
 
-    def forward(self, batch: dict[str, Tensor]) -> tuple[Tensor, None]:
+    def forward(self, batch: dict[str, Tensor]) -> tuple[Tensor, dict[str, float] | None]:
         """Fit the raw action window into B-spline parameters, then compute the diffusion loss.
 
         `onestep` and `planbind` regress the raw action window directly (`PlanBindModel.compute_loss`).
+        `mgm` returns the sum of its critic and generator losses and logs both.
         """
         batch = self._with_tokens(batch)
+        if isinstance(self.diffusion, MgmModel):
+            if self.config.image_features:
+                for key in self.config.image_features:
+                    if batch[key].ndim == 4:
+                        batch[key] = batch[key].unsqueeze(1)
+                batch[OBS_IMAGES] = torch.stack([batch[key] for key in self.config.image_features], dim=-4)
+            critic_loss, gen_loss = self.diffusion.losses(batch)
+            return critic_loss + gen_loss, {"critic_loss": critic_loss.item(), "gen_loss": gen_loss.item()}
         if self.config.bspline_mode != "diffusion":
             return DiffusionPolicy.forward(self, batch)
         params = self.encode_actions(batch[ACTION], batch.get("action_is_pad"))

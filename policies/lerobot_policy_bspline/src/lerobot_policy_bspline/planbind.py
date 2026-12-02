@@ -75,13 +75,15 @@ class PlanBindModel(TaskConditionMixin, DiffusionModel):
         self.register_buffer("lift", lift.float(), persistent=False)
         self.row_multiple = 2 ** len(config.down_dims)
 
-    def _run_unet(self, x: Tensor, role: Tensor, global_cond: Tensor) -> Tensor:
-        """UNet on ``(B, N, D)``, rows padded by repeating the last one to the UNet's length multiple."""
+    def _run_unet(
+        self, x: Tensor, role: Tensor, global_cond: Tensor, net: Callable[..., Tensor] | None = None
+    ) -> Tensor:
+        """UNet (or `net`) on ``(B, N, D)``, rows padded by repeating the last one to the length multiple."""
         n = x.shape[1]
         pad = -n % self.row_multiple
         if pad:
             x = torch.cat([x, x[:, -1:].expand(-1, pad, -1)], dim=1)
-        return self.unet(x, role, global_cond=global_cond)[:, :n]
+        return (self.unet if net is None else net)(x, role, global_cond=global_cond)[:, :n]
 
     def plan(self, global_cond: Tensor) -> Tensor:
         """Coarse control points ``(B, n_coarse, D)`` of the next window."""

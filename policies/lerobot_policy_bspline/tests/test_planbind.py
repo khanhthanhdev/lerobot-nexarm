@@ -1,6 +1,7 @@
 import pytest
 import torch
 from lerobot_policy_bspline import BsplineConfig
+from lerobot_policy_bspline.mgm import MgmModel
 from lerobot_policy_bspline.modeling_bspline import BsplineModel, BsplinePolicy
 from lerobot_policy_bspline.planbind import PlanBindModel
 from lerobot_policy_bspline.task_condition import tokenize_tasks
@@ -15,7 +16,7 @@ from lerobot_policy_bspline.uniform_spline import (
 )
 
 from lerobot.configs import FeatureType, PolicyFeature, PreTrainedConfig
-from lerobot.utils.constants import ACTION, OBS_STATE
+from lerobot.utils.constants import ACTION, OBS_IMAGES, OBS_STATE
 
 IMAGE_KEY = "observation.images.top"
 STATE_DIM = 6
@@ -187,6 +188,8 @@ def test_config_validation():
             make_config(bspline_mode=mode, planbind_onestep_input="learned")
     with pytest.raises(ValueError, match="planbind_acceleration_limit"):
         make_config(planbind_acceleration_limit=-1.0)
+    with pytest.raises(ValueError, match="mgm_noise"):
+        make_config(bspline_mode="mgm", mgm_noise=-0.1)
 
 
 @pytest.mark.parametrize("mode", ["onestep", "planbind"])
@@ -230,7 +233,54 @@ def _run(policy: BsplinePolicy, steps: int) -> list[dict]:
     return swaps
 
 
-@pytest.mark.parametrize("mode", ["onestep", "planbind"])
+def test_mgm_losses_train_only_their_own_network():
+    config = make_config(bspline_mode="mgm")
+    policy = BsplinePolicy(config)
+    model = policy.diffusion
+    assert isinstance(model, MgmModel)
+    batch = make_batch(config)
+    loss, output = policy.forward(batch)
+    assert torch.isfinite(loss) and set(output) == {"critic_loss", "gen_loss"}
+
+    batch[OBS_IMAGES] = torch.stack([batch[IMAGE_KEY]], dim=-4)
+
+    def grads(module: torch.nn.Module) -> float:
+        return sum(float(p.grad.abs().sum()) for p in module.parameters() if p.grad is not None)
+
+    critic_loss, gen_loss = model.losses(batch)
+    gen_loss.backward()
+    assert grads(model.unet) > 0
+    assert grads(model.critic) == 0 and grads(model.rgb_encoder) == 0
+    policy.zero_grad(set_to_none=True)
+    critic_loss, _ = model.losses(batch)
+    critic_loss.backward()
+    assert grads(model.critic) > 0 and grads(model.rgb_encoder) > 0
+    assert grads(model.unet) == 0
+
+
+def test_mgm_samples_depend_on_the_noise(tmp_path):
+    config = make_config(bspline_mode="mgm")
+    policy = BsplinePolicy(config).eval()
+    model = policy.diffusion
+    batch = make_batch(config)
+    obs = {OBS_STATE: batch[OBS_STATE], IMAGE_KEY: batch[IMAGE_KEY]}
+    cond = policy._global_cond(dict(obs))
+    z = torch.randn(BATCH, model.n_fine, ACTION_DIM)
+    torch.testing.assert_close(model.sample(cond, z), model.sample(cond, z))
+    assert model.sample(cond, z).shape == (BATCH, model.n_fine, ACTION_DIM)
+    assert not torch.allclose(model.sample(cond, z), model.sample(cond, torch.randn_like(z)))
+
+    torch.manual_seed(7)
+    chunk = policy.predict_action_chunk(dict(obs))
+    assert chunk.shape == (BATCH, config.n_action_steps, ACTION_DIM)
+    policy.save_pretrained(tmp_path)
+    loaded = BsplinePolicy.from_pretrained(tmp_path).eval()
+    assert loaded.config.bspline_mode == "mgm"
+    torch.manual_seed(7)
+    torch.testing.assert_close(loaded.predict_action_chunk(dict(obs)), chunk)
+
+
+@pytest.mark.parametrize("mode", ["onestep", "planbind", "mgm"])
 def test_select_action_with_latency_swaps_without_jumps(mode):
     config = make_config(bspline_mode=mode, planbind_latency=6, planbind_replan_threshold=0.01)
     swaps = _run(BsplinePolicy(config).eval(), 60)
