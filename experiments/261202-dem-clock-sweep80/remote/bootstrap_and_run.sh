@@ -26,7 +26,7 @@
 #   EVAL_SUBSET=80  EVAL_GRID=13          SEED=1000     BATCH_SIZE=32
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 PARENT_DIR="$(dirname "$REPO_ROOT")"
 X="experiments/261202-dem-clock-sweep80"
 

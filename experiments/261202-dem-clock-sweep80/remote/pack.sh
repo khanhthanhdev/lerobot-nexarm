@@ -7,7 +7,7 @@
 #   experiments/261202-dem-clock-sweep80/pack.sh --out /tmp/sweep80_bundle.tar.gz
 #   experiments/261202-dem-clock-sweep80/pack.sh --with-sweep-bench
 set -euo pipefail
-REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 OUT="${HOME}/sweep80_bundle.tar.gz"
 WITH_SWEEP_BENCH=0
 
@@ -67,4 +67,4 @@ echo "  1) Copy bundle:"
 echo "       scp $OUT user@BIG_SERVER:~/"
 echo "  2) On BIG_SERVER, unpack and run everything (env + data + train + 80-task eval):"
 echo "       mkdir -p ~/sweep80_run && tar -xzf ~/$(basename "$OUT") -C ~/sweep80_run && \\"
-echo "       HF_TOKEN=<your_hf_token> ~/sweep80_run/lerobot-nexarm-clock/experiments/261202-dem-clock-sweep80/bootstrap_and_run.sh"
+echo "       HF_TOKEN=<your_hf_token> ~/sweep80_run/lerobot-nexarm-clock/experiments/261202-dem-clock-sweep80/remote/bootstrap_and_run.sh"

@@ -16,7 +16,7 @@
 #   experiments/261202-dem-clock-sweep80/pack_eval.sh --no-ckpts --out ~/sweep80_eval_code.tar.gz
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 SWEEP_DIR="${SWEEP_DIR:-$HOME/code/SWEEP-Bench}"
 OUT_ROOT="${OUT_ROOT:-/mnt/disk1/backup_user/25thanh.tk/sweep80_outputs}"
 RANGES_JSON="${RANGES_JSON:-$HOME/data/sweep_meta/meta/ranges.json}"
@@ -117,9 +117,9 @@ cat > "$STAGE/run_eval.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
-exec "$DIR/lerobot-nexarm-clock/experiments/261202-dem-clock-sweep80/eval_remote.sh" "$@"
+exec "$DIR/lerobot-nexarm-clock/experiments/261202-dem-clock-sweep80/remote/eval_remote.sh" "$@"
 EOF
-chmod +x "$STAGE/run_eval.sh" "$STAGE/lerobot-nexarm-clock/experiments/261202-dem-clock-sweep80/eval_remote.sh"
+chmod +x "$STAGE/run_eval.sh" "$STAGE/lerobot-nexarm-clock/experiments/261202-dem-clock-sweep80/remote/eval_remote.sh"
 
 echo "Archiving -> $OUT ..."
 if [[ "$OUT" == *.tar.gz || "$OUT" == *.tgz ]]; then

@@ -41,6 +41,9 @@ SCRIPT_DIR="$(dirname "$SCRIPT_PATH")"
 if [ -d "$SCRIPT_DIR/lerobot-nexarm-clock" ]; then
   BUNDLE_ROOT="$SCRIPT_DIR"
   REPO_ROOT="$BUNDLE_ROOT/lerobot-nexarm-clock"
+elif [ -f "$SCRIPT_DIR/../../../pyproject.toml" ]; then
+  REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+  BUNDLE_ROOT="$(dirname "$REPO_ROOT")"
 elif [ -f "$SCRIPT_DIR/../../pyproject.toml" ]; then
   REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
   BUNDLE_ROOT="$(dirname "$REPO_ROOT")"
