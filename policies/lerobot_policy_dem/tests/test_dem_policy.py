@@ -8,7 +8,12 @@ pytest.importorskip("lerobot_policy_dem", reason="install the `dem` extra")
 import torch  # noqa: E402
 from dem.head import MeanFlowTokenHead  # noqa: E402
 from lerobot_policy_dem import DEMConfig  # noqa: E402
-from lerobot_policy_dem.head_dem import CurveClockHead, GlobalCondMeanFlowHead  # noqa: E402
+from lerobot_policy_dem.curve_clock import linear_basis  # noqa: E402
+from lerobot_policy_dem.head_dem import (  # noqa: E402
+    CurveClockHead,
+    CurveClockVelocityHead,
+    GlobalCondMeanFlowHead,
+)
 from lerobot_policy_dem.modeling_dem import _LOAD_BACKBONE_WEIGHTS, DEMPolicy  # noqa: E402
 
 from lerobot.configs import FeatureType, PolicyFeature, PreTrainedConfig  # noqa: E402
@@ -86,18 +91,6 @@ def test_config_defaults():
         make_config(n_action_steps=17)
     with pytest.raises(ValueError, match="head_size"):
         make_config(head_size="huge")
-    with pytest.raises(ValueError, match="image_size"):
-        make_config(image_size=0)
-    with pytest.raises(ValueError, match="vision_feature_stage"):
-        make_config(vision_feature_stage="stage2")
-    with pytest.raises(ValueError, match="language_backend"):
-        make_config(language_backend="bert")
-    with pytest.raises(ValueError, match="max_language_tokens"):
-        make_config(max_language_tokens=0)
-    with pytest.raises(ValueError, match="dispersive_weight"):
-        make_config(dispersive_weight=-0.1)
-    with pytest.raises(ValueError, match="dispersive_tau"):
-        make_config(dispersive_tau=0.0)
     with pytest.raises(ValueError, match="not image features"):
         make_config(camera_keys=["observation.images.side"]).validate_features()
     assert (config.history_buckets, config.camera_dropout_keys) == (0, [])
@@ -472,6 +465,9 @@ def test_clean_chunk_head_returns_the_velocity_of_its_chunk(action_param):
 
 def test_conditioned_clock_starts_uniform_then_reads_the_observation():
     head = make_curve_head(action_param="curve", curve_ctrl_points=6, clock="conditioned", clock_knots=3)
+    assert head.clock_out.bias is None  # softmax is shift-invariant, so a scalar bias would be dead
+    assert head.t_floor == pytest.approx(0.05)
+    assert not hasattr(make_curve_head(action_param="action", clock="conditioned"), "clock_out")
     reference = make_curve_head(action_param="curve", curve_ctrl_points=6)  # same weights, uniform clock
     reference.load_state_dict(head.state_dict(), strict=False)
     z, zero, one, cond = torch.randn(3, 8, 6), torch.zeros(3), torch.ones(3), make_cond()
@@ -484,6 +480,12 @@ def test_conditioned_clock_starts_uniform_then_reads_the_observation():
     other = head.decode(z, zero, one, {**cond, "proprio": cond["proprio"].flip(0)})["clock"]
     assert (clock - other).abs().max() > 1e-3
     assert torch.all(clock.diff(dim=-1) > 0) and torch.allclose(clock[:, -1], torch.ones(3))
+    # Forward-mode JVP passes cleanly through the clock MLP and clamped B-spline decoder.
+    r, t = torch.rand(3) * 0.2, 0.3 + torch.rand(3) * 0.5
+    _, jvp = torch.func.jvp(lambda t_: head(z, r, t_, cond), (t,), (torch.ones_like(t),))
+    h = 1e-2
+    finite = (head(z, r, t + h, cond) - head(z, r, t - h, cond)) / (2 * h)
+    assert torch.allclose(jvp, finite, rtol=1e-2, atol=1e-2)
 
 
 def test_global_clock_ignores_the_observation_and_override_replaces_any_clock():
@@ -544,6 +546,18 @@ def test_curve_clock_policy_trains_reads_the_speed_and_round_trips(tmp_path):
     assert head.clock_out.weight.grad.abs().sum() > 0  # the clock alignment reaches the clock projection
     assert not torch.allclose(head.demo_clock_mean, torch.linspace(0, 1, 8))  # running demo clock moved
 
+    # Eval forward must not mutate demo_clock_mean, and fully padded batches must not skew alignment.
+    saved_mean = head.demo_clock_mean.clone()
+    policy.eval()
+    policy.forward(batch)
+    assert torch.equal(head.demo_clock_mean, saved_mean)
+    policy.train()
+    padded_batch = {**batch, f"{ACTION}_is_pad": torch.ones(2, 8, dtype=torch.bool)}
+    pad_loss, pad_info = policy.forward(padded_batch)
+    assert torch.isfinite(pad_loss)
+    assert pad_info["clock_align"] == 0.0 and pad_info["curve_align"] == 0.0
+    assert torch.equal(head.demo_clock_mean, saved_mean)
+
     observation = {k: v[:1] for k, v in batch.items() if k != ACTION}
 
     def chunk(model: DEMPolicy, obs: dict) -> torch.Tensor:
@@ -570,3 +584,560 @@ def test_curve_options_are_validated():
         make_config(action_param="curve", curve_ctrl_points=20)
     with pytest.raises(ValueError, match="global_conditioning"):
         make_config(action_param="action", global_conditioning=False)
+    with pytest.raises(ValueError, match="clock_dim_weights"):
+        make_config(clock_dim_weights=[1.0, 0.0])
+    with pytest.raises(ValueError, match="clock_dim_weights"):
+        make_config(action_param="curve", clock_dim_weights=[0.0, 0.0])
+    with pytest.raises(ValueError, match="clock_dim_weights"):
+        make_config(action_param="curve", clock_dim_weights=[1.0, 1.0]).validate_features()
+    with pytest.raises(ValueError, match="observation-only clock"):
+        make_config(action_param="curve_vel", clock="conditioned")
+    with pytest.raises(ValueError, match="clock_horizon_min"):
+        make_config(action_param="curve_vel", clock="obs", clock_horizon_min=0.0)
+    with pytest.raises(ValueError, match="learned clock"):
+        make_config(action_param="curve_vel", clock="uniform", clock_horizon_min=0.25)
+    with pytest.raises(ValueError, match="curve_exclude_dims"):
+        make_config(curve_exclude_dims=[-1])
+    with pytest.raises(ValueError, match="out of range"):
+        make_config(action_param="curve_vel", curve_exclude_dims=[10]).validate_features()
+    with pytest.raises(ValueError, match="duplicate"):
+        make_config(action_param="curve_vel", curve_exclude_dims=[5, -1]).validate_features()
+    with pytest.raises(ValueError, match="at least one curved"):
+        make_config(action_param="curve_vel", curve_exclude_dims=[0, 1, 2, 3, 4, 5]).validate_features()
+
+
+def test_global_clock_curve_align_matches_global_clock_target():
+    """For global/uniform clocks, `curve_align` resamples the target at the model's clock, not per-sample."""
+    token = _LOAD_BACKBONE_WEIGHTS.set(False)
+    try:
+        config = make_config(
+            head_size="small",
+            image_size=64,
+            chunk_size=8,
+            n_action_steps=4,
+            action_param="curve",
+            curve_ctrl_points=6,
+            clock="global",
+            clock_knots=3,
+            action_mse_weight=0.0,
+            clock_align_weight=0.0,
+            curve_align_weight=1.0,
+            clock_dim_weights=[1.0, 1.0, 1.0, 1.0, 1.0, 0.0],
+        )
+        policy = DEMPolicy(config)
+    except OSError as error:
+        pytest.skip(f"NeoBERT tokenizer is neither cached nor downloadable: {error}")
+    finally:
+        _LOAD_BACKBONE_WEIGHTS.reset(token)
+    head = policy.model.head
+    batch = make_batch(chunk=8)
+    # Construct a target chunk that lies exactly on the uniform spline (linear in time) while having a huge
+    # spike in dim 5 (zeroed out by clock_dim_weights) and non-uniform speed in dim 0.
+    s = torch.linspace(0.0, 1.0, 8)
+    target = torch.zeros(2, 8, 6)
+    target[:, :, 0] = s**3  # exact cubic -> lies in uniform spline span
+    with torch.no_grad():
+        cond = policy._cond(batch, policy._states(batch), policy._vision_tokens(batch))
+        cond["_ctx"] = head.build_ctx(cond)
+        cond["_g"] = head.global_cond(cond)
+        # Force head.out(h) to output `target` directly so curve = uniform_basis @ fit @ target == target.
+        head.out.weight.zero_()
+        head.out.bias.zero_()
+    # With global_clock_logits = 0 (uniform clock), demo_curve(target, uniform_clock) == target,
+    # whereas demo_curve(target, demo_clock(target)) != target (since s^3 is non-uniform in arc length).
+    _, logs = policy._endpoint_losses(cond, target)
+    # Since out = 0, curve = 0 and demo_curve(target, uniform) = target -> curve_align == target^2 mean.
+    assert logs["curve_align"] == pytest.approx(target.pow(2).mean().item(), abs=1e-5)
+
+
+def test_curve_vel_head_obs_clock_determinism_exact_decoding_and_small_t_stability():
+    torch.manual_seed(0)
+    head = CurveClockVelocityHead(
+        32,
+        48,
+        6,
+        6,
+        8,
+        dim=64,
+        depth=2,
+        heads=4,
+        curve_ctrl_points=6,
+        curve_exclude_dims=[-1],
+        clock="obs",
+        clock_knots=3,
+        clock_horizon_min=0.25,
+    )
+    assert head.curve_dims == [0, 1, 2, 3, 4] and head.exclude_dims == [5]
+    with torch.no_grad():
+        torch.nn.init.normal_(head.out.weight, std=0.1)
+        torch.nn.init.normal_(head.out_vel.weight, std=0.1)
+        torch.nn.init.normal_(head.global_mlp[-1].weight, std=0.1)
+        torch.nn.init.normal_(head.clock_out.weight, std=0.5)
+        torch.nn.init.normal_(head.clock_horizon_out.weight, std=0.5)
+        for block in head.blocks:
+            block.gate.fill_(0.5)
+            torch.nn.init.normal_(block.ada_block.ada[-1].weight, std=0.1)
+
+    z1, z2 = torch.randn(3, 8, 6), torch.randn(3, 8, 6)
+    zero, one, cond = torch.zeros(3), torch.ones(3), make_cond()
+    # One-step sample eps - u(eps, 0, 1) matches decode["x"] identically, and curved dims lie on the spline.
+    out1 = head.decode(z1, zero, one, cond)
+    assert torch.allclose(z1 - head(z1, zero, one, cond), out1["x"], atol=1e-5)
+    assert out1["ctrl"].shape == (3, 6, 5)
+    assert torch.all(out1["clock"].diff(dim=-1) > 0)
+    assert (out1["clock"][:, -1] > 0.25).all() and (out1["clock"][:, -1] < 1.0).all()
+
+    # Observation-only clock is independent of noise z and (r, t), but depends on proprio and vision.
+    out2 = head.decode(z2, torch.full((3,), 0.2), torch.full((3,), 0.4), cond)
+    assert torch.allclose(out1["clock"], out2["clock"], atol=1e-6)
+    other_prop = {**cond, "proprio": cond["proprio"].flip(0)}
+    other_vis = {**cond, "vis_tokens": cond["vis_tokens"].flip(0)}
+    assert (head.predict_clock(other_prop) - out1["clock"]).abs().max() > 1e-3
+    assert (head.predict_clock(other_vis) - out1["clock"]).abs().max() > 1e-3
+
+    # No 1/t singularity: velocity and JVP stay bounded even at tiny t = 1e-4.
+    r_tiny, t_tiny = torch.zeros(3), torch.full((3,), 1e-4)
+    u_tiny, jvp_tiny = torch.func.jvp(
+        lambda z_, r_, t_: head(z_, r_, t_, cond),
+        (z1, r_tiny, t_tiny),
+        (torch.randn_like(z1), torch.zeros_like(r_tiny), torch.ones_like(t_tiny)),
+    )
+    assert torch.isfinite(u_tiny).all() and u_tiny.abs().max() < 20.0
+    assert torch.isfinite(jvp_tiny).all() and jvp_tiny.abs().max() < 20.0
+
+    # Forward-mode JVP wrt t matches finite differences.
+    r, t = torch.rand(3) * 0.2, 0.3 + torch.rand(3) * 0.5
+    _, jvp = torch.func.jvp(lambda t_: head(z1, r, t_, cond), (t,), (torch.ones_like(t),))
+    h = 1e-2
+    finite = (head(z1, r, t + h, cond) - head(z1, r, t - h, cond)) / (2 * h)
+    assert torch.allclose(jvp, finite, rtol=1e-2, atol=1e-2)
+
+
+def test_curve_vel_policy_trains_end_to_end_and_round_trips(tmp_path):
+    token = _LOAD_BACKBONE_WEIGHTS.set(False)
+    try:
+        config = make_config(
+            head_size="small",
+            image_size=64,
+            chunk_size=8,
+            n_action_steps=4,
+            action_param="curve_vel",
+            curve_ctrl_points=6,
+            curve_exclude_dims=[-1],
+            clock="obs",
+            clock_knots=3,
+            clock_horizon_min=0.25,
+            action_mse_weight=0.0,
+            clock_align_weight=0.0,
+            curve_align_weight=0.0,
+            env_state_as_proprio=True,
+        )
+        config.input_features[OBS_ENV_STATE] = PolicyFeature(type=FeatureType.ENV, shape=(1,))
+        policy = DEMPolicy(config)
+    except OSError as error:
+        pytest.skip(f"NeoBERT tokenizer is neither cached nor downloadable: {error}")
+    finally:
+        _LOAD_BACKBONE_WEIGHTS.reset(token)
+
+    head = policy.model.head
+    assert isinstance(head, CurveClockVelocityHead)
+    assert policy._clock_dim_weights is not None
+    assert policy._clock_dim_weights.tolist() == [1.0, 1.0, 1.0, 1.0, 1.0, 0.0]
+
+    with torch.no_grad():  # open zero-initialised layers as a few steps of training would
+        torch.nn.init.normal_(head.out.weight, std=0.05)
+        torch.nn.init.normal_(head.out_vel.weight, std=0.05)
+        torch.nn.init.normal_(head.global_mlp[-1].weight, std=0.05)
+        torch.nn.init.normal_(head.clock_out.weight, std=0.1)
+        torch.nn.init.normal_(head.clock_horizon_out.weight, std=0.1)
+        for block in head.blocks:
+            block.gate.fill_(0.1)
+            torch.nn.init.normal_(block.ada_block.ada[-1].weight, std=0.05)
+
+    batch = make_batch(chunk=8)
+    batch[OBS_ENV_STATE] = torch.randn(2, 1)
+    policy.train()
+    policy.zero_grad()
+    # Pure MeanFlow loss (zero auxiliary weights) still backpropagates cleanly into the obs clock & horizon!
+    loss, info = policy.forward(batch)
+    assert torch.isfinite(loss)
+    assert set(info) == {"meanflow_mse", "dispersive", "clock_kl", "clock_alpha"}
+    loss.backward()
+    for param in (
+        head.clock_queries,
+        head.clock_out.weight,
+        head.clock_horizon_out.weight,
+        head.out_vel.weight,
+    ):
+        assert param.grad is not None and param.grad.abs().sum() > 0
+
+    # Auxiliary MSE + alignment losses also work with unclamped horizon + excluded dims.
+    policy.config.action_mse_weight = 1.0
+    policy.config.clock_align_weight = 0.1
+    policy.config.curve_align_weight = 0.1
+    policy.zero_grad()
+    loss_aux, info_aux = policy.forward(batch)
+    assert torch.isfinite(loss_aux)
+    assert {"action_mse", "clock_align", "curve_align", "clock_alpha"}.issubset(info_aux)
+    loss_aux.backward()
+
+    # Inference, clock_override, and save/load round-trip.
+    observation = {k: v[:1] for k, v in batch.items() if k != ACTION}
+
+    def chunk(model: DEMPolicy, obs: dict) -> torch.Tensor:
+        torch.manual_seed(0)
+        return model.predict_action_chunk(obs)
+
+    pred = chunk(policy, observation)
+    assert pred.shape == (1, 8, 6) and torch.isfinite(pred).all()
+    head.clock_override = "uniform"
+    pred_unif = chunk(policy, observation)
+    assert not torch.allclose(pred, pred_unif)
+    head.clock_override = "none"
+
+    policy.save_pretrained(tmp_path)
+    loaded = DEMPolicy.from_pretrained(tmp_path)
+    assert isinstance(loaded.model.head, CurveClockVelocityHead)
+    assert torch.allclose(chunk(loaded, observation), pred, atol=1e-5)
+
+
+def test_curve_phase_direct_head_exact_decoding_and_jvp():
+    torch.manual_seed(0)
+    head = CurveClockVelocityHead(
+        32,
+        48,
+        6,
+        6,
+        8,
+        dim=64,
+        depth=2,
+        heads=4,
+        curve_ctrl_points=6,
+        curve_exclude_dims=[-1],
+        curve_phase_direct=True,
+        clock="obs",
+        clock_knots=3,
+        clock_horizon_min=0.25,
+    )
+    with torch.no_grad():
+        torch.nn.init.normal_(head.out.weight, std=0.1)
+        torch.nn.init.normal_(head.out_vel.weight, std=0.1)
+        torch.nn.init.normal_(head.global_mlp[-1].weight, std=0.1)
+        torch.nn.init.normal_(head.clock_out.weight, std=0.5)
+        torch.nn.init.normal_(head.clock_horizon_out.weight, std=0.5)
+        for block in head.blocks:
+            block.gate.fill_(0.5)
+            torch.nn.init.normal_(block.ada_block.ada[-1].weight, std=0.1)
+
+    z, zero, one, cond = torch.randn(3, 8, 6), torch.zeros(3), torch.ones(3), make_cond()
+    out = head.decode(z, zero, one, cond)
+    assert torch.allclose(z - head(z, zero, one, cond), out["x"], atol=1e-5)
+    assert "direct_knots" in out and out["direct_knots"].shape == (3, 8, 1)
+    expected_direct = linear_basis(out["clock"], 8) @ out["direct_knots"]
+    assert torch.allclose(out["x"][..., 5:], expected_direct, atol=1e-5)
+
+    r_tiny, t_tiny = torch.zeros(3), torch.full((3,), 1e-4)
+    u_tiny, jvp_tiny = torch.func.jvp(
+        lambda z_, r_, t_: head(z_, r_, t_, cond),
+        (z, r_tiny, t_tiny),
+        (torch.randn_like(z), torch.zeros_like(r_tiny), torch.ones_like(t_tiny)),
+    )
+    assert torch.isfinite(u_tiny).all() and u_tiny.abs().max() < 20.0
+    assert torch.isfinite(jvp_tiny).all() and jvp_tiny.abs().max() < 20.0
+
+    r, t = torch.rand(3) * 0.2, 0.3 + torch.rand(3) * 0.5
+    _, jvp = torch.func.jvp(lambda t_: head(z, r, t_, cond), (t,), (torch.ones_like(t),))
+    h = 1e-2
+    finite = (head(z, r, t + h, cond) - head(z, r, t - h, cond)) / (2 * h)
+    assert torch.allclose(jvp, finite, rtol=1e-2, atol=1e-2)
+
+
+def test_phase_servo_config_validation():
+    with pytest.raises(ValueError, match="curve_phase_direct"):
+        make_config(action_param="velocity", curve_phase_direct=True)
+    with pytest.raises(ValueError, match="phase_servo"):
+        make_config(action_param="curve", phase_servo=True)
+    with pytest.raises(ValueError, match="phase_servo"):
+        make_config(action_param="velocity", phase_servo=True)
+    with pytest.raises(ValueError, match="freeze_slow_planner"):
+        make_config(action_param="curve_vel", freeze_slow_planner=True)
+    with pytest.raises(ValueError, match="phase_servo_obs_deltas"):
+        make_config(action_param="curve_vel", phase_servo=True, phase_servo_obs_deltas=[1, 2])
+    with pytest.raises(ValueError, match="strictly increasing"):
+        make_config(action_param="curve_vel", phase_servo=True, phase_servo_obs_deltas=[0, 2, 2])
+    with pytest.raises(ValueError, match="chunk_size"):
+        make_config(action_param="curve_vel", chunk_size=8, n_action_steps=4, phase_servo=True)
+    cfg = make_config(
+        action_param="curve_vel",
+        clock="obs",
+        curve_exclude_dims=[-1],
+        curve_phase_direct=True,
+        clock_horizon_min=0.25,
+        chunk_size=12,
+        n_action_steps=6,
+        phase_servo=True,
+    )
+    assert cfg.observation_delta_indices == [0, 1, 2, 3, 4, 5, 6, 7, 8]
+
+
+def _make_multiframe_batch(batch_size: int = 2, t_obs: int = 6, chunk: int = 12) -> dict:
+    batch = {key: torch.rand(batch_size, t_obs, 3, 48, 64) for key in CAMERAS}
+    batch[OBS_STATE] = torch.randn(batch_size, t_obs, 6)
+    batch[f"{OBS_STATE}_is_pad"] = torch.zeros(batch_size, t_obs, dtype=torch.bool)
+    batch[OBS_ENV_STATE] = torch.randn(batch_size, t_obs, 1)
+    batch[ACTION] = torch.randn(batch_size, chunk, 6)
+    batch[f"{ACTION}_is_pad"] = torch.zeros(batch_size, chunk, dtype=torch.bool)
+    batch["task"] = [TASK] * batch_size
+    return batch
+
+
+def _open_curve_vel_head(head: CurveClockVelocityHead) -> None:
+    with torch.no_grad():
+        torch.nn.init.normal_(head.out.weight, std=0.05)
+        torch.nn.init.normal_(head.out_vel.weight, std=0.05)
+        torch.nn.init.normal_(head.global_mlp[-1].weight, std=0.05)
+        torch.nn.init.normal_(head.clock_out.weight, std=0.1)
+        torch.nn.init.normal_(head.clock_horizon_out.weight, std=0.1)
+        for block in head.blocks:
+            block.gate.fill_(0.1)
+            torch.nn.init.normal_(block.ada_block.ada[-1].weight, std=0.05)
+
+
+def test_phase_servo_forward_backward_joint_and_frozen_and_load_slow(tmp_path):
+    v2_cfg = make_config(
+        head_size="small",
+        image_size=64,
+        chunk_size=12,
+        n_action_steps=6,
+        action_param="curve_vel",
+        curve_ctrl_points=8,
+        curve_exclude_dims=[-1],
+        clock="obs",
+        clock_knots=4,
+        clock_horizon_min=0.25,
+        action_mse_weight=1.0,
+        env_state_as_proprio=True,
+    )
+    v2_cfg.input_features[OBS_ENV_STATE] = PolicyFeature(type=FeatureType.ENV, shape=(1,))
+    token = _LOAD_BACKBONE_WEIGHTS.set(False)
+    try:
+        v2_policy = DEMPolicy(v2_cfg)
+        v3_joint_cfg = make_config(
+            head_size="small",
+            image_size=64,
+            chunk_size=12,
+            n_action_steps=6,
+            action_param="curve_vel",
+            curve_ctrl_points=8,
+            curve_exclude_dims=[-1],
+            curve_phase_direct=True,
+            clock="obs",
+            clock_knots=4,
+            clock_horizon_min=0.25,
+            action_mse_weight=1.0,
+            env_state_as_proprio=True,
+            phase_servo=True,
+            freeze_slow_planner=False,
+        )
+        v3_joint_cfg.input_features[OBS_ENV_STATE] = PolicyFeature(type=FeatureType.ENV, shape=(1,))
+        v3_joint = DEMPolicy(v3_joint_cfg)
+
+        v3_frozen_cfg = make_config(
+            head_size="small",
+            image_size=64,
+            chunk_size=12,
+            n_action_steps=6,
+            action_param="curve_vel",
+            curve_ctrl_points=8,
+            curve_exclude_dims=[-1],
+            curve_phase_direct=True,
+            clock="obs",
+            clock_knots=4,
+            clock_horizon_min=0.25,
+            action_mse_weight=1.0,
+            env_state_as_proprio=True,
+            phase_servo=True,
+            freeze_slow_planner=True,
+        )
+        v3_frozen_cfg.input_features[OBS_ENV_STATE] = PolicyFeature(type=FeatureType.ENV, shape=(1,))
+        v3_frozen = DEMPolicy(v3_frozen_cfg)
+    except OSError as error:
+        pytest.skip(f"NeoBERT tokenizer is neither cached nor downloadable: {error}")
+    finally:
+        _LOAD_BACKBONE_WEIGHTS.reset(token)
+
+    _open_curve_vel_head(v2_policy.model.head)
+    v2_policy.save_pretrained(tmp_path / "v2")
+
+    # Joint training updates both slow head and fast phase servo.
+    _open_curve_vel_head(v3_joint.model.head)
+    batch = _make_multiframe_batch(batch_size=2, t_obs=9, chunk=12)
+    v3_joint.train()
+    v3_joint.zero_grad()
+    loss, info = v3_joint.forward(batch)
+    assert torch.isfinite(loss)
+    assert {"servo_phase_l1", "servo_curve_mse", "servo_replan_l1", "servo_delta_l1", "servo_loss"}.issubset(
+        info
+    )
+    loss.backward()
+    assert v3_joint.model.head.out.weight.grad.abs().sum() > 0
+    assert v3_joint.model.head.clock_out.weight.grad.abs().sum() > 0
+    assert v3_joint.phase_servo is not None
+    for param in (
+        v3_joint.phase_servo.visual_encoder.proj[0].weight,
+        v3_joint.phase_servo.anchor_proj[0].weight,
+        v3_joint.phase_servo.in_proj[1].weight,
+        v3_joint.phase_servo.delta_phase_head.weight,
+        v3_joint.phase_servo.replan_err_head.weight,
+    ):
+        assert param.grad is not None and param.grad.abs().sum() > 0
+
+    with pytest.raises(ValueError, match="observation frames"):
+        v3_joint.forward({**make_batch(chunk=12), OBS_ENV_STATE: torch.randn(2, 1)})
+
+    # Stage-2 frozen training loads v2 slow weights cleanly and optimizes only phase_servo.
+    v3_frozen.load_slow_planner_from_pretrained(tmp_path / "v2")
+    for k, val in v2_policy.model.state_dict().items():
+        assert torch.equal(v3_frozen.model.state_dict()[k], val), k
+
+    groups = v3_frozen.get_optim_params()
+    assert len(groups) == 1
+    assert set(groups[0]["params"]) == set(v3_frozen.phase_servo.parameters())
+    v3_frozen.train()
+    assert not v3_frozen.model.training and v3_frozen.phase_servo.training
+    v3_frozen.zero_grad()
+    loss_f, info_f = v3_frozen.forward(batch)
+    assert torch.isfinite(loss_f) and info_f["meanflow_mse"] == 0.0
+    loss_f.backward()
+    assert all(p.grad is None for p in v3_frozen.model.parameters())
+    assert v3_frozen.phase_servo.delta_phase_head.weight.grad.abs().sum() > 0
+
+    # LeRobotDataset stacks scalar `(1,)` environment_state over `T_obs` into `[B, T_obs]`.
+    batch_squeezed_env = {**batch, OBS_ENV_STATE: batch[OBS_ENV_STATE].squeeze(-1)}
+    loss_sq, _ = v3_frozen.forward(batch_squeezed_env)
+    assert torch.isfinite(loss_sq)
+
+
+def test_phase_servo_runtime_dual_rate_adaptive_latency_and_roundtrip(tmp_path):
+    cfg = make_config(
+        head_size="small",
+        image_size=64,
+        chunk_size=12,
+        n_action_steps=6,
+        action_param="curve_vel",
+        curve_ctrl_points=8,
+        curve_exclude_dims=[-1],
+        curve_phase_direct=True,
+        clock="obs",
+        clock_knots=4,
+        clock_horizon_min=0.25,
+        inference_noise="zero",
+        phase_servo=True,
+        phase_servo_replan_phase_ratio=0.5,
+        phase_servo_min_steps=2,
+        phase_servo_max_steps=8,
+        phase_servo_latency_steps=0,
+    )
+    token = _LOAD_BACKBONE_WEIGHTS.set(False)
+    try:
+        policy = DEMPolicy(cfg)
+    except OSError as error:
+        pytest.skip(f"NeoBERT tokenizer is neither cached nor downloadable: {error}")
+    finally:
+        _LOAD_BACKBONE_WEIGHTS.reset(token)
+
+    _open_curve_vel_head(policy.model.head)
+    obs = {k: v[:1] for k, v in make_batch().items() if k != ACTION}
+
+    # Dual-rate synchronous execution: slow calls < fast calls, monotone phase within segments.
+    policy.reset()
+    runtime = policy._phase_runtime
+    assert runtime is not None
+    phases: list[float] = []
+    slow_counts: list[int] = []
+    for _ in range(10):
+        act = policy.select_action(obs)
+        assert act.shape == (1, 6) and torch.isfinite(act).all()
+        phases.append(float(runtime.stats["last_phase"]))
+        slow_counts.append(int(runtime.stats["slow_calls"]))
+    assert runtime.stats["fast_calls"] >= 8
+    assert phases[0] == pytest.approx(0.0, abs=1e-6)
+    assert 1 <= runtime.stats["slow_calls"] <= 5
+    for idx in range(1, len(phases)):
+        if slow_counts[idx] == slow_counts[idx - 1]:
+            assert phases[idx] >= phases[idx - 1] - 1e-6
+
+    # Adaptive early replanning triggers when predicted error exceeds threshold.
+    policy.reset()
+    runtime.replan_err_threshold = 0.05
+    with torch.no_grad():
+        policy.phase_servo.replan_err_head.bias.fill_(2.0)
+    for _ in range(6):
+        policy.select_action(obs)
+    assert runtime.stats["adaptive_replans"] > 0
+
+    # Latency-compensated execution (latency_steps=2).
+    policy.reset()
+    runtime.replan_err_threshold = 0.0
+    policy.config.phase_servo_latency_steps = 2
+    for _ in range(10):
+        act = policy.select_action(obs)
+        assert act.shape == (1, 6) and torch.isfinite(act).all()
+    assert 1 <= runtime.stats["slow_calls"] < runtime.stats["fast_calls"]
+
+    # Save / load round-trip produces identical select_action output.
+    policy.config.phase_servo_latency_steps = 0
+    policy.reset()
+    first = policy.select_action(obs)
+    second = policy.select_action(obs)
+    policy.save_pretrained(tmp_path / "v3")
+    loaded = DEMPolicy.from_pretrained(tmp_path / "v3")
+    loaded.reset()
+    assert torch.allclose(loaded.select_action(obs), first, atol=1e-5)
+    assert torch.allclose(loaded.select_action(obs), second, atol=1e-5)
+
+
+def test_phase_servo_v31_dense_pairs_and_step_delta_clamp():
+    """Dense obs_deltas builds all consecutive 1-step pairs, and max_step_delta bounds per-step jumps."""
+    cfg = make_config(
+        head_size="small",
+        image_size=64,
+        chunk_size=12,
+        n_action_steps=6,
+        action_param="curve_vel",
+        curve_ctrl_points=6,
+        curve_exclude_dims=[5],
+        clock="obs",
+        clock_knots=4,
+        clock_horizon_min=0.25,
+        inference_noise="zero",
+        phase_servo=True,
+        phase_servo_obs_deltas=[0, 1, 2, 3, 4, 5, 6, 7, 8],
+        phase_servo_max_step_delta=0.02,
+        phase_servo_delta_l1_weight=0.05,
+    )
+    token = _LOAD_BACKBONE_WEIGHTS.set(False)
+    try:
+        policy = DEMPolicy(cfg)
+    except OSError as error:
+        pytest.skip(f"NeoBERT tokenizer is neither cached nor downloadable: {error}")
+    finally:
+        _LOAD_BACKBONE_WEIGHTS.reset(token)
+
+    assert policy.phase_servo is not None and policy._phase_runtime is not None
+    normal, pauses, skips = policy.phase_servo._build_training_pairs(cfg.phase_servo_obs_deltas)
+    assert normal == [(i, i + 1) for i in range(8)]
+    assert skips == [(0, 2), (2, 4), (4, 6), (6, 8)]
+    assert len(pauses) == 3
+
+    # Force servo to push +max_correction; max_step_delta=0.02 must cap the single-step jump.
+    with torch.no_grad():
+        policy.phase_servo.delta_phase_head.bias.fill_(10.0)
+    obs = {k: v[:1] for k, v in make_batch().items() if k != ACTION}
+    policy.reset()
+    policy.select_action(obs)  # step 0: s_k = 0.0
+    policy.select_action(obs)  # step 1: s_tilde + clamped delta
+    rt = policy._phase_runtime
+    assert rt.phi_nom is not None
+    expected_max = float((rt.phi_nom[:, 1] - rt.phi_nom[:, 0]).item()) + 0.02 + 1e-5
+    assert float(rt.stats["last_phase"]) <= expected_max

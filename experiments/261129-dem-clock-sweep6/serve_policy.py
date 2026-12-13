@@ -15,6 +15,7 @@ import functools
 import os
 import sys
 import time
+from typing import Any
 
 import msgpack
 import numpy as np
@@ -61,9 +62,47 @@ pre, post = make_pre_post_processors(
 USES_SPEED = "observation.environment_state" in policy.config.input_features and getattr(
     policy.config, "env_state_as_proprio", True
 )
+USE_PHASE_LOCK = (
+    bool(getattr(policy.config, "phase_servo", False)) and os.environ.get("PHASE_LOCK", "1") != "0"
+)
+if USE_PHASE_LOCK:
+    if os.environ.get("LATENCY_STEPS"):
+        policy.config.phase_servo_latency_steps = int(os.environ["LATENCY_STEPS"])
+    if os.environ.get("REPLAN_ERR_THRESH"):
+        thresh = float(os.environ["REPLAN_ERR_THRESH"])
+        policy.config.phase_servo_replan_err_threshold = thresh
+        if getattr(policy, "_phase_runtime", None) is not None:
+            policy._phase_runtime.replan_err_threshold = thresh
+    if os.environ.get("MAX_STEP_DELTA"):
+        msd = float(os.environ["MAX_STEP_DELTA"])
+        policy.config.phase_servo_max_step_delta = msd
+        if getattr(policy, "_phase_runtime", None) is not None:
+            policy._phase_runtime.max_step_delta = msd
 METADATA = {"action_space": "joint_position", "speed_conditioned": USES_SPEED}
 TRACE, TIMING = os.environ.get("TRACE"), os.environ.get("TIMING")
-print(f"{config.type} speed={USES_SPEED}", flush=True)
+_EP_STATE: dict[str, Any] = {"prompt": None, "speed": None, "joint": None}
+_LATENCIES_MS: list[float] = []
+print(f"{config.type} speed={USES_SPEED} phase_lock={USE_PHASE_LOCK}", flush=True)
+
+
+def _reset_phase_lock_episode() -> None:
+    """Reset stateful phase-lock runtime and log summary stats for the completed episode."""
+    runtime = getattr(policy, "_phase_runtime", None)
+    if runtime is not None and runtime.stats.get("fast_calls", 0):
+        fast = int(runtime.stats["fast_calls"])
+        slow = int(runtime.stats["slow_calls"])
+        avg_ms = sum(_LATENCIES_MS) / max(len(_LATENCIES_MS), 1)
+        print(
+            f"phase_lock episode done: fast={fast} slow={slow} ratio={slow / max(fast, 1):.3f} "
+            f"adapt={runtime.stats['adaptive_replans']} phase={runtime.stats['phase_replans']} "
+            f"cap={runtime.stats['cap_replans']} avg_ms={avg_ms:.2f}",
+            flush=True,
+        )
+    _LATENCIES_MS.clear()
+    _EP_STATE["prompt"] = None
+    _EP_STATE["speed"] = None
+    _EP_STATE["joint"] = None
+    policy.reset()
 
 
 def image(a: np.ndarray) -> torch.Tensor:
@@ -73,25 +112,44 @@ def image(a: np.ndarray) -> torch.Tensor:
 
 def infer(req: dict) -> dict:
     """Run one observation request through the policy and return the first `n_actions` actions."""
-    state = np.concatenate([req["observation/joint_position"], req["observation/gripper_position"]]).astype(
-        np.float32
-    )
+    joint = np.asarray(req["observation/joint_position"], dtype=np.float32).reshape(-1)
+    grip = np.asarray(req["observation/gripper_position"], dtype=np.float32).reshape(-1)
+    state = np.concatenate([joint, grip]).astype(np.float32)
+    prompt = str(req.get("prompt", ""))
+    speed = float(req.get("belt_speed", 0.0))
+    if USE_PHASE_LOCK:
+        if _EP_STATE["joint"] is not None and (
+            prompt != _EP_STATE["prompt"]
+            or abs(speed - float(_EP_STATE["speed"])) > 1e-6
+            or float(np.max(np.abs(joint - _EP_STATE["joint"]))) > 0.35
+        ):
+            _reset_phase_lock_episode()
+        _EP_STATE["prompt"] = prompt
+        _EP_STATE["speed"] = speed
+        _EP_STATE["joint"] = joint.copy()
+
     ext = np.asarray(req["observation/exterior_image_1_left"])
     obs = {
         "observation.images.exterior": image(ext[-1] if ext.ndim == 4 else ext),
         "observation.images.wrist": image(req["observation/wrist_image_left"]),
         "observation.state": torch.from_numpy(state).unsqueeze(0),
-        "task": [str(req.get("prompt", ""))],
+        "task": [prompt],
     }
     if USES_SPEED:
-        v = (abs(float(req["belt_speed"])) - 0.25) / 0.15
+        v = (abs(speed) - 0.25) / 0.15
         obs["observation.environment_state"] = torch.tensor([[v]], dtype=torch.float32)
     start = time.perf_counter()
     with torch.inference_mode():
-        actions = post(policy.predict_action_chunk(pre(obs))[:, :n_actions])
+        if USE_PHASE_LOCK:
+            action = post(policy.select_action(pre(obs)))
+            out = action.reshape(1, -1).float().cpu().numpy()
+        else:
+            actions = post(policy.predict_action_chunk(pre(obs))[:, :n_actions])
+            out = actions.squeeze(0).float().cpu().numpy()
     torch.cuda.synchronize()
     elapsed = 1000 * (time.perf_counter() - start)
-    out = actions.squeeze(0).float().cpu().numpy()
+    if USE_PHASE_LOCK:
+        _LATENCIES_MS.append(elapsed)
     if TRACE:
         with open(TRACE, "a") as f:
             f.write(" ".join(f"{g:.3f}" for g in out[:, -1]) + "\n")
@@ -103,13 +161,19 @@ def infer(req: dict) -> dict:
 
 async def handler(conn) -> None:
     """Send the metadata, then answer each request on the connection."""
+    if USE_PHASE_LOCK:
+        _reset_phase_lock_episode()
     await conn.send(packb(METADATA))
-    async for message in conn:
-        try:
-            await conn.send(packb(infer(unpackb(message))))
-        except Exception as e:  # the client raises on a str reply, so the error reaches the eval log
-            await conn.send(f"{type(e).__name__}: {e}")
-            raise
+    try:
+        async for message in conn:
+            try:
+                await conn.send(packb(infer(unpackb(message))))
+            except Exception as e:  # the client raises on a str reply, so the error reaches the eval log
+                await conn.send(f"{type(e).__name__}: {e}")
+                raise
+    finally:
+        if USE_PHASE_LOCK:
+            _reset_phase_lock_episode()
 
 
 async def main() -> None:

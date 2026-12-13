@@ -40,9 +40,32 @@ At most 2 GPUs, 8 CPUs and 48 GB of RAM: two runs at a time, each pinned to 4 CP
 | `e4a` | `e3` + `clock=conditioned` (5 knots)                                                       |
 | `e4b` | `e4a` + `clock_align_weight=1 curve_align_weight=1`                                        |
 | `e4g` | `e4b` with `clock=global` (round B, only if `e4` beats `e3`)                               |
+| `v2_u` | Clock-DEM v2: `action_param=curve_vel`, `clock=uniform`, `curve_exclude_dims=[7]`          |
+| `v2_obs` | Clock-DEM v2: `v2_u` + `clock=obs` (observation-only cross-attn clock)                     |
+| `v2_obs_mse` | `v2_obs` + `action_mse_weight=1`                                                           |
+| `v2_unclamped` | `v2_obs` + `clock_horizon_min=0.25` (unclamped endpoint progress $\alpha \in (0.25, 1)$)   |
+| `v2_unclamped_mse` | `v2_unclamped` + `action_mse_weight=1`                                                     |
+| `v2_global` | `v2_unclamped` with `clock=global` (Q3 control)                                            |
 
 References: planbind on the same 5 tasks and protocol, 18.5% without and 33.0% with the belt speed (mean over the four running speeds).
 
 ## Results
 
-Not run yet.
+### Round A (seed 1000, 25/25 cells, 20 episodes/cell)
+
+| Arm   | Moving (/400) | Moving no-FruitDrop (/320) | 0.10 | 0.20 | 0.30 | 0.40 | Static (/100) | AG (/80) | DP (/80) | FD (/80) | HS (/80) | NP (/80) |
+| ----- | :-----------: | :------------------------: | :--: | :--: | :--: | :--: | :-----------: | :------: | :------: | :------: | :------: | :------: |
+| `e0`  | **63.0%** (252) | **54.1%** (173)          | 63%  | 64%  | 64%  | 61%  | 0%            | **39**   | 70       | 79       | **22**   | **42**   |
+| `e4a` | 60.8% (243)   | 50.9% (163)                | 60%  | 62%  | 60%  | 61%  | 4%            | 38       | 76       | **80**   | 8        | 41       |
+| `e2`  | 59.2% (237)   | 49.1% (157)                | 62%  | 60%  | 62%  | 53%  | 1%            | 37       | 73       | **80**   | 10       | 37       |
+| `e1`  | 55.8% (223)   | 45.0% (144)                | 61%  | 56%  | 53%  | 53%  | 0%            | 28       | **77**   | 79       | 8        | 31       |
+| `e3`  | 54.0% (216)   | 42.8% (137)                | 61%  | 51%  | 52%  | 52%  | 1%            | 27       | 69       | 79       | 7        | 34       |
+| `e4b` | 53.0% (212)   | 41.2% (132)                | 63%  | 57%  | 49%  | 43%  | 1%            | 31       | 53       | **80**   | 16       | 32       |
+| `e4g` | 47.0% (188)   | 33.8% (108)                | 56%  | 52%  | 36%  | 44%  | 0%            | 34       | 35       | **80**   | 5        | 34       |
+| `e0n` | 24.2% (97)    | 14.1% (45)                 | 13%  | 37%  | 30%  | 17%  | 4%            | 6        | 21       | 52       | 0        | 18       |
+
+Summary of Round A findings (full analysis, formal proofs, and diagnostic benchmark in [`plans/reports/clock-dem-v2-analysis-and-proof.md`](../../plans/reports/clock-dem-v2-analysis-and-proof.md)):
+
+- **Q1:** x-prediction (`e1`, 55.8%) loses 7.2 pts vs velocity DEM (`e0`, 63.0%) due to the `1 / t` and `1 / t²` JVP singularity at small `t`; `action_mse=1` (`e2`, 59.2%) recovers +3.4 pts but remains 3.8 pts below `e0`.
+- **Q2:** Uniform-clock splining (`e3`, 54.0%) drops another 5.2 pts (including spline ringing on the binary gripper and `HexSocket`). Adding a learned clock (`e4a`, 60.8%) recovers +6.8 pts over `e3`, still 2.2 pts below `e0`. Adding SECD's unweighted alignment losses (`e4b`, 53.0%) loses 7.8 pts because binary gripper transitions hijack `demo_clock`.
+- **Q3:** `e4g` (`clock=global` + align) drops to 47.0%. `v2_*` (Clock-DEM v2) addresses the `1 / t` singularity, noise-dependent clock, gripper hijacking, and clamped `[0, 1]` endpoint; full 60k-step SWEEP-Bench runs for `v2_*` are queued next.

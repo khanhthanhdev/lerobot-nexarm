@@ -6,12 +6,10 @@ from lerobot.configs import NormalizationMode, PreTrainedConfig
 from lerobot.optim import AdamWConfig, CosineDecayWithWarmupSchedulerConfig
 
 VISION_ENCODERS = ("dinov3_convnext_base", "dinov3_vit_base")
-VISION_FEATURE_STAGES = ("stage3", "final")
-LANGUAGE_BACKENDS = ("neobert", "hf")
 HEAD_SIZES = ("small", "new100m", "large")
 INFERENCE_NOISE = ("random", "fixed", "zero")
-ACTION_PARAMS = ("velocity", "action", "curve")
-CLOCKS = ("uniform", "global", "conditioned")
+ACTION_PARAMS = ("velocity", "action", "curve", "curve_vel")
+CLOCKS = ("uniform", "global", "conditioned", "obs")
 CLOCK_OVERRIDES = ("none", "uniform", "demo_mean")
 
 
@@ -86,20 +84,53 @@ class DEMConfig(PreTrainedConfig):
         action_param: What the head outputs (research, see `curve_clock.py`). `velocity` is the paper: the
             MeanFlow average velocity. `action` outputs the clean chunk and converts it to the velocity
             `u = (z - x) / t` (pixel MeanFlow's x-prediction). `curve` outputs the chunk as a cubic curve over
-            progress read through a monotone clock. `action` and `curve` need `global_conditioning`.
-        curve_ctrl_points: Control points of the `curve` (4 to `chunk_size`).
-        clock: `uniform` (no clock), `global` (one learned clock for every observation) or `conditioned`
-            (predicted by the head). Only with `action_param=curve`.
+            progress read through a monotone clock (via x-prediction). `curve_vel` (Clock-DEM v2) uses a
+            singularity-free hybrid MeanFlow velocity `u = t * (z - x) + (1 - t^2) * v_aux` with an
+            observation-only clock, avoiding `1 / t` spikes while keeping exact spline decoding at `t = 1`.
+            `action`, `curve` and `curve_vel` need `global_conditioning`.
+        curve_ctrl_points: Control points of the `curve` / `curve_vel` spline (4 to `chunk_size`).
+        curve_exclude_dims: Action dimensions excluded from the spline + clock (e.g. `[7]` or `[-1]` for a
+            binary gripper), predicted directly without spline smoothing. Negative indices are allowed. When
+            set and `clock_dim_weights` is empty, `demo_clock` automatically zeros out excluded dims.
+        curve_phase_direct: Couple excluded direct channels (such as the binary gripper) to the continuous
+            clock phase via a zero-ringing piecewise-linear hat basis (`linear_basis`), so phase servoing
+            shifts discrete events in lockstep with arm motion.
+        clock: `uniform` (no clock), `global` (one learned clock for every observation), `conditioned`
+            (pooled from noisy action tokens, `curve` only) or `obs` (dedicated observation-only cross-attention
+            + joint-knot MLP reading context and global conditioning, works with `curve` and `curve_vel`).
         clock_knots: Logits of a learned clock (2 to `chunk_size - 1`); `chunk_size - 1` is SECD's free clock.
+        clock_horizon_min: Lower bound on the clock's final progress `phi[-1]` in `(0, 1]`. `1.0` keeps the
+            clamped `[0, 1]` clock; values `< 1.0` (e.g. `0.25`) let a learned clock predict an unclamped
+            endpoint progress `alpha` in `(clock_horizon_min, 1.0)` to modulate how much of the spatial curve
+            a chunk traverses.
         clock_override: Inference only: replace the learned clock by the `uniform` one or the running mean
             of the demonstration clocks seen in training (`demo_mean`). `none` keeps it.
-        clock_t_floor: Lower bound on `t` in `u = (z - x) / t`.
+        clock_t_floor: Lower bound on `t` in `u = (z - x) / t` (0.05 as in pixel MeanFlow / JiT to avoid
+            `1 / t^2` JVP spikes near `t = 0`).
+        clock_dim_weights: Optional diagonal weights `W` (length `action_dim`) applied to normalized action
+            differences in `demo_clock` (e.g. `0` for a binary gripper). Empty uses the identity `W = I`.
         action_mse_weight: Weight of the MSE between the one-step sample (at `r = 0, t = 1`) and the
             demonstrated chunk. Works with every `action_param`.
         clock_align_weight: Weight of SECD's clock alignment (MSE to the demonstration clock), on the
             one-step sample. Needs a learned clock.
         curve_align_weight: Weight of SECD's curve alignment (MSE to the demonstration resampled at uniform
             progress), on the one-step sample. Needs `action_param=curve`.
+        phase_servo: Enable Dual-Rate Phase-Locked Execution (`FastPhaseServo` + `PhaseLockRuntime`), where
+            the slow MeanFlow head generates continuous spline geometry and the fast servo tracks live
+            visual/proprio phase at control rate. Needs `action_param="curve_vel"`.
+        phase_servo_obs_deltas: Future frame offsets loaded during training to synthesize desynchronized
+            closed-loop tracking, pause, latency skip, and off-curve negative regimes.
+        phase_servo_image_size: Square resolution used by `FastVisualMotionEncoder`.
+        phase_servo_hidden_dim: Hidden width of `FastPhaseServo` (anchor projection uses `hidden_dim // 2`).
+        phase_servo_max_correction: Maximum phase adjustment magnitude `delta_s` per servo step.
+        phase_servo_loss_weight: Multiplier on the `FastPhaseServo` training loss.
+        phase_servo_replan_phase_ratio: Replan once current phase reaches `ratio * alpha` after `min_steps`.
+        phase_servo_replan_err_threshold: Adaptive replan threshold on predicted off-curve residual (0 = off).
+        phase_servo_min_steps: Minimum control steps on a curve before phase/error replan triggers can fire.
+        phase_servo_max_steps: Hard upper cap on control steps executed on one curve before replanning.
+        phase_servo_latency_steps: Simulated async slow-planner latency in control steps during `select_action`.
+        freeze_slow_planner: Freeze `self.model` (vision, language, slow MeanFlow head) during Stage-2
+            training of `FastPhaseServo` on an existing slow checkpoint.
         default_task: Instruction used when a batch has no task.
         optimizer_lr: Learning rate of the action head.
         optimizer_vision_lr: Learning rate of the vision encoder (and of the language encoder if trained).
@@ -145,13 +176,32 @@ class DEMConfig(PreTrainedConfig):
 
     action_param: str = "velocity"
     curve_ctrl_points: int = 12
+    curve_exclude_dims: list[int] = field(default_factory=list)
+    curve_phase_direct: bool = False
     clock: str = "uniform"
     clock_knots: int = 5
+    clock_horizon_min: float = 1.0
     clock_override: str = "none"
-    clock_t_floor: float = 1e-3
+    clock_t_floor: float = 0.05
+    clock_dim_weights: list[float] = field(default_factory=list)
     action_mse_weight: float = 0.0
     clock_align_weight: float = 0.0
     curve_align_weight: float = 0.0
+
+    phase_servo: bool = False
+    phase_servo_obs_deltas: list[int] = field(default_factory=lambda: [0, 1, 2, 3, 4, 5, 6, 7, 8])
+    phase_servo_image_size: int = 64
+    phase_servo_hidden_dim: int = 256
+    phase_servo_max_correction: float = 0.35
+    phase_servo_max_step_delta: float = 0.04
+    phase_servo_delta_l1_weight: float = 0.05
+    phase_servo_loss_weight: float = 1.0
+    phase_servo_replan_phase_ratio: float = 0.50
+    phase_servo_replan_err_threshold: float = 0.0
+    phase_servo_min_steps: int = 2
+    phase_servo_max_steps: int = 12
+    phase_servo_latency_steps: int = 0
+    freeze_slow_planner: bool = False
 
     default_task: str | None = None
 
@@ -182,23 +232,10 @@ class DEMConfig(PreTrainedConfig):
             raise ValueError(
                 f"`n_action_steps` must be in [1, chunk_size={self.chunk_size}]. Got {self.n_action_steps}."
             )
-        if self.image_size < 1:
-            raise ValueError(f"`image_size` must be positive. Got {self.image_size}.")
         if self.vision_encoder not in VISION_ENCODERS:
             raise ValueError(
                 f"`vision_encoder` must be one of {VISION_ENCODERS}. Got {self.vision_encoder!r}."
             )
-        if self.vision_feature_stage not in VISION_FEATURE_STAGES:
-            raise ValueError(
-                f"`vision_feature_stage` must be one of {VISION_FEATURE_STAGES}. "
-                f"Got {self.vision_feature_stage!r}."
-            )
-        if self.language_backend not in LANGUAGE_BACKENDS:
-            raise ValueError(
-                f"`language_backend` must be one of {LANGUAGE_BACKENDS}. Got {self.language_backend!r}."
-            )
-        if self.max_language_tokens < 1:
-            raise ValueError(f"`max_language_tokens` must be positive. Got {self.max_language_tokens}.")
         if self.head_size not in HEAD_SIZES:
             raise ValueError(f"`head_size` must be one of {HEAD_SIZES}. Got {self.head_size!r}.")
         if self.num_inference_steps < 1:
@@ -216,10 +253,6 @@ class DEMConfig(PreTrainedConfig):
             raise ValueError(f"`num_language_queries` must be positive. Got {self.num_language_queries}.")
         if not 0.0 <= self.ratio_r_eq_t <= 1.0:
             raise ValueError(f"`ratio_r_eq_t` must be in [0, 1]. Got {self.ratio_r_eq_t}.")
-        if self.dispersive_weight < 0.0:
-            raise ValueError(f"`dispersive_weight` must be >= 0. Got {self.dispersive_weight}.")
-        if self.dispersive_tau <= 0.0:
-            raise ValueError(f"`dispersive_tau` must be > 0. Got {self.dispersive_tau}.")
         if self.scheduler_warmup_steps < 0 or self.scheduler_decay_steps < 1:
             raise ValueError("`scheduler_warmup_steps` must be >= 0 and `scheduler_decay_steps` >= 1.")
         if self.history_buckets < 0 or self.history_bucket_frames < 1:
@@ -242,26 +275,85 @@ class DEMConfig(PreTrainedConfig):
                 raise ValueError(f"`{name}` must be one of {allowed}. Got {getattr(self, name)!r}.")
         if self.action_param != "velocity" and not self.global_conditioning:
             raise ValueError("`action_param` other than `velocity` needs `global_conditioning=true`.")
-        is_curve = self.action_param == "curve"
+        is_curve = self.action_param in ("curve", "curve_vel")
         if is_curve and not 4 <= self.curve_ctrl_points <= self.chunk_size:
             raise ValueError(f"`curve_ctrl_points` must be in [4, chunk_size]. Got {self.curve_ctrl_points}.")
         learned_clock = is_curve and self.clock != "uniform"
         if self.clock != "uniform" and not is_curve:
-            raise ValueError("A learned `clock` needs `action_param=curve`.")
+            raise ValueError("A learned `clock` needs `action_param=curve` or `curve_vel`.")
+        if self.action_param == "curve_vel" and self.clock == "conditioned":
+            raise ValueError(
+                "`action_param=curve_vel` needs an observation-only clock (`uniform`, `global` or `obs`), "
+                "not `conditioned`."
+            )
         if learned_clock and not 2 <= self.clock_knots <= self.chunk_size - 1:
             raise ValueError(f"`clock_knots` must be in [2, chunk_size - 1]. Got {self.clock_knots}.")
+        if not 0.0 < self.clock_horizon_min <= 1.0:
+            raise ValueError(f"`clock_horizon_min` must be in (0, 1]. Got {self.clock_horizon_min}.")
+        if self.clock_horizon_min < 1.0 and not learned_clock:
+            raise ValueError("`clock_horizon_min < 1.0` needs a learned clock.")
+        if self.curve_exclude_dims and not is_curve:
+            raise ValueError("`curve_exclude_dims` needs `action_param=curve` or `curve_vel`.")
+        if self.curve_phase_direct and not is_curve:
+            raise ValueError("`curve_phase_direct` needs `action_param=curve` or `curve_vel`.")
         if self.clock_override != "none" and not is_curve:
-            raise ValueError("`clock_override` needs `action_param=curve`.")
+            raise ValueError("`clock_override` needs `action_param=curve` or `curve_vel`.")
         if min(self.action_mse_weight, self.clock_align_weight, self.curve_align_weight) < 0:
             raise ValueError("Loss weights must be >= 0.")
         if self.clock_align_weight > 0 and not learned_clock:
             raise ValueError(
-                "`clock_align_weight` needs a learned clock (`action_param=curve`, `clock` != uniform)."
+                "`clock_align_weight` needs a learned clock "
+                "(`action_param=curve` or `curve_vel`, `clock` != uniform)."
             )
         if self.curve_align_weight > 0 and not is_curve:
-            raise ValueError("`curve_align_weight` needs `action_param=curve`.")
+            raise ValueError("`curve_align_weight` needs `action_param=curve` or `curve_vel`.")
         if not 0.0 < self.clock_t_floor < 1.0:
             raise ValueError(f"`clock_t_floor` must be in (0, 1). Got {self.clock_t_floor}.")
+        if self.clock_dim_weights:
+            if not is_curve:
+                raise ValueError("`clock_dim_weights` needs `action_param=curve` or `curve_vel`.")
+            if any(w < 0 for w in self.clock_dim_weights) or not any(w > 0 for w in self.clock_dim_weights):
+                raise ValueError("`clock_dim_weights` must be non-negative with at least one positive entry.")
+        if self.freeze_slow_planner and not self.phase_servo:
+            raise ValueError("`freeze_slow_planner` requires `phase_servo=True`.")
+        if self.phase_servo:
+            if self.action_param != "curve_vel":
+                raise ValueError("`phase_servo` requires `action_param='curve_vel'`.")
+            deltas = self.phase_servo_obs_deltas
+            if len(deltas) < 2 or 0 not in deltas:
+                raise ValueError("`phase_servo_obs_deltas` must have >= 2 entries and include 0.")
+            if len(set(deltas)) != len(deltas) or deltas != sorted(deltas):
+                raise ValueError("`phase_servo_obs_deltas` must be strictly increasing.")
+            if deltas[0] < 0 or deltas[-1] >= self.chunk_size:
+                raise ValueError(
+                    f"`phase_servo_obs_deltas` entries must lie in [0, chunk_size={self.chunk_size})."
+                )
+            if self.phase_servo_image_size < 16 or self.phase_servo_hidden_dim < 16:
+                raise ValueError("`phase_servo_image_size` and `phase_servo_hidden_dim` must be >= 16.")
+            if not 0.0 < self.phase_servo_max_correction <= 1.0:
+                raise ValueError(
+                    f"`phase_servo_max_correction` must be in (0, 1]. Got {self.phase_servo_max_correction}."
+                )
+            if not 0.0 <= self.phase_servo_max_step_delta <= 1.0:
+                raise ValueError(
+                    f"`phase_servo_max_step_delta` must be in [0, 1]. Got {self.phase_servo_max_step_delta}."
+                )
+            if self.phase_servo_delta_l1_weight < 0.0:
+                raise ValueError("`phase_servo_delta_l1_weight` must be >= 0.")
+            if self.phase_servo_loss_weight < 0.0:
+                raise ValueError("`phase_servo_loss_weight` must be >= 0.")
+            if not 0.0 < self.phase_servo_replan_phase_ratio <= 1.0:
+                raise ValueError(
+                    f"`phase_servo_replan_phase_ratio` must be in (0, 1]. Got {self.phase_servo_replan_phase_ratio}."
+                )
+            if self.phase_servo_replan_err_threshold < 0.0:
+                raise ValueError("`phase_servo_replan_err_threshold` must be >= 0.")
+            if self.phase_servo_min_steps < 1 or self.phase_servo_max_steps < self.phase_servo_min_steps:
+                raise ValueError(
+                    "`phase_servo_min_steps` must be >= 1 and `phase_servo_max_steps` >= `phase_servo_min_steps`."
+                )
+            if self.phase_servo_latency_steps < 0:
+                raise ValueError("`phase_servo_latency_steps` must be >= 0.")
 
     @property
     def history_frames(self) -> int:
@@ -290,6 +382,25 @@ class DEMConfig(PreTrainedConfig):
                 raise ValueError(f"`{name}` {unused} are not in the cameras {self.ordered_camera_keys}")
         if self.env_state_as_proprio and self.env_state_feature is None:
             raise ValueError("`env_state_as_proprio` needs an `observation.environment_state` input feature.")
+        if self.clock_dim_weights and len(self.clock_dim_weights) != self.action_feature.shape[0]:
+            raise ValueError(
+                f"`clock_dim_weights` length ({len(self.clock_dim_weights)}) must match action_dim "
+                f"({self.action_feature.shape[0]})."
+            )
+        if self.curve_exclude_dims:
+            action_dim = self.action_feature.shape[0]
+            resolved: list[int] = []
+            for d in self.curve_exclude_dims:
+                idx = d + action_dim if d < 0 else d
+                if not 0 <= idx < action_dim:
+                    raise ValueError(
+                        f"`curve_exclude_dims` entry {d} out of range for action_dim={action_dim}."
+                    )
+                if idx in resolved:
+                    raise ValueError(f"`curve_exclude_dims` contains duplicate index {idx}.")
+                resolved.append(idx)
+            if len(resolved) >= action_dim:
+                raise ValueError("`curve_exclude_dims` must leave at least one curved action dimension.")
 
     @property
     def proprio_dim(self) -> int:
@@ -300,9 +411,9 @@ class DEMConfig(PreTrainedConfig):
         return dim
 
     @property
-    def observation_delta_indices(self) -> None:
-        """Only the current observation is used."""
-        return None
+    def observation_delta_indices(self) -> list[int] | None:
+        """Multi-frame observation window when `phase_servo` is enabled; current observation otherwise."""
+        return list(self.phase_servo_obs_deltas) if self.phase_servo else None
 
     @property
     def action_delta_indices(self) -> list[int]:

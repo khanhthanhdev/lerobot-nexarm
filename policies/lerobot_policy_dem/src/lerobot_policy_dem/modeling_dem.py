@@ -12,6 +12,9 @@ import torch
 from dem import DEM, DEMConfig as DEMModelConfig, preprocess_images
 from dem.head import MeanFlowTokenHead
 from dem.language.neobert import load_tokenizer
+from huggingface_hub import hf_hub_download
+from huggingface_hub.constants import SAFETENSORS_SINGLE_FILE
+from safetensors.torch import load_file as load_safetensors_file
 from torch import Tensor
 
 from lerobot.policies.act.modeling_act import ACTTemporalEnsembler
@@ -20,7 +23,8 @@ from lerobot.utils.constants import ACTION, OBS_ENV_STATE, OBS_STATE
 
 from .configuration_dem import DEMConfig
 from .curve_clock import cubic_basis, demo_clock, demo_curve
-from .head_dem import CurveClockHead, GlobalCondMeanFlowHead
+from .head_dem import CurveClockHead, CurveClockVelocityHead, GlobalCondMeanFlowHead
+from .phase_servo import FastPhaseServo, PhaseLockRuntime, SlowPlanTuple
 
 T = TypeVar("T", bound="DEMPolicy")
 
@@ -91,22 +95,90 @@ class DEMPolicy(PreTrainedPolicy):
             }
             if config.action_param == "velocity":
                 self.model.head = GlobalCondMeanFlowHead(*head_args, **head_kwargs)
+            elif config.action_param == "curve_vel":
+                self.model.head = CurveClockVelocityHead(
+                    *head_args,
+                    curve_ctrl_points=config.curve_ctrl_points,
+                    curve_exclude_dims=config.curve_exclude_dims,
+                    curve_phase_direct=config.curve_phase_direct,
+                    clock=config.clock,
+                    clock_knots=config.clock_knots,
+                    clock_horizon_min=config.clock_horizon_min,
+                    clock_override=config.clock_override,
+                    t_floor=config.clock_t_floor,
+                    **head_kwargs,
+                )
             else:
                 self.model.head = CurveClockHead(
                     *head_args,
                     action_param=config.action_param,
                     curve_ctrl_points=config.curve_ctrl_points,
+                    curve_exclude_dims=config.curve_exclude_dims,
+                    curve_phase_direct=config.curve_phase_direct,
                     clock=config.clock,
                     clock_knots=config.clock_knots,
+                    clock_horizon_min=config.clock_horizon_min,
                     clock_override=config.clock_override,
                     t_floor=config.clock_t_floor,
                     **head_kwargs,
                 )
+        self.phase_servo: FastPhaseServo | None = None
+        self._phase_runtime: PhaseLockRuntime | None = None
+        if config.phase_servo:
+            head = self.model.head
+            if not isinstance(head, CurveClockVelocityHead):
+                raise TypeError(
+                    "`phase_servo` requires `CurveClockVelocityHead` (`action_param='curve_vel'`)."
+                )
+            self.phase_servo = FastPhaseServo(
+                head_dim=head.dim,
+                num_cameras=len(config.ordered_camera_keys),
+                proprio_dim=config.proprio_dim,
+                action_dim=self.model.config.action_dim,
+                curve_dims=head.curve_dims,
+                exclude_dims=head.exclude_dims,
+                inv_perm=head._inv_perm,
+                chunk_size=config.chunk_size,
+                curve_phase_direct=config.curve_phase_direct,
+                image_size=config.phase_servo_image_size,
+                hidden_dim=config.phase_servo_hidden_dim,
+                max_correction=config.phase_servo_max_correction,
+            )
+            self._phase_runtime = PhaseLockRuntime(
+                self.phase_servo,
+                replan_phase_ratio=config.phase_servo_replan_phase_ratio,
+                replan_err_threshold=config.phase_servo_replan_err_threshold,
+                min_steps=config.phase_servo_min_steps,
+                max_steps=config.phase_servo_max_steps,
+                max_step_delta=config.phase_servo_max_step_delta,
+            )
+            if config.freeze_slow_planner:
+                for param in self.model.parameters():
+                    param.requires_grad_(False)
+                self.model.eval()
         self._ensembler = (
             None
             if config.temporal_ensemble_coeff is None
             else ACTTemporalEnsembler(config.temporal_ensemble_coeff, config.chunk_size)
         )
+        self._clock_dim_weights: Tensor | None
+        if config.clock_dim_weights:
+            self.register_buffer(
+                "_clock_dim_weights",
+                torch.tensor(config.clock_dim_weights, dtype=torch.float32),
+                persistent=False,
+            )
+        elif config.curve_exclude_dims and isinstance(self.model.head, CurveClockHead):
+            action_dim = self.model.config.action_dim
+            excluded = set(self.model.head.exclude_dims)
+            auto_weights = [0.0 if i in excluded else 1.0 for i in range(action_dim)]
+            self.register_buffer(
+                "_clock_dim_weights",
+                torch.tensor(auto_weights, dtype=torch.float32),
+                persistent=False,
+            )
+        else:
+            self._clock_dim_weights = None
         self.reset()
 
     @classmethod
@@ -120,14 +192,50 @@ class DEMPolicy(PreTrainedPolicy):
         finally:
             _LOAD_BACKBONE_WEIGHTS.reset(token)
 
+    def train(self, mode: bool = True) -> "DEMPolicy":
+        """Keep the slow planner in eval mode when `freeze_slow_planner` is enabled."""
+        super().train(mode)
+        if self.config.freeze_slow_planner:
+            self.model.eval()
+        return self
+
+    def load_slow_planner_from_pretrained(self, pretrained_name_or_path: str | Path) -> None:
+        """Load slow-planner (`model.*`) weights from a saved checkpoint into a `phase_servo` policy."""
+        path = Path(pretrained_name_or_path)
+        if path.is_file():
+            model_file = str(path)
+        elif path.is_dir():
+            model_file = str(path / SAFETENSORS_SINGLE_FILE)
+        else:
+            model_file = hf_hub_download(
+                repo_id=str(pretrained_name_or_path),
+                filename=SAFETENSORS_SINGLE_FILE,
+            )
+        state_dict = load_safetensors_file(model_file, device="cpu")
+        missing, unexpected = self.load_state_dict(state_dict, strict=False)
+        bad_missing = [k for k in missing if not k.startswith("phase_servo.")]
+        if bad_missing or unexpected:
+            raise RuntimeError(
+                f"Slow-planner checkpoint mismatch: missing={bad_missing[:5]}, unexpected={unexpected[:5]}"
+            )
+
     def get_optim_params(self) -> list[dict[str, Any]]:
-        """The head at `optimizer_lr`, the vision encoder (unless frozen) at `optimizer_vision_lr`."""
+        """Head + phase servo at `optimizer_lr`, vision encoder (unless frozen) at `optimizer_vision_lr`."""
+        if self.phase_servo is not None:
+            servo_params = list(self.phase_servo.parameters())
+            if self.config.freeze_slow_planner:
+                return [{"params": servo_params, "lr": self.config.optimizer_lr}]
+            groups = self.model.parameter_groups(
+                lr_head=self.config.optimizer_lr, lr_vision=self.config.optimizer_vision_lr
+            )
+            groups[0]["params"] = list(groups[0]["params"]) + servo_params
+            return groups
         return self.model.parameter_groups(
             lr_head=self.config.optimizer_lr, lr_vision=self.config.optimizer_vision_lr
         )
 
     def reset(self) -> None:
-        """Clear the action queue, the ensemble, the episode's noise and the action history.
+        """Clear the action queue, the ensemble, the episode's noise, phase runtime and action history.
 
         Call when the environment resets.
         """
@@ -136,6 +244,9 @@ class DEMPolicy(PreTrainedPolicy):
         self._episode_noise: Tensor | None = None
         if self._ensembler is not None:
             self._ensembler.reset()
+        if getattr(self, "_phase_runtime", None) is not None:
+            assert self._phase_runtime is not None
+            self._phase_runtime.reset()
 
     def _initial_noise(self, batch_size: int) -> Tensor | None:
         """MeanFlow start noise `[B, chunk, A]` for `inference_noise`; None draws fresh noise."""
@@ -205,30 +316,118 @@ class DEMPolicy(PreTrainedPolicy):
             tasks = [tasks] * batch_size
         return [task or self.config.default_task or "" for task in tasks]
 
-    def _states(self, batch: dict[str, Any]) -> Tensor:
-        """`[B, proprio_dim]`: the state, with `observation.environment_state` appended if configured."""
+    def _anchor_obs_index(self) -> int:
+        """Frame index corresponding to `delta == 0` in `phase_servo_obs_deltas`, or `-1`."""
+        return self.config.phase_servo_obs_deltas.index(0) if self.config.phase_servo else -1
+
+    def _state_sequence(self, batch: dict[str, Any]) -> Tensor:
+        """`[B, T_obs, proprio_dim]`: state sequence with `observation.environment_state` appended."""
         states = batch[OBS_STATE]
-        states = states[:, -1] if states.ndim == 3 else states  # (batch, n_obs_steps=1, state_dim)
+        if states.ndim == 2:
+            states = states[:, None, :]
         if not self.config.env_state_as_proprio:
             return states
         env = batch[OBS_ENV_STATE]
-        env = env[:, -1] if env.ndim == 3 else env.reshape(states.shape[0], -1)
+        t_obs = states.shape[1]
+        env_feat = self.config.env_state_feature
+        env_dim = env_feat.shape[0] if env_feat is not None else 1
+        if env.ndim == 1:
+            env = env[:, None, None].expand(-1, t_obs, -1)
+        elif env.ndim == 2:
+            if t_obs > 1 and env_dim == 1 and env.shape[1] == t_obs:
+                env = env[:, :, None]
+            else:
+                env = env[:, None, :].expand(-1, t_obs, -1)
+        elif env.ndim == 3 and env.shape[1] == 1 and t_obs > 1:
+            env = env.expand(-1, t_obs, -1)
         return torch.cat([states, env.to(states)], dim=-1)
 
-    def _endpoint_losses(self, cond: dict[str, Tensor], target: Tensor) -> tuple[Tensor, dict[str, float]]:
-        """Auxiliary losses on the one-step sample from fresh noise (`r = 0`, `t = 1`), as at inference.
+    def _states(self, batch: dict[str, Any], frame_idx: int | None = None) -> Tensor:
+        """`[B, proprio_dim]`: anchor state, with `observation.environment_state` appended if configured."""
+        seq = self._state_sequence(batch)
+        if frame_idx is not None:
+            return seq[:, frame_idx]
+        idx = self._anchor_obs_index() if seq.shape[1] > 1 else -1
+        return seq[:, idx]
 
-        `action_mse_weight` pulls the sample to the demonstrated chunk; the alignment weights pull the clock
-        and the curve to SECD's demonstration targets (`curve_clock.demo_clock`, `demo_curve`).
-        """
-        config, head = self.config, self.model.head
+    def _obs_is_pad(self, batch: dict[str, Any]) -> Tensor | None:
+        """Boolean padding mask `[B, T_obs]` for multi-frame observation sequences, if present."""
+        pad = batch.get(f"{OBS_STATE}_is_pad")
+        if pad is None:
+            return None
+        pad = pad.to(device=self.model.device, dtype=torch.bool)
+        return pad[:, None] if pad.ndim == 1 else pad
+
+    def _prepare_cond(
+        self,
+        batch: dict[str, Any],
+        states: Tensor,
+        vis_tokens: Tensor,
+        *,
+        actions: Tensor | None = None,
+        is_pad: Tensor | None = None,
+        apply_training_masks: bool = False,
+        use_recorded_history: bool = False,
+    ) -> dict[str, Any]:
+        """Build conditioning dict and precompute `_ctx`, `_g`, and observation-only `_clock`."""
+        cond: dict[str, Any] = self._cond(batch, states, vis_tokens)
+        past_frames = self.config.history_frames
+        if self.config.history_buckets:
+            if use_recorded_history:
+                cond.update(self._recorded_history(states.shape[0]))
+            elif actions is not None and past_frames:
+                pad_for_hist = (
+                    is_pad
+                    if is_pad is not None
+                    else torch.zeros(actions.shape[:2], dtype=torch.bool, device=actions.device)
+                )
+                cond.update(
+                    self._history_buckets(actions[:, :past_frames].float(), pad_for_hist[:, :past_frames])
+                )
+        if apply_training_masks:
+            self._training_masks(cond, states.shape[0], vis_tokens.shape[1])
+        elif self.config.hidden_camera_keys:
+            batch_size = states.shape[0]
+            every = torch.ones(batch_size, dtype=torch.bool, device=self.model.device)
+            hidden = dict.fromkeys(self.config.hidden_camera_keys, every)
+            cond["vis_mask"] = self._vis_mask(hidden, batch_size, vis_tokens.shape[1])
+        head = self.model.head
+        cond["_ctx"] = head.build_ctx(cond)
+        if isinstance(head, GlobalCondMeanFlowHead):
+            cond["_g"] = head.global_cond(cond)
+        if isinstance(head, CurveClockVelocityHead) or (
+            isinstance(head, CurveClockHead)
+            and self.config.action_param == "curve"
+            and self.config.clock == "obs"
+        ):
+            cond["_clock"] = head.predict_clock(cond)
+        return cond
+
+    def _decode_endpoint(
+        self,
+        cond: dict[str, Any],
+        target: Tensor,
+        requires_grad: bool,
+    ) -> dict[str, Tensor]:
+        """One-step sample from fresh noise (`r = 0`, `t = 1`), matching inference."""
+        head = self.model.head
         batch = target.shape[0]
         noise = torch.randn_like(target)
         zero, one = torch.zeros(batch, device=target.device), torch.ones(batch, device=target.device)
-        if isinstance(head, CurveClockHead):
-            out = head.decode(noise, zero, one, cond)
-        else:
-            out = {"x": noise - head(noise, zero, one, cond)}
+        with contextlib.nullcontext() if requires_grad else torch.no_grad():
+            if isinstance(head, CurveClockHead):
+                return head.decode(noise, zero, one, cond)
+            return {"x": noise - head(noise, zero, one, cond)}
+
+    def _endpoint_losses_from_out(
+        self,
+        target: Tensor,
+        out: dict[str, Tensor],
+        chunk_is_pad: Tensor | None = None,
+    ) -> tuple[Tensor, dict[str, float]]:
+        """Compute auxiliary endpoint losses and logs from a decoded one-step output dict."""
+        config, head = self.config, self.model.head
+        batch = target.shape[0]
         loss = target.new_zeros(())
         logs: dict[str, float] = {}
         if config.action_mse_weight > 0:
@@ -236,22 +435,84 @@ class DEMPolicy(PreTrainedPolicy):
             loss = loss + config.action_mse_weight * mse
             logs["action_mse"] = mse.item()
         if "clock" in out:
-            target_clock = demo_clock(target.float()).to(target)
+            assert isinstance(head, CurveClockHead)
+            valid_chunks = (
+                ~chunk_is_pad.to(target.device).any(dim=1)
+                if chunk_is_pad is not None
+                else torch.ones(batch, dtype=torch.bool, device=target.device)
+            )
+            has_valid = bool(valid_chunks.any().item())
+            target_clock = demo_clock(target.float(), dim_weights=self._clock_dim_weights).to(target)
+            alpha = out["clock"][:, -1:]
+            norm_clock = out["clock"] / alpha.clamp_min(1e-6)
             with torch.no_grad():
-                head.demo_clock_mean.lerp_(target_clock.mean(dim=0), 0.01)
-                steps = out["clock"].diff(dim=-1)
-                logs["clock_kl"] = (steps * (steps * (steps.shape[-1])).log()).sum(-1).mean().item()
+                if self.training and has_valid:
+                    head.demo_clock_mean.lerp_(target_clock[valid_chunks].mean(dim=0), 0.01)
+                steps = norm_clock.diff(dim=-1)
+                logs["clock_kl"] = (
+                    (steps * (steps * steps.shape[-1]).clamp_min(1e-12).log()).sum(-1).mean().item()
+                )
+                if config.clock_horizon_min < 1.0:
+                    logs["clock_alpha"] = alpha.mean().item()
             if config.clock_align_weight > 0:
-                align = (out["clock"][:, 1:-1] - target_clock[:, 1:-1]).pow(2).mean()
+                if has_valid:
+                    align = (norm_clock[valid_chunks, 1:-1] - target_clock[valid_chunks, 1:-1]).pow(2).mean()
+                else:
+                    align = target.new_zeros(())
                 loss = loss + config.clock_align_weight * align
                 logs["clock_align"] = align.item()
             if config.curve_align_weight > 0:
-                uniform = torch.linspace(0.0, 1.0, target.shape[1], device=target.device)
-                curve = cubic_basis(uniform, head.fit.shape[0]).to(target) @ out["ctrl"]
-                align = (curve - demo_curve(target, target_clock)).pow(2).mean()
+                if has_valid:
+                    if config.clock_horizon_min < 1.0:
+                        s_active = (
+                            torch.linspace(
+                                0.0, 1.0, target.shape[1], device=target.device, dtype=target.dtype
+                            )
+                            * alpha[valid_chunks]
+                        )
+                        curve = (
+                            cubic_basis(s_active, head.fit.shape[0]).to(target) @ out["ctrl"][valid_chunks]
+                        )
+                    else:
+                        curve = head.uniform_basis.to(target) @ out["ctrl"][valid_chunks]
+                    target_curved = (
+                        target[valid_chunks][..., head.curve_dims]
+                        if head.exclude_dims
+                        else target[valid_chunks]
+                    )
+                    curve_clock = (
+                        target_clock[valid_chunks]
+                        if config.clock in ("conditioned", "obs")
+                        else norm_clock[valid_chunks].detach()
+                    )
+                    align = (curve - demo_curve(target_curved, curve_clock)).pow(2).mean()
+                else:
+                    align = target.new_zeros(())
                 loss = loss + config.curve_align_weight * align
                 logs["curve_align"] = align.item()
         return loss, logs
+
+    def _endpoint_losses(
+        self,
+        cond: dict[str, Any],
+        target: Tensor,
+        chunk_is_pad: Tensor | None = None,
+    ) -> tuple[Tensor, dict[str, float]]:
+        """Auxiliary losses on the one-step sample from fresh noise (`r = 0`, `t = 1`), as at inference.
+
+        `action_mse_weight` pulls the sample to the demonstrated chunk; the alignment weights pull the clock
+        and the curve to SECD's demonstration targets (`curve_clock.demo_clock`, `demo_curve`). Padded chunks
+        (repeating the final action past episode end) are excluded from `demo_clock_mean`, `clock_align` and
+        `curve_align` so padding does not skew the progress targets. For observation-independent clocks
+        (`global` / `uniform`), `curve_align` resamples the demonstration at the model's clock so it does not
+        contradict decoding.
+        """
+        config = self.config
+        has_loss = (
+            config.action_mse_weight > 0 or config.clock_align_weight > 0 or config.curve_align_weight > 0
+        )
+        out = self._decode_endpoint(cond, target, requires_grad=has_loss)
+        return self._endpoint_losses_from_out(target, out, chunk_is_pad)
 
     @contextlib.contextmanager
     def _vision_autocast(self) -> Iterator[None]:
@@ -263,16 +524,28 @@ class DEMPolicy(PreTrainedPolicy):
         ):
             yield
 
-    def _vision_tokens(self, batch: dict[str, Any]) -> Tensor:
-        """Camera frames (batch, 3, H, W) in [0, 1], in `ordered_camera_keys` order, to vision tokens."""
+    def _raw_camera_frames(self, batch: dict[str, Any]) -> Tensor:
+        """Camera frames `[B, T_obs, K_cam, 3, H, W]` in `[0, 1]` on `self.model.device`."""
         keys = self.config.ordered_camera_keys
         missing = [key for key in keys if key not in batch]
         if missing:
             raise ValueError(f"Batch is missing camera(s) {missing}; DEM expects {keys}.")
-        frames = torch.stack([batch[key] for key in keys], dim=1)
-        images = preprocess_images(
-            frames.clamp(0.0, 1.0), size=self.config.image_size, device=self.model.device
-        )
+        first = batch[keys[0]]
+        if first.ndim == 5:
+            frames = torch.stack([batch[key] for key in keys], dim=2)
+        else:
+            frames = torch.stack([batch[key] for key in keys], dim=1)[:, None]
+        return frames.clamp(0.0, 1.0).to(device=self.model.device, dtype=torch.float32)
+
+    def _vision_tokens(self, batch: dict[str, Any], frame_idx: int | None = None) -> Tensor:
+        """Camera frames (batch, 3, H, W) in [0, 1], in `ordered_camera_keys` order, to vision tokens."""
+        frames_seq = self._raw_camera_frames(batch)
+        if frame_idx is not None:
+            frames = frames_seq[:, frame_idx]
+        else:
+            idx = self._anchor_obs_index() if frames_seq.shape[1] > 1 else -1
+            frames = frames_seq[:, idx]
+        images = preprocess_images(frames, size=self.config.image_size, device=self.model.device)
         with self._vision_autocast():
             return self.model.encode_vision(images)
 
@@ -283,14 +556,7 @@ class DEMPolicy(PreTrainedPolicy):
         states = self._states(batch)
         vis_tokens = self._vision_tokens(batch)
         with torch.autocast(self.model.device.type, enabled=False):
-            cond = self._cond(batch, states, vis_tokens)
-            if self.config.history_buckets:
-                cond.update(self._recorded_history(states.shape[0]))
-            if self.config.hidden_camera_keys:
-                batch_size = states.shape[0]
-                every = torch.ones(batch_size, dtype=torch.bool, device=self.model.device)
-                hidden = dict.fromkeys(self.config.hidden_camera_keys, every)
-                cond["vis_mask"] = self._vis_mask(hidden, batch_size, vis_tokens.shape[1])
+            cond = self._prepare_cond(batch, states, vis_tokens, use_recorded_history=True)
             model = self.model
             z = model.objective.sample(
                 model.head,
@@ -304,13 +570,59 @@ class DEMPolicy(PreTrainedPolicy):
 
     @torch.no_grad()
     def select_action(self, batch: dict[str, Any], **kwargs: Any) -> Tensor:
-        """Next normalized action of shape (batch, action_dim), predicting a new chunk when the queue is empty.
+        """Next normalized action of shape (batch, action_dim), predicting a new chunk when needed.
 
-        With `temporal_ensemble_coeff`, a chunk is predicted on every call and the action is the ensemble
-        of every chunk's prediction for this step. With `history_buckets`, the returned action is also
-        remembered as history for later chunks.
+        With `phase_servo`, `PhaseLockRuntime` coordinates slow MeanFlow curve generation with control-rate
+        visual/proprio phase tracking. Otherwise, chunks are queued `n_action_steps` at a time (or fused
+        with `temporal_ensemble_coeff`). With `history_buckets`, returned actions are remembered as history.
         """
         self.eval()
+        if self._phase_runtime is not None:
+            frames_seq = self._raw_camera_frames(batch)
+            cur_images = frames_seq[:, -1]
+            cur_proprio = self._states(batch).to(device=self.model.device, dtype=self.model.compute_dtype)
+
+            def slow_plan_fn() -> SlowPlanTuple:
+                vis_tokens = self._vision_tokens(batch)
+                with torch.autocast(self.model.device.type, enabled=False):
+                    cond = self._prepare_cond(batch, cur_proprio, vis_tokens, use_recorded_history=True)
+                    model = self.model
+                    head = model.head
+                    assert isinstance(head, CurveClockVelocityHead)
+                    batch_size = cur_proprio.shape[0]
+                    z0 = self._initial_noise(batch_size)
+                    if z0 is None:
+                        z0 = torch.randn(
+                            batch_size,
+                            model.config.chunk,
+                            model.config.action_dim,
+                            device=model.device,
+                            dtype=model.compute_dtype,
+                        )
+                    zero = torch.zeros(batch_size, device=model.device, dtype=model.compute_dtype)
+                    one = torch.ones(batch_size, device=model.device, dtype=model.compute_dtype)
+                    out = head.decode(z0.to(model.compute_dtype), zero, one, cond)
+                    assert self.phase_servo is not None
+                    anchor_latent = self.phase_servo.encode_anchor(cond["_ctx"][0], cond["_g"])
+                    return (
+                        out["ctrl"],
+                        out.get("direct_knots"),
+                        out["clock"],
+                        out["clock"][:, -1],
+                        anchor_latent,
+                    )
+
+            norm_action = self._phase_runtime.step(
+                cur_images,
+                cur_proprio,
+                slow_plan_fn,
+                latency_steps=self.config.phase_servo_latency_steps,
+            )
+            action = self.model.action_norm.unnormalize(norm_action.float())
+            if self.config.history_buckets:
+                self._past_actions.append(action)
+            return action
+
         if self._ensembler is not None:
             action = self._ensembler.update(self.predict_action_chunk(batch))
         else:
@@ -337,26 +649,100 @@ class DEMPolicy(PreTrainedPolicy):
                 f"Expected `{ACTION}` chunks of shape (batch, {expected[0]}, {expected[1]}), got "
                 f"{tuple(actions.shape)}; the dataset must be loaded with the policy's `action_delta_indices`."
             )
-        states = self._states(batch)
-        vis_tokens = self._vision_tokens(batch)
-        with torch.autocast(self.model.device.type, enabled=False):
-            model = self.model
-            cond = self._cond(batch, states, vis_tokens)
-            if past_frames:
-                is_pad = batch.get(f"{ACTION}_is_pad")
-                if is_pad is None:
-                    is_pad = torch.zeros(actions.shape[:2], dtype=torch.bool, device=actions.device)
-                cond.update(self._history_buckets(actions[:, :past_frames].float(), is_pad[:, :past_frames]))
-            if self.training:
-                self._training_masks(cond, states.shape[0], vis_tokens.shape[1])
-            target = model.action_norm.normalize(actions[:, past_frames:].to(model.device).float())
-            loss, aux = model.objective.loss(model.head, target.to(model.compute_dtype), cond)
-            logs: dict[str, float] = {}
-            if self.config.action_param == "curve" or self.config.action_mse_weight > 0:
-                extra, logs = self._endpoint_losses(cond, target.to(model.compute_dtype))
-                loss = loss + extra
-        return loss, {
-            "meanflow_mse": aux["raw_mse"],
-            **({"dispersive": aux["disp"]} if "disp" in aux else {}),
-            **logs,
-        }
+        anchor_idx = self._anchor_obs_index()
+        is_pad = batch.get(f"{ACTION}_is_pad")
+        model = self.model
+        target = model.action_norm.normalize(actions[:, past_frames:].to(model.device).float())
+        target_chunk = target.to(model.compute_dtype)
+
+        if self.phase_servo is not None:
+            frames_seq = self._raw_camera_frames(batch).to(dtype=model.compute_dtype)
+            state_seq = self._state_sequence(batch).to(device=model.device, dtype=model.compute_dtype)
+            expected_t = len(self.config.phase_servo_obs_deltas)
+            if frames_seq.shape[1] != expected_t or state_seq.shape[1] != expected_t:
+                raise ValueError(
+                    f"Expected {expected_t} observation frames matching phase_servo_obs_deltas="
+                    f"{self.config.phase_servo_obs_deltas}, got images={frames_seq.shape[1]}, "
+                    f"state={state_seq.shape[1]}; load the dataset with `observation_delta_indices`."
+                )
+
+        if self.config.freeze_slow_planner:
+            with torch.no_grad():
+                states = self._states(batch, frame_idx=anchor_idx)
+                vis_tokens = self._vision_tokens(batch, frame_idx=anchor_idx)
+                with torch.autocast(model.device.type, enabled=False):
+                    cond = self._prepare_cond(
+                        batch,
+                        states,
+                        vis_tokens,
+                        actions=actions,
+                        is_pad=is_pad,
+                        apply_training_masks=False,
+                    )
+                    out = self._decode_endpoint(cond, target_chunk, requires_grad=False)
+            loss = target.new_zeros(())
+            logs: dict[str, float] = {"meanflow_mse": 0.0}
+        else:
+            states = self._states(batch, frame_idx=anchor_idx if self.phase_servo is not None else None)
+            vis_tokens = self._vision_tokens(
+                batch, frame_idx=anchor_idx if self.phase_servo is not None else None
+            )
+            with torch.autocast(model.device.type, enabled=False):
+                cond = self._prepare_cond(
+                    batch,
+                    states,
+                    vis_tokens,
+                    actions=actions,
+                    is_pad=is_pad,
+                    apply_training_masks=self.training,
+                )
+                loss, aux = model.objective.loss(model.head, target_chunk, cond)
+                logs = {"meanflow_mse": aux["raw_mse"]}
+                if "disp" in aux:
+                    logs["dispersive"] = aux["disp"]
+                need_endpoint = (
+                    self.config.action_param in ("curve", "curve_vel")
+                    or self.config.action_mse_weight > 0
+                    or self.phase_servo is not None
+                )
+                if need_endpoint:
+                    has_aux_loss = (
+                        self.config.action_mse_weight > 0
+                        or self.config.clock_align_weight > 0
+                        or self.config.curve_align_weight > 0
+                    )
+                    out = self._decode_endpoint(cond, target_chunk, requires_grad=has_aux_loss)
+                    if (
+                        self.config.action_param in ("curve", "curve_vel")
+                        or self.config.action_mse_weight > 0
+                    ):
+                        chunk_is_pad = is_pad[:, past_frames:] if is_pad is not None else None
+                        extra, extra_logs = self._endpoint_losses_from_out(target_chunk, out, chunk_is_pad)
+                        loss = loss + extra
+                        logs.update(extra_logs)
+
+        if self.phase_servo is not None:
+            head = model.head
+            assert isinstance(head, CurveClockVelocityHead)
+            with torch.autocast(model.device.type, enabled=False):
+                anchor_latent = self.phase_servo.encode_anchor(cond["_ctx"][0].detach(), cond["_g"].detach())
+                chunk_is_pad = is_pad[:, past_frames:] if is_pad is not None else None
+                servo_loss, servo_logs = self.phase_servo.compute_training_loss(
+                    obs_deltas=self.config.phase_servo_obs_deltas,
+                    images_seq=frames_seq,
+                    proprio_seq=state_seq,
+                    obs_is_pad=self._obs_is_pad(batch),
+                    target_actions=target_chunk,
+                    action_is_pad=chunk_is_pad,
+                    ctrl_pred=out["ctrl"],
+                    direct_pred=out.get("direct_knots"),
+                    phi_nom_pred=out["clock"],
+                    anchor_latent=anchor_latent,
+                    fit_matrix=head.fit,
+                    use_gt_mix=not self.config.freeze_slow_planner,
+                    delta_l1_weight=self.config.phase_servo_delta_l1_weight,
+                )
+                loss = loss + self.config.phase_servo_loss_weight * servo_loss
+                logs.update(servo_logs)
+
+        return loss, logs

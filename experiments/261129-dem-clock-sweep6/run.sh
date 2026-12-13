@@ -20,10 +20,21 @@ case $ARM in
   e2) FLAGS=(--policy.action_param=action --policy.action_mse_weight=1.0) ;;
   e3) FLAGS=(--policy.action_param=curve --policy.action_mse_weight=1.0) ;;
   e4a) FLAGS=(--policy.action_param=curve --policy.clock=conditioned --policy.action_mse_weight=1.0) ;;
+  e4ga) FLAGS=(--policy.action_param=curve --policy.clock=global --policy.action_mse_weight=1.0) ;;
   e4b) FLAGS=(--policy.action_param=curve --policy.clock=conditioned --policy.action_mse_weight=1.0
     --policy.clock_align_weight=1.0 --policy.curve_align_weight=1.0) ;;
   e4g) FLAGS=(--policy.action_param=curve --policy.clock=global --policy.action_mse_weight=1.0
     --policy.clock_align_weight=1.0 --policy.curve_align_weight=1.0) ;;
+  v2_u) FLAGS=(--policy.action_param=curve_vel --policy.clock=uniform --policy.curve_exclude_dims='[7]') ;;
+  v2_obs) FLAGS=(--policy.action_param=curve_vel --policy.clock=obs --policy.curve_exclude_dims='[7]') ;;
+  v2_obs_mse) FLAGS=(--policy.action_param=curve_vel --policy.clock=obs --policy.curve_exclude_dims='[7]'
+    --policy.action_mse_weight=1.0) ;;
+  v2_unclamped) FLAGS=(--policy.action_param=curve_vel --policy.clock=obs --policy.curve_exclude_dims='[7]'
+    --policy.clock_horizon_min=0.25) ;;
+  v2_unclamped_mse) FLAGS=(--policy.action_param=curve_vel --policy.clock=obs --policy.curve_exclude_dims='[7]'
+    --policy.clock_horizon_min=0.25 --policy.action_mse_weight=1.0) ;;
+  v2_global) FLAGS=(--policy.action_param=curve_vel --policy.clock=global --policy.curve_exclude_dims='[7]'
+    --policy.clock_horizon_min=0.25) ;;
   *) echo "unknown arm $ARM" && exit 2 ;;
 esac
 RUN=${ARM}_s$SEED

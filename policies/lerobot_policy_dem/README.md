@@ -72,19 +72,6 @@ Both are off by default and need `global_conditioning` (the default).
 
 **View masking** (M3 whole-view dropout): `--policy.camera_dropout_keys='["observation.images.front","observation.images.top"]' --policy.camera_dropout_prob=0.3` hides each listed camera's tokens from the head's cross-attention in that fraction of training samples, so the policy does not depend on a view that the arm can occlude. Inference sees every view unless `hidden_camera_keys` lists some: those views are hidden on every inference call, for a camera that has moved since recording. Set it at rollout (`rollout.py --hide-cameras front`, or `--policy.hidden_camera_keys='["observation.images.front"]'`) on a checkpoint trained with that view in `camera_dropout_keys`; the camera stays connected.
 
-## Action parameterization (research)
-
-Off by default (`--policy.action_param=velocity` is the paper). These options test whether SECD's curve + monotone clock (arXiv 2609.23305) helps a small one-step policy; they need `global_conditioning`. The code is `curve_clock.py` and `head_dem.CurveClockHead`.
-
-| Option                                                          | What it does                                                                                                                                                                                                                                                                    |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `action_param=action`                                           | The head outputs the clean chunk `x` and returns the velocity `u = (z - x) / max(t, clock_t_floor)` (pixel MeanFlow's x-prediction, as SOAR does for actions). `dem`'s objective trains it unchanged, and the one-step sample is exactly `x`                                    |
-| `action_param=curve`, `curve_ctrl_points`                       | The `H` outputs are a cubic curve over progress sampled at uniform progress; a fixed least-squares map turns them into `curve_ctrl_points` control points, read at the clock                                                                                                    |
-| `clock=uniform\|global\|conditioned`, `clock_knots`             | No clock; one learned clock for every observation; or a clock predicted from the action tokens. `clock_knots` logits are interpolated to `H - 1` positive increments (`chunk_size - 1` is SECD's free clock, which made chunks jerkier than the demonstrations in a CPU test)   |
-| `action_mse_weight`, `clock_align_weight`, `curve_align_weight` | Losses on a one-step sample from fresh noise (`r = 0, t = 1`): MSE to the demonstrated chunk, and SECD's clock and curve alignment to the normalized arc-length targets. Logged as `action_mse`, `clock_align`, `curve_align`; a curve also logs `clock_kl` (0 = uniform clock) |
-| `clock_override=uniform\|demo_mean`                             | Inference only: replace the learned clock by the uniform one, or by the running mean of the demonstration clocks (saved in the checkpoint), to test whether the prediction depends on the observation                                                                           |
-| `env_state_as_proprio`                                          | Appends `observation.environment_state` (for SWEEP-Bench, the encoded conveyor speed) to the state the head reads                                                                                                                                                               |
-
 ## Processing
 
 | Step   | What it does                                                                                                                                                                                                  |
@@ -106,6 +93,21 @@ Each chunk is a one-step sample from fresh noise, and nothing ties it to the chu
 - `--policy.temporal_ensemble_coeff=0.01 --policy.n_action_steps=1` (`--temporal-ensemble 0.01`) predicts a chunk every step and executes the exponentially weighted mean of every chunk's prediction for that step (LeRobot's `ACTTemporalEnsembler`). The policy then runs every control step, so its inference time must fit one step (22 ms for three cameras on an RTX 5050). The RTC engine calls `predict_action_chunk` and skips the ensemble.
 
 `rollout.py --interpolation-multiplier N` also sends interpolated servo targets between actions.
+
+## Curve + Clock (Clock-DEM v2)
+
+Research head parameterizations for decoupling spatial trajectory geometry from execution timing (`curve_clock.py`, `head_dem.py`), motivated by SECD (arXiv 2609.23305) and our SWEEP-Bench ablations ([`plans/reports/clock-dem-v2-analysis-and-proof.md`](../../plans/reports/clock-dem-v2-analysis-and-proof.md)):
+
+- **`--policy.action_param=curve_vel`** (Clock-DEM v2, recommended over x-prediction `curve`): uses the singularity-free hybrid MeanFlow velocity $u(z, r, t) = t(z - x) + (1 - t^2) v_{\text{aux}}$ instead of $u = (z - x) / t$, eliminating `1 / t` and `1 / t²` JVP spikes at small `t` while keeping exact cubic B-spline + clock decoding at one-step inference ($t = 1$).
+- **`--policy.clock=obs`**: dedicated observation-only clock module (`clock_knots` learned queries cross-attending into `ctx` + joint-knot MLP conditioned on `g`), independent of noise `z` and `(r, t)`.
+- **`--policy.curve_exclude_dims='[-1]'`** (or `'[7]'` on 8-DOF Franka): predicts discrete/binary gripper channels directly without spline smoothing and automatically zeroes them in `demo_clock`.
+- **`--policy.clock_horizon_min=0.25`**: unclamps the clock's final progress $\phi[H-1] = \alpha \in (\alpha_{\min}, 1)$ so the clock can modulate how much of a spatial curve a chunk traverses across speeds.
+
+Example (Franka 8-DOF with gripper on dim 7):
+
+```bash
+--policy.action_param=curve_vel --policy.clock=obs --policy.curve_exclude_dims='[7]' --policy.clock_horizon_min=0.25
+```
 
 ## Tests
 
