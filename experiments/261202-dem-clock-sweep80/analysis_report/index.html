@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Phân Tích Thí Nghiệm SWEEP-80: Clock-DEM v2 &amp; PhaseLock-DEM v3.1</title>
+<style>
+  :root {
+    --bg: #f8fafc; --card: #ffffff; --ink: #0f172a; --muted: #475569;
+    --line: #e2e8f0; --blue: #2563eb; --green: #059669; --amber: #d97706; --red: #dc2626;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.55; }
+  .layout { display: grid; grid-template-columns: 250px 1fr; min-height: 100vh; }
+  aside { position: sticky; top: 0; height: 100vh; overflow-y: auto; background: #0f172a; color: #e2e8f0; padding: 20px 16px; }
+  aside h1 { font-size: 15px; margin: 0 0 6px; color: #ffffff; line-height: 1.35; }
+  aside .sub { font-size: 12px; color: #94a3b8; margin-bottom: 18px; }
+  aside a { display: block; color: #cbd5e1; text-decoration: none; padding: 7px 10px; border-radius: 6px; font-size: 13px; margin-bottom: 3px; }
+  aside a:hover { background: #1e293b; color: #ffffff; }
+  main { padding: 26px 34px; max-width: 1440px; }
+  header.hero { background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%); color: white; padding: 24px 28px; border-radius: 12px; margin-bottom: 22px; }
+  header.hero h2 { margin: 0 0 6px; font-size: 22px; }
+  header.hero p { margin: 0; color: #cbd5e1; font-size: 14px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(180px, 1fr)); gap: 14px; margin-bottom: 24px; }
+  .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; border-top: 4px solid var(--blue); }
+  .kpi.green { border-top-color: var(--green); }
+  .kpi.amber { border-top-color: var(--amber); }
+  .kpi.dark { border-top-color: #0f172a; }
+  .kpi .k-lbl { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; }
+  .kpi .k-val { font-size: 26px; font-weight: 800; margin: 4px 0; }
+  .kpi .k-note { font-size: 12px; color: var(--muted); }
+  section { margin-bottom: 32px; }
+  h2.sec-title { font-size: 18px; border-bottom: 2px solid var(--line); padding-bottom: 8px; margin: 0 0 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .plot-img { width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--line); display: block; }
+  .takeaway { margin-top: 10px; padding: 10px 12px; background: #f1f5f9; border-left: 4px solid var(--blue); border-radius: 4px; font-size: 13.5px; }
+  .takeaway.green { border-left-color: var(--green); background: #ecfdf5; }
+  .takeaway.amber { border-left-color: var(--amber); background: #fffbeb; }
+  .callout { padding: 12px 16px; border-radius: 8px; border: 1px solid var(--line); margin-bottom: 14px; font-size: 13.5px; }
+  .callout.info { background: #eff6ff; border-color: #bfdbfe; }
+  .callout.warn { background: #fffbeb; border-color: #fde68a; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; background: var(--card); }
+  th, td { padding: 7px 9px; border-bottom: 1px solid var(--line); text-align: left; }
+  th { background: #f1f5f9; font-weight: 700; position: sticky; top: 0; cursor: pointer; user-select: none; }
+  tr:hover td { background: #f8fafc; }
+  .tbl-wrap { max-height: 520px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .controls { display: flex; gap: 10px; margin-bottom: 10px; align-items: center; flex-wrap: wrap; }
+  input[type=search], select { padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; }
+  .case-card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  .case-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+  .case-head h3 { margin: 0; font-size: 16px; }
+  .case-head small { font-weight: 400; color: var(--muted); font-size: 13px; }
+  .case-sub { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+  .pill { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+  .pill.ok { background: #dcfce7; color: #166534; }
+  .pill.warn { background: #fef3c7; color: #92400e; }
+  .pill.bad { background: #fee2e2; color: #991b1b; }
+  .case-grid { display: grid; grid-template-columns: 440px 1fr; gap: 16px; align-items: start; }
+  .case-media video { width: 100%; border-radius: 6px; border: 1px solid var(--line); background: #0f172a; }
+  .case-media img.strip { width: 100%; margin-top: 6px; border-radius: 4px; border: 1px solid var(--line); }
+  .vhead { margin-bottom: 6px; }
+  .vbadge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 4px; background: #e2e8f0; color: #334155; display: inline-block; }
+  .vbadge.expert { background: #dbeafe; color: #1e40af; }
+  .vbadge.speed { background: #fef3c7; color: #92400e; }
+  .vbadge.live { background: #dcfce7; color: #166534; }
+  .vtabs { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+  .vtab { border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 6px; cursor: pointer; }
+  .vtab.active { background: #0f172a; color: #ffffff; border-color: #0f172a; }
+  .filter-bar { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 10px; }
+  .fbtn { border: 1px solid #cbd5e1; background: #ffffff; color: #334155; font-size: 12.5px; font-weight: 600; padding: 5px 11px; border-radius: 999px; cursor: pointer; }
+  .fbtn:hover { background: #f1f5f9; }
+  .fbtn.active { background: var(--blue); color: #ffffff; border-color: var(--blue); }
+  .vid-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 16px; }
+  .vid-card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .vid-card video { width: 100%; border-radius: 6px; border: 1px solid var(--line); background: #0f172a; display: block; }
+  .vid-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .vid-top h4 { margin: 0; font-size: 14.5px; }
+  .vid-meta { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; font-size: 11.5px; }
+  .tag-spd { background: #e2e8f0; color: #1e293b; padding: 1px 6px; border-radius: 4px; font-weight: 600; }
+  .tag-s20 { background: #dcfce7; color: #166534; padding: 1px 6px; border-radius: 4px; font-weight: 700; }
+  .vid-prompt { margin: 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vid-scores { display: flex; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+  .sc-chip { background: #f1f5f9; padding: 2px 6px; border-radius: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .vid-stress { font-size: 11.5px; background: #ecfdf5; border-left: 3px solid var(--green); padding: 4px 7px; border-radius: 4px; color: #065f46; }
+  .vid-foot { display: flex; justify-content: space-between; align-items: center; margin-top: auto; padding-top: 4px; }
+  .play-btn { border: 1px solid #cbd5e1; background: #f8fafc; color: #0f172a; font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 5px; cursor: pointer; }
+  .play-btn:hover { background: #e0f2fe; border-color: #38bdf8; }
+  .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.72); z-index: 1000; align-items: center; justify-content: center; padding: 18px; }
+  .modal-backdrop.open { display: flex; }
+  .modal-box { background: #ffffff; border-radius: 12px; max-width: 720px; width: 100%; padding: 18px; box-shadow: 0 20px 50px rgba(0,0,0,0.35); }
+  .modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 10px; }
+  .modal-head h3 { margin: 0; font-size: 18px; }
+  .modal-close { border: none; background: #f1f5f9; color: #0f172a; font-size: 20px; line-height: 1; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; }
+  .modal-close:hover { background: #e2e8f0; }
+  .modal-box video { width: 100%; border-radius: 8px; background: #0f172a; margin-bottom: 10px; }
+  .stat-row { font-size: 13px; margin-bottom: 8px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .explain-box { background: #f8fafc; padding: 10px 12px; border-radius: 6px; font-size: 13.5px; margin-bottom: 8px; border-left: 3px solid #64748b; }
+  .fix-box { background: #ecfdf5; padding: 8px 12px; border-radius: 6px; font-size: 13px; border-left: 3px solid var(--green); }
+  code { background: #f1f5f9; padding: 1px 5px; border-radius: 4px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .roadmap li { margin-bottom: 8px; }
+  @media (max-width: 1020px) { .layout { grid-template-columns: 1fr; } aside { position: static; height: auto; } .kpi-grid, .grid-2, .case-grid, .vid-grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <h1>SWEEP-80 Debug Atlas</h1>
+    <div class="sub">Clock-DEM v2 &amp; PhaseLock v3.1<br/>104,000 Episodes Thực Tế</div>
+    <a href="#overview">1. Tổng Quan &amp; KPI</a>
+    <a href="#g13">2. Full 80 Task (g13, L=0)</a>
+    <a href="#stress">3. Stress Test (Latency &amp; Accel)</a>
+    <a href="#telemetry">4. Telemetry PhaseLockRuntime</a>
+    <a href="#cases">5. Debug 12 Task Tiêu Biểu (Live Rollout + Dual-View + Slow/Fast)</a>
+    <a href="#gallery">6. Thư Viện Video 80 Task (Exterior + Wrist)</a>
+    <a href="#table-g13">7. Bảng Tương Tác 80 Task</a>
+    <a href="#table-stress">8. Bảng Tương Tác Stress 20 Task</a>
+    <a href="#roadmap">9. Kết Luận &amp; Roadmap v3.2</a>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <h2>Báo Cáo Forensic &amp; Debug Toàn Diện: Clock-DEM v2 vs PhaseLock-DEM v3.1</h2>
+      <p>Phân tích trực tiếp từ log vật lý của 104,000 episodes trên SWEEP-Bench (4 mô hình full 80-task × 13 tốc độ = 83,200 ep + 13 arm Stress Test = 20,800 ep), đối chiếu predicate trong mã nguồn SWEEP-Bench và video minh họa H.264.</p>
+    </header>
+
+    <section id="overview">
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="k-lbl">Clock-DEM v2 (SWEEP-80 g13)</div>
+          <div class="k-val" style="color:var(--blue)">70.64%</div>
+          <div class="k-note">14,693 / 20,800 ep · <b>+8.82 pp</b> vs e0 (61.82%) · 1,040/1,040 cell</div>
+        </div>
+        <div class="kpi green">
+          <div class="k-lbl">PhaseLock v3.1 S2 (g13, L=0)</div>
+          <div class="k-val" style="color:var(--green)">68.47%</div>
+          <div class="k-note">14,242 / 20,800 ep · <b>+6.65 pp</b> vs e0 · v31_pl (E2E): 66.87%</div>
+        </div>
+        <div class="kpi green">
+          <div class="k-lbl">Kháng Trễ L=2 (100ms, sub20)</div>
+          <div class="k-val" style="color:var(--green)">58.44%</div>
+          <div class="k-note">vs v2 async <b>12.62%</b> (+45.8 pp) &amp; conc <b>4.88%</b> cùng slow budget</div>
+        </div>
+        <div class="kpi dark">
+          <div class="k-lbl">Vương Miện Accel + Trễ L=4</div>
+          <div class="k-val" style="color:#0f172a">27.94%</div>
+          <div class="k-note">Thắng mọi baseline kể cả LAAS (25.38%, ít hơn 2.2× slow call)</div>
+        </div>
+      </div>
+
+
+
+      <div class="callout info">
+        <b>Tóm tắt bản chất vấn đề vì sao kết quả cao/thấp giữa các thí nghiệm:</b>
+        (1) Ở <code>L=0</code> tốc độ hằng số, <b>Clock-DEM v2</b> gần như đạt giới hạn tối ưu của kiến trúc open-loop 1-frame; <b>PhaseLock v3.1</b> thua nhẹ <code>-2.17 pp</code> chủ yếu vì servo tạo rung pha <code>delta_s</code> trên các task có latch chống nhấc/xê dịch cực nhạy (<code>PinRelease -23.5 pp</code>, <code>SelectorSet -11.5 pp</code>), dù lại thắng trên các task khớp xoay động lực (<code>FlipLid +9.2 pp</code>, <code>ReadPresent +7.7 pp</code>).
+        (2) Khi đưa vào điều kiện thực tế có <b>độ trễ suy luận (100–200 ms)</b> và <b>biến thiên tốc độ (<code>--accel</code>)</b>, mô hình chunk mở <code>v2 async/concurrent</code> sụp xuống <code>2–12%</code>, trong khi <code>PhaseLock</code> thắng cả <code>LAAS</code> trên <b>giảm tốc + trễ 200ms</b> (tới <code>+72.5 pp</code> trên <code>ScoopBall</code>).
+        (3) Hai nút thắt dễ sửa nhất vừa được tìm ra là: <code>cap_replan</code> kích hoạt trễ trên <b>27% số tập ở L=4</b> (do không pre-dispatch sớm <code>L</code> bước) và ngưỡng <code>replan_err_threshold=0.35</code> bị câm (chỉ bật ở <code>0–4.3%</code> tập).
+      </div>
+    </section>
+
+    <section id="g13">
+      <h2 class="sec-title">2. Kết Quả Full 80-Task (g13, 13 tốc độ × 20 ep/cell = 20,800 ep/model)</h2>
+      <div class="grid-2">
+        <div class="card">
+          <img class="plot-img" src="plots/01_g13_speed_curves.png" alt="13-speed curves"/>
+          <div class="takeaway"><b>Độ ổn định theo tốc độ:</b> <code>v2</code> duy trì 68.5–72.3% suốt dải 0.10–0.40 m/s. Khoảng cách <code>v31_stage2 − v2</code> chỉ là <code>-1.2 pp</code> ở tốc độ chậm (0.10–0.175) và nới lên <code>-3.5 pp</code> ở dải nhanh (0.325–0.40) vì rung pha <code>delta_s</code> nhạy hơn khi vật trôi nhanh.</div>
+        </div>
+        <div class="card">
+          <img class="plot-img" src="plots/02_g13_failure_taxonomy.png" alt="Failure taxonomy"/>
+          <div class="takeaway"><b>Cấu trúc lỗi (Taxonomy):</b> Trên cả 4 mô hình, <b>~77% tổng số lỗi là <code>Early-Fail</code></b> (vật trôi khỏi băng tải hoặc chạm latch hỏng vĩnh viễn trước step ~170), chỉ ~23% là <code>Timeout</code> (tay kẹt không thả ở step 300). <code>WipeBoard</code> (92% early-fail) và <code>ScanAim</code> (88% early-fail) thất bại do không có phản hồi lực/lịch sử nhiều bước.</div>
+        </div>
+      </div>
+      <div class="card">
+        <img class="plot-img" src="plots/03_g13_top_task_deltas.png" alt="Top task deltas"/>
+        <div class="takeaway amber"><b>Vì sao Stage-2 đóng băng (68.47%) tốt hơn E2E Joint <code>v31_phaselock</code> (66.87%)?</b> Khi train E2E có <code>clock_align=0.5</code> + <code>curve_phase_direct=true</code>, <code>SelectorSet</code> rớt thảm <b>-54.2 pp</b> (`76.5% → 22.3%`) và <code>SideLabel</code> giảm -19.6 pp do đồng hồ bị kéo giãn làm mờ vị trí dừng chính xác. Đóng băng slow planner từ `v2` giữ an toàn hình học B-spline mà vẫn cho phép servo cải thiện các task cần khớp nhịp như <code>FlipLid (+9.2 pp)</code>, <code>ReadPresent (+7.7 pp)</code>.</div>
+      </div>
+      <div class="card">
+        <img class="plot-img" src="plots/04_g13_80task_heatmap.png" alt="80-task heatmap"/>
+      </div>
+    </section>
+
+    <section id="stress">
+      <h2 class="sec-title">3. Stress Test: Inference Latency (L=2, L=4) &amp; Belt Acceleration (--accel, subset=20)</h2>
+      <div class="card" style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Điều kiện</th><th>Model / Cơ chế</th><th>Success / Total</th><th>Success Rate</th><th>Slow calls/ep</th><th>Early-Fail / Timeout</th><th>Chi tiết theo tốc độ / gia tốc</th></tr></thead>
+          <tbody><tr><td>L=2 (0.10s)</td><td><b>v31_stage2 PhaseLock (L=2)</b></td><td>935/1,600</td><td><b>58.44%</b></td><td>15.5</td><td>461 / 204</td><td><code>0.10=60.8% | 0.20=65.5% | 0.30=57.5% | 0.40=50.0%</code></td></tr><tr><td>L=2 (0.10s)</td><td><b>v2 async N=8 (L=2)</b></td><td>202/1,600</td><td><b>12.62%</b></td><td>16.4</td><td>1111 / 287</td><td><code>0.10=26.5% | 0.20=14.8% | 0.30=6.8% | 0.40=2.5%</code></td></tr><tr><td>L=2 (0.10s)</td><td><b>v2 concurrent N=8 (L=2)</b></td><td>78/1,600</td><td><b>4.88%</b></td><td>81.9</td><td>1190 / 332</td><td><code>0.10=9.2% | 0.20=2.8% | 0.30=4.2% | 0.40=3.2%</code></td></tr><tr><td>L=2 (0.10s)</td><td><b>v2 LAAS N=16 (L=2)</b></td><td>1,040/1,600</td><td><b>65.00%</b></td><td>63.2</td><td>355 / 205</td><td><code>0.10=62.8% | 0.20=70.5% | 0.30=66.0% | 0.40=60.8%</code></td></tr><tr><td>L=4 (0.20s)</td><td><b>v31_stage2 PhaseLock (L=4)</b></td><td>576/1,600</td><td><b>36.00%</b></td><td>15.9</td><td>792 / 232</td><td><code>0.10=53.2% | 0.20=41.5% | 0.30=29.5% | 0.40=19.8%</code></td></tr><tr><td>L=4 (0.20s)</td><td><b>v2 async N=8 (L=4)</b></td><td>48/1,600</td><td><b>3.00%</b></td><td>14.3</td><td>1239 / 313</td><td><code>0.10=9.8% | 0.20=1.2% | 0.30=0.5% | 0.40=0.5%</code></td></tr><tr><td>L=4 (0.20s)</td><td><b>v2 concurrent N=8 (L=4)</b></td><td>38/1,600</td><td><b>2.38%</b></td><td>42.1</td><td>1236 / 326</td><td><code>0.10=4.0% | 0.20=1.5% | 0.30=2.0% | 0.40=2.0%</code></td></tr><tr><td>L=4 (0.20s)</td><td><b>v2 LAAS N=16 (L=4)</b></td><td>1,011/1,600</td><td><b>63.19%</b></td><td>32.8</td><td>393 / 196</td><td><code>0.10=58.2% | 0.20=68.5% | 0.30=67.0% | 0.40=59.0%</code></td></tr><tr><td>Accel (L=0)</td><td><b>v31_stage2 PhaseLock (Accel L=0)</b></td><td>464/1,600</td><td><b>29.00%</b></td><td>16.7</td><td>1044 / 92</td><td><code>0.25a+0.04=28.2% | 0.25a-0.04=43.8% | 0.30a+0.07=17.8% | 0.30a-0.07=26.2%</code></td></tr><tr><td>Accel (L=0)</td><td><b>v2_unclamped_mse (Accel L=0)</b></td><td>444/1,600</td><td><b>27.75%</b></td><td>135.7</td><td>1063 / 93</td><td><code>0.25a+0.04=26.2% | 0.25a-0.04=40.8% | 0.30a+0.07=18.8% | 0.30a-0.07=25.2%</code></td></tr><tr><td>Accel+L=4</td><td><b>v31_stage2 PhaseLock (Accel+L=4)</b></td><td>447/1,600</td><td><b>27.94%</b></td><td>15.9</td><td>1061 / 92</td><td><code>0.25a+0.04=15.8% | 0.25a-0.04=50.2% | 0.30a+0.07=7.0% | 0.30a-0.07=38.8%</code></td></tr><tr><td>Accel+L=4</td><td><b>v2 LAAS N=16 (Accel+L=4)</b></td><td>406/1,600</td><td><b>25.38%</b></td><td>35.2</td><td>1109 / 85</td><td><code>0.25a+0.04=24.8% | 0.25a-0.04=35.5% | 0.30a+0.07=16.5% | 0.30a-0.07=24.8%</code></td></tr><tr><td>Accel+L=4</td><td><b>v2 async N=8 (Accel+L=4)</b></td><td>56/1,600</td><td><b>3.50%</b></td><td>12.7</td><td>1528 / 16</td><td><code>0.25a+0.04=0.5% | 0.25a-0.04=5.5% | 0.30a+0.07=0.8% | 0.30a-0.07=7.2%</code></td></tr></tbody>
+        </table>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <img class="plot-img" src="plots/05_stress_latency_pareto.png" alt="Latency & Pareto"/>
+          <div class="takeaway green"><b>Đồ thị Pareto Compute-Accuracy:</b> Cùng ngân sách ~15–16 slow call/ep, <code>PhaseLock</code> thắng <code>v2 async</code> tới <b>+45.8 pp ở L=2</b> (58.44% vs 12.62%) và <b>+33.0 pp ở L=4</b> (36.00% vs 3.00%). Khi có cả <code>--accel + L=4</code>, điểm <code>v31_stage2 (15.9 slow/ep, 27.94%)</code> nằm hẳn trên biên Pareto tối ưu, vừa <b>nhanh hơn 2.2×</b> vừa <b>cao hơn +2.56 pp</b> so với <code>v2 LAAS</code> (35.2 slow/ep, 25.38%).</div>
+        </div>
+        <div class="card">
+          <img class="plot-img" src="plots/06_stress_accel_asymmetry.png" alt="Acceleration asymmetry"/>
+          <div class="takeaway green"><b>Phát hiện bất đối xứng Giảm tốc vs Tăng tốc (<code>--accel + L=4</code>):</b> Ở giảm tốc (<code>A4-</code>: tốc độ vào cao nhưng giảm nhanh, token tốc độ bị lỗi thời theo hướng quá nhanh), <code>LAAS</code> nhảy mù trên chunk cũ gây overshoot nên sụp đổ, còn <code>PhaseLock</code> hãm pha closed-loop theo ảnh live thắng áp đảo: <b>ScoopBall +72.5 pp</b> (90.0% vs 17.5%), <b>DivertPick +52.5 pp</b>, <b>HookRail +52.5 pp</b>, <b>DoorClose +42.5 pp</b>, <b>DrawerClose +42.5 pp</b>. Ngược lại ở tăng tốc dương (<code>A4+</code>), <code>PhaseLock</code> bị tụt do đợi quá sâu tới đuôi chunk trước khi gọi lại (cơ chế đã sửa trong <code>latency_predispatch</code>).</div>
+        </div>
+      </div>
+      <div class="card">
+        <img class="plot-img" src="plots/07_stress_20task_matrix.png" alt="Stress 20-task matrix"/>
+      </div>
+    </section>
+
+    <section id="telemetry">
+      <h2 class="sec-title">4. Forensic Telemetry Từ PhaseLockRuntime Server Logs</h2>
+      <div class="card">
+        <img class="plot-img" src="plots/08_phaselock_telemetry.png" alt="PhaseLock telemetry"/>
+        <table style="margin-top:14px">
+          <thead><tr><th>Run</th><th>Episodes Logged</th><th>Fast/ep</th><th>Slow/ep</th><th>Ratio</th><th>Phase Replans</th><th>Cap Replans (% ep)</th><th>Adaptive Replans (% ep)</th><th>Mean Server Step</th></tr></thead>
+          <tbody><tr><td><b>g13 L=0 (v31_stage2)</b></td><td>520</td><td>116.4</td><td>14.1</td><td>0.121</td><td>12.26</td><td>0.84 (18.7%)</td><td>0.0 (0.0%)</td><td>17.84 ms</td></tr><tr><td><b>g13 L=0 (v31_phaselock)</b></td><td>520</td><td>120.6</td><td>15.4</td><td>0.128</td><td>13.23</td><td>1.16 (25.0%)</td><td>0.0 (0.0%)</td><td>19.22 ms</td></tr><tr><td><b>Stress L=2 (v31_stage2)</b></td><td>1,599</td><td>129.6</td><td>15.5</td><td>0.120</td><td>14.05</td><td>0.46 (16.2%)</td><td>0.02 (1.8%)</td><td>17.21 ms</td></tr><tr><td><b>Stress L=4 (v31_stage2)</b></td><td>1,599</td><td>140.9</td><td>15.9</td><td>0.113</td><td>14.25</td><td>0.65 (27.0%)</td><td>0.02 (1.6%)</td><td>20.83 ms</td></tr><tr><td><b>Stress Accel L=0 (v31_stage2)</b></td><td>1,610</td><td>133.1</td><td>16.7</td><td>0.126</td><td>14.53</td><td>1.12 (27.5%)</td><td>0.1 (4.3%)</td><td>17.03 ms</td></tr><tr><td><b>Stress Accel+L=4 (v31_stage2)</b></td><td>1,600</td><td>136.1</td><td>15.9</td><td>0.117</td><td>13.41</td><td>1.49 (27.1%)</td><td>0.04 (2.4%)</td><td>16.83 ms</td></tr></tbody>
+        </table>
+        <div class="takeaway amber">
+          <b>Hai lỗi cấu hình runtime phát hiện trực tiếp từ log:</b>
+          (1) <b><code>replan_err_threshold = 0.35</code> gần như chết:</b> ngay cả khi băng tải tăng/giảm tốc <code>--accel + L=4</code>, chỉ có <b>2.4%–4.3%</b> số tập kích hoạt adaptive replan (và 0.0% ở g13!), khiến servo không tự xin kế hoạch mới khi hình học quỹ đạo lệch khỏi vật thể.
+          (2) <b><code>cap_replans</code> tăng từ 18.7% (L=0) lên 27.0%–27.5% (L=4 / Accel):</b> vì runtime đợi tận step ~8 (`s_k >= 0.50*alpha`) mới gọi slow planner, cộng 4 step trễ làm pha kẹt ở cuối chunk (`step 12`), giải thích trực tiếp trận thua ở <code>HookRail (20% vs 95%)</code> và các cell <code>A4+</code>.
+        </div>
+      </div>
+    </section>
+
+    <section id="cases">
+      <h2 class="sec-title">5. Debug &amp; Video Minh Họa 12 Task Tiêu Biểu (Live Rollout + Dual-View + Slow/Fast)</h2>
+      <div class='callout info'><b>Video Rollout Trực Tiếp (12 cặp đối chiếu hai bên từ SAPIEN + <code>--record-contact</code>):</b> Mỗi thẻ hiển thị hai mô hình chạy <b>cùng một seed, cùng vật thể và cùng tốc độ băng tải</b> cạnh nhau để nhìn rõ nguyên nhân thắng/thua (trễ bước, rung pha, overshoot khi giảm tốc, kẹp sai vị trí hoặc lỗi latch). Bấm tab phía trên từng video để chuyển sang <b>Dual-View (Exterior + Wrist)</b> hoặc <b>So sánh Slow vs Fast</b> từ SWEEP-80.</div>
+
+        <article class="case-card">
+          <div class="case-head">
+            <div>
+              <h3>SideInsert <small>(Đút thanh vào rãnh bên khối đang chạy)</small></h3>
+              <p class="case-sub">v2 (PASS 54st, 88.5%) vs e0 (FAIL 118st, 10.4%) @ v=0.30, ep=0, seed=1000</p>
+            </div>
+            <span class="pill ok">Clock-DEM v2 Vượt Trội (+78.1 pp vs e0)</span>
+          </div>
+          <div class="case-grid">
+            <div class="case-media">
+              <div class="vhead"><span id='caseBadge_SideInsert' class='vbadge live'>Paired Live Model Rollout (Side-by-Side SAPIEN)</span></div>
+              <div class='vtabs'><button type='button' class='vtab active' data-vid='caseVid_SideInsert' data-badge='caseBadge_SideInsert' data-src='videos/pair_01_SideInsert_v2_vs_e0.mp4' data-poster='videos/posters/pair_01_SideInsert_v2_vs_e0.jpg' data-label='Paired Live Model Rollout (Side-by-Side SAPIEN)' data-cls='live' onclick='switchCaseVideo(this)'>Live Paired Rollout</button><button type='button' class='vtab' data-vid='caseVid_SideInsert' data-badge='caseBadge_SideInsert' data-src='videos/expert_SideInsert.mp4' data-poster='videos/posters/expert_SideInsert.jpg' data-label='Expert Reference Demo (Exterior + Wrist · v=0.31 m/s)' data-cls='expert' onclick='switchCaseVideo(this)'>Dual-View (Ext+Wrist)</button><button type='button' class='vtab' data-vid='caseVid_SideInsert' data-badge='caseBadge_SideInsert' data-src='videos/speedcmp_SideInsert.mp4' data-poster='videos/posters/speedcmp_SideInsert.jpg' data-label='Expert Reference Demo — Slow (v=0.10) vs Fast (v=0.40 m/s)' data-cls='speed' onclick='switchCaseVideo(this)'>So sánh Slow vs Fast</button></div>
+              <video id='caseVid_SideInsert' controls playsinline muted loop preload='metadata' poster='videos/posters/pair_01_SideInsert_v2_vs_e0.jpg' src='videos/pair_01_SideInsert_v2_vs_e0.mp4'></video>
+              <img class='strip' src='videos/frames/pair_01_SideInsert_v2_vs_e0_strip.png' alt='Paired Rollout Strip'/>
+            </div>
+            <div class="case-body">
+              <div class="stat-row">
+                <span>g13 (260 ep):</span>
+                <code>e0=10.4%</code> ·
+                <code>v2=88.5%</code> ·
+                <code>v31s2=87.7%</code> ·
+                <code>v31pl=87.3%</code>
+                <span class="muted">(v2 ef=22, to=8 | v31s2 ef=22, to=10)</span>
+              </div>
+
+              <div class='stat-row'><span>Live Rollout Telemetry:</span><code>Clock-DEM v2 (L=0): PASS 54st, closest_off=-1.2cm, min_dist=6.1cm</code> | <code>e0 Baseline (L=0): FAIL 118st, closest_off=-1.3cm, min_dist=6.3cm</code></div>
+              <div class="explain-box"><b>Nguyên nhân vật lý &amp; mô hình:</b> Task đòi hỏi đút thanh vào rãnh bên của khối đang chạy trên băng tải với đồng thời 2 ràng buộc khắc nghiệt trong <code>conveyor_side_insert/env.py</code>: <code>comoving</code> (<code>rel_speed &lt; thresh</code>) và <code>v_slip = |v_y(block) - v_belt| &lt; v_tol</code>. Trong video live rollout (khung hình 65%), model <code>e0</code> không có observation-conditioned clock nên hạ đầu thanh lệch nhịp khi khối trượt qua, làm rơi chốt xanh xuống mặt bàn dưới băng tải (<code>early_fail=118</code>, 213/260 tập <code>early_fail</code>). Trái lại <code>v2</code> &amp; <code>v31</code> khớp vận tốc qua <code>CurveClockVelocityHead</code>, đút thanh ngọt ở bước 54 (<code>closest_off=-1.2cm</code>, đạt 87.3–88.5%).</div>
+              <div class="fix-box"><b>Hướng xử lý:</b> Đã giải quyết triệt để bởi <code>Clock-DEM v2</code> (<code>curve_vel + obs clock + clock_horizon_min=0.25</code>); <code>v31</code> bảo toàn nguyên vẹn (<code>87.7%</code>).</div>
+            </div>
+          </div>
+        </article>
+
+
+        <article class="case-card">
+          <div class="case-head">
+            <div>
+              <h3>PinRelease <small>(Rút chốt giữ không làm nhấc khay)</small></h3>
+              <p class="case-sub">v2 (PASS 66st, 62.7%) vs v31_stage2 (FAIL 119st, 39.2%) @ v=0.30, ep=1, seed=1000</p>
+            </div>
+            <span class="pill warn">Điểm Rơi Lớn Nhất Của v31_stage2 ở L=0 (-23.5 pp)</span>
+          </div>
+          <div class="case-grid">
+            <div class="case-media">
+              <div class="vhead"><span id='caseBadge_PinRelease' class='vbadge live'>Paired Live Model Rollout (Side-by-Side SAPIEN)</span></div>
+              <div class='vtabs'><button type='button' class='vtab active' data-vid='caseVid_PinRelease' data-badge='caseBadge_PinRelease' data-src='videos/pair_02_PinRelease_v2_vs_v31s2.mp4' data-poster='videos/posters/pair_02_PinRelease_v2_vs_v31s2.jpg' data-label='Paired Live Model Rollout (Side-by-Side SAPIEN)' data-cls='live' onclick='switchCaseVideo(this)'>Live Paired Rollout</button><button type='button' class='vtab' data-vid='caseVid_PinRelease' data-badge='caseBadge_PinRelease' data-src='videos/expert_PinRelease.mp4' data-poster='videos/posters/expert_PinRelease.jpg' data-label='Expert Reference Demo (Exterior + Wrist · v=0.31 m/s)' data-cls='expert' onclick='switchCaseVideo(this)'>Dual-View (Ext+Wrist)</button><button type='button' class='vtab' data-vid='caseVid_PinRelease' data-badge='caseBadge_PinRelease' data-src='videos/speedcmp_PinRelease.mp4' data-poster='videos/posters/speedcmp_PinRelease.jpg' data-label='Expert Reference Demo — Slow (v=0.10) vs Fast (v=0.40 m/s)' data-cls='speed' onclick='switchCaseVideo(this)'>So sánh Slow vs Fast</button></div>
+              <video id='caseVid_PinRelease' controls playsinline muted loop preload='metadata' poster='videos/posters/pair_02_PinRelease_v2_vs_v31s2.jpg' src='videos/pair_02_PinRelease_v2_vs_v31s2.mp4'></video>
+              <img class='strip' src='videos/frames/pair_02_PinRelease_v2_vs_v31s2_strip.png' alt='Paired Rollout Strip'/>
+            </div>
+            <div class="case-body">
+              <div class="stat-row">
+                <span>g13 (260 ep):</span>
+                <code>e0=53.9%</code> ·
+                <code>v2=62.7%</code> ·
+                <code>v31s2=39.2%</code> ·
+                <code>v31pl=48.1%</code>
+                <span class="muted">(v2 ef=70, to=27 | v31s2 ef=99, to=59)</span>
+              </div>
+
+              <div class='stat-row'><span>Live Rollout Telemetry:</span><code>Clock-DEM v2 (L=0): PASS 66st, closest_off=+3.7cm, min_dist=6.6cm</code> | <code>PhaseLock v31_s2 (L=0): FAIL 119st, closest_off=+2.0cm, min_dist=6.5cm, contact@st45 (+2.1cm)</code></div>
+              <div class="explain-box"><b>Nguyên nhân vật lý &amp; mô hình:</b> Trong <code>conveyor_pin_release/env.py</code>, predicate có latch vĩnh viễn cực nhạy: <code>never_lifted = ~_carrier_ever_lifted</code> (<code>|carrier_z - deck_z| &lt;= _carrier_lift_tol</code>) cùng <code>flap_hinged &amp; pin_withdrawn &amp; pin_held</code>. Telemetry <code>--record-contact</code> bắt quả tang nguyên nhân trực tiếp: <code>v2</code> rút chốt êm (<code>contact_step=null</code>, PASS step 66), trong khi <code>v31_stage2</code> bị va chạm tiếp xúc mạnh ở bước 45 (<code>contact@st45, +2.1cm</code>) do rung pha servo 20 Hz, làm khay kẹp bị xô lệch/nghiêng trên băng (nhìn rõ ở khung 65%) và kích hoạt vĩnh viễn <code>_carrier_ever_lifted</code> (<code>FAIL 119st</code>). Đáng chú ý, <code>v31_phaselock</code> train joint gỡ lại được +8.9 pp (<code>48.1%</code>) nhờ slow head thích nghi với servo.</div>
+              <div class="fix-box"><b>Hướng xử lý:</b> Thêm deadzone <code>|delta_s| &lt; 0.015</code> khi <code>on_track</code> ở <code>L=0</code> hoặc giảm <code>max_step_delta</code> trong vùng tiếp xúc êm.</div>
+            </div>
+          </div>
+        </article>
+
+
+        <article class="case-card">
+          <div class="case-head">
+            <div>
+              <h3>SelectorSet <small>(Gạt con trượt vào đúng rãnh mục tiêu)</small></h3>
+              <p class="case-sub">v2 (PASS 79st, 76.5%) vs v31_phaselock E2E (FAIL 118st, 22.3%) @ v=0.30, ep=1, seed=1000</p>
+            </div>
+            <span class="pill bad">Giới Hạn Của Warp Clock E2E (-54.2 pp ở v31pl)</span>
+          </div>
+          <div class="case-grid">
+            <div class="case-media">
+              <div class="vhead"><span id='caseBadge_SelectorSet' class='vbadge live'>Paired Live Model Rollout (Side-by-Side SAPIEN)</span></div>
+              <div class='vtabs'><button type='button' class='vtab active' data-vid='caseVid_SelectorSet' data-badge='caseBadge_SelectorSet' data-src='videos/pair_09_SelectorSet_v2_vs_v31pl.mp4' data-poster='videos/posters/pair_09_SelectorSet_v2_vs_v31pl.jpg' data-label='Paired Live Model Rollout (Side-by-Side SAPIEN)' data-cls='live' onclick='switchCaseVideo(this)'>Live Paired Rollout</button><button type='button' class='vtab' data-vid='caseVid_SelectorSet' data-badge='caseBadge_SelectorSet' data-src='videos/expert_SelectorSet.mp4' data-poster='videos/posters/expert_SelectorSet.jpg' data-label='Expert Reference Demo (Exterior + Wrist · v=0.31 m/s)' data-cls='expert' onclick='switchCaseVideo(this)'>Dual-View (Ext+Wrist)</button><button type='button' class='vtab' data-vid='caseVid_SelectorSet' data-badge='caseBadge_SelectorSet' data-src='videos/speedcmp_SelectorSet.mp4' data-poster='videos/posters/speedcmp_SelectorSet.jpg' data-label='Expert Reference Demo — Slow (v=0.10) vs Fast (v=0.40 m/s)' data-cls='speed' onclick='switchCaseVideo(this)'>So sánh Slow vs Fast</button></div>
+              <video id='caseVid_SelectorSet' controls playsinline muted loop preload='metadata' poster='videos/posters/pair_09_SelectorSet_v2_vs_v31pl.jpg' src='videos/pair_09_SelectorSet_v2_vs_v31pl.mp4'></video>
+              <img class='strip' src='videos/frames/pair_09_SelectorSet_v2_vs_v31pl_strip.png' alt='Paired Rollout Strip'/>
+            </div>
+            <div class="case-body">
+              <div class="stat-row">
+                <span>g13 (260 ep):</span>
+                <code>e0=33.9%</code> ·
+                <code>v2=76.5%</code> ·
+                <code>v31s2=65.0%</code> ·
+                <code>v31pl=22.3%</code>
+                <span class="muted">(v2 ef=55, to=6 | v31s2 ef=83, to=8)</span>
+              </div>
+
+              <div class='stat-row'><span>Live Rollout Telemetry:</span><code>Clock-DEM v2 (L=0): PASS 79st, closest_off=-0.9cm, min_dist=5.0cm</code> | <code>PhaseLock E2E v31_pl (L=0): FAIL 118st, closest_off=-0.4cm, min_dist=10.3cm</code></div>
+              <div class="explain-box"><b>Nguyên nhân vật lý &amp; mô hình:</b> Trong <code>conveyor_selector_set/env.py</code>, cần đẩy con trượt dừng khít đúng rãnh đích (<code>|s - target_y| &lt; _well_tol</code>) rồi thả tay (<code>hands_off</code>). Quan sát live rollout (khung 40–65%) và <code>--record-contact</code> cho thấy <code>v2</code> bám sát núm gạt (<code>min_dist=5.0cm</code>, <code>closest_u=+0.214</code>) và hoàn thành ở bước 79, còn <code>v31_phaselock</code> (train E2E với <code>clock_align=0.5</code> + <code>curve_phase_direct=true</code>) bị lệch pha không gian nặng nên **hụt hoàn toàn khỏi núm gạt (<code>min_dist=10.3cm</code> ở <code>u=-0.131</code>, dính <code>cap_replans=2</code>)**, để nguyên hộp trượt ra ngoài ở bước 118 (<code>early_fail</code> 190/260). <code>v31_stage2</code> giữ slow planner của <code>v2</code> nên giữ được 65.0%.</div>
+              <div class="fix-box"><b>Hướng xử lý:</b> Giữ kiến trúc Stage-2 (<code>freeze_slow_planner=true</code>) thay vì ép <code>clock_align</code> mạnh trên slow planner đối với các task định vị rãnh tinh.</div>
+            </div>
+          </div>
+        </article>
+
+
+        <article class="case-card">
+          <div class="case-head">
+            <div>
+              <h3>FlipLid <small>(Lật mở nắp hộp trên băng tải)</small></h3>
+              <p class="case-sub">v31_stage2 (PASS 79st, 58.1%) vs v2 (FAIL 123st, 48.8%) @ v=0.30, ep=6, seed=1000</p>
+            </div>
+            <span class="pill ok">PhaseLock Thắng Clock-DEM v2 Ngay Cả Ở L=0 (+9.2 pp)</span>
+          </div>
+          <div class="case-grid">
+            <div class="case-media">
+              <div class="vhead"><span id='caseBadge_FlipLid' class='vbadge live'>Paired Live Model Rollout (Side-by-Side SAPIEN)</span></div>
+              <div class='vtabs'><button type='button' class='vtab active' data-vid='caseVid_FlipLid' data-badge='caseBadge_FlipLid' data-src='videos/pair_03_FlipLid_v31s2_vs_v2.mp4' data-poster='videos/posters/pair_03_FlipLid_v31s2_vs_v2.jpg' data-label='Paired Live Model Rollout (Side-by-Side SAPIEN)' data-cls='live' onclick='switchCaseVideo(this)'>Live Paired Rollout</button><button type='button' class='vtab' data-vid='caseVid_FlipLid' data-badge='caseBadge_FlipLid' data-src='videos/expert_FlipLid.mp4' data-poster='videos/posters/expert_FlipLid.jpg' data-label='Expert Reference Demo (Exterior + Wrist · v=0.31 m/s)' data-cls='expert' onclick='switchCaseVideo(this)'>Dual-View (Ext+Wrist)</button><button type='button' class='vtab' data-vid='caseVid_FlipLid' data-badge='caseBadge_FlipLid' data-src='videos/speedcmp_FlipLid.mp4' data-poster='videos/posters/speedcmp_FlipLid.jpg' data-label='Expert Reference Demo — Slow (v=0.10) vs Fast (v=0.40 m/s)' data-cls='speed' onclick='switchCaseVideo(this)'>So sánh Slow vs Fast</button></div>
+              <video id='caseVid_FlipLid' controls playsinline muted loop preload='metadata' poster='videos/posters/pair_03_FlipLid_v31s2_vs_v2.jpg' src='videos/pair_03_FlipLid_v31s2_vs_v2.mp4'></video>
+              <img class='strip' src='videos/frames/pair_03_FlipLid_v31s2_vs_v2_strip.png' alt='Paired Rollout Strip'/>
+            </div>
+            <div class="case-body">
+              <div class="stat-row">
+                <span>g13 (260 ep):</span>
+                <code>e0=15.4%</code> ·
+                <code>v2=48.9%</code> ·
+                <code>v31s2=58.1%</code> ·
+                <code>v31pl=43.9%</code>
+                <span class="muted">(v2 ef=125, to=8 | v31s2 ef=102, to=7)</span>
+              </div>
+
+              <div class='stat-row'><span>Live Rollout Telemetry:</span><code>PhaseLock v31_s2 (L=0): PASS 79st, closest_off=+5.2cm, min_dist=6.7cm</code> | <code>Clock-DEM v2 (L=0): FAIL 123st, closest_off=+5.2cm, min_dist=6.7cm</code></div>
+              <div class="explain-box"><b>Nguyên nhân vật lý &amp; mô hình:</b> Lật nắp hộp khớp bản lề (<code>conveyor_flip_lid/env.py</code>: <code>angle &gt;= open_angle</code> &amp; <code>pin_offset &lt; hinge_capture</code>) cần tốc độ mở khớp với lực cản và góc nghiêng nắp theo thời gian thực. Trong live rollout <code>ep=6</code> (<code>robocasa 108</code>), cả 2 mô hình cùng áp sát góc <code>6.7 cm</code> ở bước 37, nhưng ở khung <code>65%–90%</code>: <code>v2</code> open-loop rút tay sớm khiến nắp cam **sập đóng trở lại (<code>FAIL 123st</code>)**, còn <code>v31_stage2</code> nhờ <code>FastPhaseServo</code> 20 Hz giữ lực đẩy nốt cung xoay bản lề cho đến khi nắp dựng thẳng hẳn (<code>PASS 79st</code>, giảm <code>early_fail</code> g13 từ 125 xuống 102).</div>
+              <div class="fix-box"><b>Hướng xử lý:</b> Khẳng định giá trị cốt lõi của 2-Stage: giữ hình học B-spline tối ưu của Stage-1 và chỉ học servo điều biến pha ở Stage-2.</div>
+            </div>
+          </div>
+        </article>
+
+
+        <article class="case-card">
+          <div class="case-head">
+            <div>
+              <h3>WipeBoard <small>(Lau sạch vết bẩn rồi nhấc tay không ép quá lực)</small></h3>
+              <p class="case-sub">v2 (FAIL 141st, 0.0%) vs v31_stage2 (FAIL 141st, 0.4%) @ v=0.25, ep=0, seed=1000</p>
+            </div>
+            <span class="pill bad">Điểm Nghẽn Chung Của Cả 4 Model (~0–1.5%)</span>
+          </div>
+          <div class="case-grid">
+            <div class="case-media">
+              <div class="vhead"><span id='caseBadge_WipeBoard' class='vbadge live'>Paired Live Model Rollout (Side-by-Side SAPIEN)</span></div>
+              <div class='vtabs'><button type='button' class='vtab active' data-vid='caseVid_WipeBoard' data-badge='caseBadge_WipeBoard' data-src='videos/pair_10_WipeBoard_v2_vs_v31s2.mp4' data-poster='videos/posters/pair_10_WipeBoard_v2_vs_v31s2.jpg' data-label='Paired Live Model Rollout (Side-by-Side SAPIEN)' data-cls='live' onclick='switchCaseVideo(this)'>Live Paired Rollout</button><button type='button' class='vtab' data-vid='caseVid_WipeBoard' data-badge='caseBadge_WipeBoard' data-src='videos/expert_WipeBoard.mp4' data-poster='videos/posters/expert_WipeBoard.jpg' data-label='Expert Reference Demo (Exterior + Wrist · v=0.31 m/s)' data-cls='expert' onclick='switchCaseVideo(this)'>Dual-View (Ext+Wrist)</button><button type='button' class='vtab' data-vid='caseVid_WipeBoard' data-badge='caseBadge_WipeBoard' data-src='videos/speedcmp_WipeBoard.mp4' data-poster='videos/posters/speedcmp_WipeBoard.jpg' data-label='Expert Reference Demo — Slow (v=0.10) vs Fast (v=0.39 m/s)' data-cls='speed' onclick='switchCaseVideo(this)'>So sánh Slow vs Fast</button></div>
+              <video id='caseVid_WipeBoard' controls playsinline muted loop preload='metadata' poster='videos/posters/pair_10_WipeBoard_v2_vs_v31s2.jpg' src='videos/pair_10_WipeBoard_v2_vs_v31s2.mp4'></video>
+              <img class='strip' src='videos/frames/pair_10_WipeBoard_v2_vs_v31s2_strip.png' alt='Paired Rollout Strip'/>
+            </div>
+            <div class="case-body">
+              <div class="stat-row">
+                <span>g13 (260 ep):</span>
+                <code>e0=0.8%</code> ·
+                <code>v2=0.0%</code> ·
+                <code>v31s2=0.4%</code> ·
+                <code>v31pl=1.5%</code>
+                <span class="muted">(v2 ef=240, to=20 | v31s2 ef=239, to=20)</span>
+              </div>
+
+              <div class='stat-row'><span>Live Rollout Telemetry:</span><code>Clock-DEM v2 (L=0): FAIL 141st, closest_off=-0.3cm, min_dist=5.5cm</code> | <code>PhaseLock v31_s2 (L=0): FAIL 141st, closest_off=+0.1cm, min_dist=5.5cm</code></div>
+              <div class="explain-box"><b>Nguyên nhân vật lý &amp; mô hình:</b> Live rollout của cả <code>v2</code> lẫn <code>v31_stage2</code> đều thất bại giống hệt nhau ở bước 141 (<code>min_dist=5.5cm</code>, khung <code>40%–65%</code>): cả hai tay cùng hạ giẻ lau chạm mặt bảng quanh bước 41–44, chỉ quẹt lướt 1 nhịp rồi **tự động nhấc tay lên sớm khi vết bẩn đỏ/đen trên bảng vẫn còn nguyên** (nhìn thấy rõ mảng bẩn trên tấm bảng trôi ra rìa trái ở khung 65%). Nguyên nhân cấu trúc: (1) Predicate <code>conveyor_wipe_board/env.py</code> yêu cầu <code>cleared</code> TRƯỚC khi <code>lifted</code> và khóa cứng <code>~_over_forced</code>; (2) <code>n_obs_steps=1, history_buckets=0</code> khiến model Markov 1-frame không có trí nhớ về trạng thái đã lau xong chưa nên nhấc sớm.</div>
+              <div class="fix-box"><b>Hướng xử lý:</b> Bắt buộc cần <code>history_buckets &gt; 0</code> / action-visual memory ngắn hạn và tín hiệu lực/proprio error tinh hơn để tránh <code>_over_forced</code>.</div>
+            </div>
+          </div>
+        </article>
+
+
+        <article class="case-card">
+          <div class="case-head">
+            <div>
+              <h3>GapThread <small>(Thả vật vào khe hộp không chạm vách ngăn)</small></h3>
+              <p class="case-sub">L=2: v31_stage2 (PASS 48st, 93.8%) vs v2 async (FAIL 119st, 2.5%) @ v=0.30, ep=0</p>
+            </div>
+            <span class="pill ok">PhaseLock Kháng Trễ L=2 Vượt Trội (+91.3 pp vs async)</span>
+          </div>
+          <div class="case-grid">
+            <div class="case-media">
+              <div class="vhead"><span id='caseBadge_GapThread' class='vbadge live'>Paired Live Model Rollout (Side-by-Side SAPIEN)</span></div>
+              <div class='vtabs'><button type='button' class='vtab active' data-vid='caseVid_GapThread' data-badge='caseBadge_GapThread' data-src='videos/pair_04_GapThread_L2_v31s2_vs_async.mp4' data-poster='videos/posters/pair_04_GapThread_L2_v31s2_vs_async.jpg' data-label='Paired Live Model Rollout (Side-by-Side SAPIEN)' data-cls='live' onclick='switchCaseVideo(this)'>Live Paired Rollout</button><button type='button' class='vtab' data-vid='caseVid_GapThread' data-badge='caseBadge_GapThread' data-src='videos/expert_GapThread.mp4' data-poster='videos/posters/expert_GapThread.jpg' data-label='Expert Reference Demo (Exterior + Wrist · v=0.26 m/s)' data-cls='expert' onclick='switchCaseVideo(this)'>Dual-View (Ext+Wrist)</button><button type='button' class='vtab' data-vid='caseVid_GapThread' data-badge='caseBadge_GapThread' data-src='videos/speedcmp_GapThread.mp4' data-poster='videos/posters/speedcmp_GapThread.jpg' data-label='Expert Reference Demo — Slow (v=0.10) vs Fast (v=0.40 m/s)' data-cls='speed' onclick='switchCaseVideo(this)'>So sánh Slow vs Fast</button></div>
+              <video id='caseVid_GapThread' controls playsinline muted loop preload='metadata' poster='videos/posters/pair_04_GapThread_L2_v31s2_vs_async.jpg' src='videos/pair_04_GapThread_L2_v31s2_vs_async.mp4'></video>
+              <img class='strip' src='videos/frames/pair_04_GapThread_L2_v31s2_vs_async_strip.png' alt='Paired Rollout Strip'/>
+            </div>
+            <div class="case-body">
+              <div class="stat-row">
+                <span>g13 (260 ep):</span>
+                <code>e0=98.8%</code> ·
+                <code>v2=99.6%</code> ·
+                <code>v31s2=99.2%</code> ·
+                <code>v31pl=99.2%</code>
+                <span class="muted">(v2 ef=1, to=0 | v31s2 ef=2, to=0)</span>
+              </div>
+              <div class='stat-row'><span>Stress Test:</span><code>L2: v31 93.8% vs async 2.5% / LAAS 100.0%</code> | <code>L4: v31 48.8% vs LAAS 97.5%</code> | <code>Decel+L4: v31 <b>60.0%</b> vs LAAS 100.0%</code></div>
+              <div class='stat-row'><span>Live Rollout Telemetry:</span><code>PhaseLock v31_s2 (L=2): PASS 48st, closest_off=-0.2cm, min_dist=6.5cm</code> | <code>v2 async (L=2): FAIL 119st, closest_off=-2.2cm, min_dist=8.6cm</code></div>
+              <div class="explain-box"><b>Nguyên nhân vật lý &amp; mô hình:</b> Thả vật chính xác vào khe giữa các thanh ngăn trên khay đang chạy (<code>conveyor_gap_thread/env.py</code>) mà không chạm vách ngăn. Ở <code>L=2</code> (<code>100 ms</code>), telemetry và khung hình live rollout (<code>40%</code>) chứng minh: <code>v2 async</code> phải đứng yên 2 step giữ action (<code>hold_steps</code>) khiến tay bị **trễ sau khay <code>-2.2 cm</code> (<code>min_dist=8.6cm</code>)**, thả trượt khối vàng khi khay đã trôi qua (<code>FAIL 119st</code>). Ngược lại <code>v31_stage2</code> bám tâm chính xác gần như bằng 0 (**<code>closest_off=-0.2cm</code>, <code>min_dist=6.5cm</code>**, <code>PASS 48st</code>), đạt **<code>93.8%</code>** (<code>+91.3 pp</code> vs async, ít hơn <code>4.1×</code> slow call so với <code>LAAS</code>).</div>
+              <div class="fix-box"><b>Hướng xử lý:</b> Kết quả tiêu biểu cho cơ chế 2 tần số ở độ trễ vừa (<code>100 ms</code>).</div>
+            </div>
+          </div>
+        </article>
+
+
+        <article class="case-card">
+          <div class="case-head">
+            <div>
+              <h3>HookRail <small>(Móc vật lên thanh ray trên băng tải)</small></h3>
+              <p class="case-sub">L=4: v2 LAAS (PASS 60st, 95.0%) vs v31_stage2 (FAIL 118st, 20.0%) @ v=0.30, ep=0</p>
+            </div>
+            <span class="pill warn">Nút Thắt Cuối Chunk Ở L=4 (LAAS 95% vs v31s2 20%)</span>
+          </div>
+          <div class="case-grid">
+            <div class="case-media">
+              <div class="vhead"><span id='caseBadge_HookRail' class='vbadge live'>Paired Live Model Rollout (Side-by-Side SAPIEN)</span></div>
+              <div class='vtabs'><button type='button' class='vtab active' data-vid='caseVid_HookRail' data-badge='caseBadge_HookRail' data-src='videos/pair_05_HookRail_L4_laas_vs_v31s2.mp4' data-poster='videos/posters/pair_05_HookRail_L4_laas_vs_v31s2.jpg' data-label='Paired Live Model Rollout (Side-by-Side SAPIEN)' data-cls='live' onclick='switchCaseVideo(this)'>Live Paired Rollout</button><button type='button' class='vtab' data-vid='caseVid_HookRail' data-badge='caseBadge_HookRail' data-src='videos/expert_HookRail.mp4' data-poster='videos/posters/expert_HookRail.jpg' data-label='Expert Reference Demo (Exterior + Wrist · v=0.25 m/s)' data-cls='expert' onclick='switchCaseVideo(this)'>Dual-View (Ext+Wrist)</button><button type='button' class='vtab' data-vid='caseVid_HookRail' data-badge='caseBadge_HookRail' data-src='videos/speedcmp_HookRail.mp4' data-poster='videos/posters/speedcmp_HookRail.jpg' data-label='Expert Reference Demo — Slow (v=0.10) vs Fast (v=0.40 m/s)' data-cls='speed' onclick='switchCaseVideo(this)'>So sánh Slow vs Fast</button></div>
+              <video id='caseVid_HookRail' controls playsinline muted loop preload='metadata' poster='videos/posters/pair_05_HookRail_L4_laas_vs_v31s2.jpg' src='videos/pair_05_HookRail_L4_laas_vs_v31s2.mp4'></video>
+              <img class='strip' src='videos/frames/pair_05_HookRail_L4_laas_vs_v31s2_strip.png' alt='Paired Rollout Strip'/>
+            </div>
+            <div class="case-body">
+              <div class="stat-row">
+                <span>g13 (260 ep):</span>
+                <code>e0=96.2%</code> ·
+                <code>v2=97.7%</code> ·
+                <code>v31s2=90.8%</code> ·
+                <code>v31pl=93.8%</code>
+                <span class="muted">(v2 ef=3, to=3 | v31s2 ef=20, to=4)</span>
+              </div>
+              <div class='stat-row'><span>Stress Test:</span><code>L2: v31 87.5% vs async 0.0% / LAAS 95.0%</code> | <code>L4: v31 20.0% vs LAAS 95.0%</code> | <code>Decel+L4: v31 <b>62.5%</b> vs LAAS 10.0%</code></div>
+              <div class='stat-row'><span>Live Rollout Telemetry:</span><code>v2 LAAS (L=4): PASS 60st, closest_off=-0.6cm, min_dist=8.3cm</code> | <code>PhaseLock v31_s2 (L=4): FAIL 118st, closest_off=-2.9cm, min_dist=8.6cm</code></div>
+              <div class="explain-box"><b>Nguyên nhân vật lý &amp; mô hình:</b> Móc yên lên thanh ngang đang di chuyển đòi hỏi độ chính xác pha khi đặt xuống móc. Live rollout và <code>srv_7.log</code> phơi bày đúng cơ chế gãy: <code>v2 LAAS</code> bám sát **<code>closest_off=-0.6cm</code>** (<code>PASS 60st</code>), còn <code>v31_stage2</code> bị **trễ phía sau <code>-2.9 cm</code>** và chạm trần chunk 2 lần (**<code>cap_replans=2</code>**) vì <code>PhaseLockRuntime</code> đợi <code>s_k &gt;= 0.50*alpha</code> (step ~8) + 4 step trễ (tới step 12 mới nhận plan mới) → trong khung <code>40%</code>, tay móc đập hụt phía sau thanh vàng và trượt mất (<code>FAIL 118st</code>; trong khi <code>L=2</code> đạt <code>87.5%</code>).</div>
+              <div class="fix-box"><b>Hướng xử lý:</b> Đã triển khai <code>latency_predispatch</code> (0 retrain): gửi slow call sớm hơn <code>L</code> step để plan mới về đúng giữa chunk, giữ tuổi action ≤ 7–9.</div>
+            </div>
+          </div>
+        </article>
+
+
+        <article class="case-card">
+          <div class="case-head">
+            <div>
+              <h3>ScoopBall <small>(Xúc bi lăn trên băng tải và giữ ổn định)</small></h3>
+              <p class="case-sub">Accel(-0.07) + L=4: v31_stage2 (PASS 72st, 90.0%) vs v2 LAAS (FAIL 150st, 17.5%) @ v_c=0.30, ep=0</p>
+            </div>
+            <span class="pill ok">Vương Miện Của PhaseLock: --accel + L=4 (+72.5 pp vs LAAS)</span>
+          </div>
+          <div class="case-grid">
+            <div class="case-media">
+              <div class="vhead"><span id='caseBadge_ScoopBall' class='vbadge live'>Paired Live Model Rollout (Side-by-Side SAPIEN)</span></div>
+              <div class='vtabs'><button type='button' class='vtab active' data-vid='caseVid_ScoopBall' data-badge='caseBadge_ScoopBall' data-src='videos/pair_06_ScoopBall_A4neg_v31s2_vs_laas.mp4' data-poster='videos/posters/pair_06_ScoopBall_A4neg_v31s2_vs_laas.jpg' data-label='Paired Live Model Rollout (Side-by-Side SAPIEN)' data-cls='live' onclick='switchCaseVideo(this)'>Live Paired Rollout</button><button type='button' class='vtab' data-vid='caseVid_ScoopBall' data-badge='caseBadge_ScoopBall' data-src='videos/expert_ScoopBall.mp4' data-poster='videos/posters/expert_ScoopBall.jpg' data-label='Expert Reference Demo (Exterior + Wrist · v=0.31 m/s)' data-cls='expert' onclick='switchCaseVideo(this)'>Dual-View (Ext+Wrist)</button><button type='button' class='vtab' data-vid='caseVid_ScoopBall' data-badge='caseBadge_ScoopBall' data-src='videos/speedcmp_ScoopBall.mp4' data-poster='videos/posters/speedcmp_ScoopBall.jpg' data-label='Expert Reference Demo — Slow (v=0.10) vs Fast (v=0.40 m/s)' data-cls='speed' onclick='switchCaseVideo(this)'>So sánh Slow vs Fast</button></div>
+              <video id='caseVid_ScoopBall' controls playsinline muted loop preload='metadata' poster='videos/posters/pair_06_ScoopBall_A4neg_v31s2_vs_laas.jpg' src='videos/pair_06_ScoopBall_A4neg_v31s2_vs_laas.mp4'></video>
+              <img class='strip' src='videos/frames/pair_06_ScoopBall_A4neg_v31s2_vs_laas_strip.png' alt='Paired Rollout Strip'/>
+            </div>
+            <div class="case-body">
+              <div class="stat-row">
+                <span>g13 (260 ep):</span>
+                <code>e0=75.8%</code> ·
+                <code>v2=93.1%</code> ·
+                <code>v31s2=93.8%</code> ·
+                <code>v31pl=84.2%</code>
+                <span class="muted">(v2 ef=14, to=4 | v31s2 ef=14, to=2)</span>
+              </div>
+              <div class='stat-row'><span>Stress Test:</span><code>L2: v31 90.0% vs async 0.0% / LAAS 91.2%</code> | <code>L4: v31 65.0% vs LAAS 82.5%</code> | <code>Decel+L4: v31 <b>90.0%</b> vs LAAS 17.5%</code></div>
+              <div class='stat-row'><span>Live Rollout Telemetry:</span><code>PhaseLock v31_s2 (Decel+L4): PASS 72st, closest_off=+3.6cm, min_dist=5.0cm</code> | <code>v2 LAAS (Decel+L4): FAIL 150st, closest_off=+9.0cm, min_dist=10.0cm</code></div>
+              <div class="explain-box"><b>Nguyên nhân vật lý &amp; mô hình:</b> Live rollout <code>ep=0</code> cho thấy bằng chứng thị giác sắc nét nhất toàn bộ thí nghiệm (khung <code>40%–90%</code>): khi băng tải giảm tốc mạnh <code>0.40 → 0.14 m/s</code>, <code>v2 LAAS</code> vẫn nhảy mù <code>4..7</code> bước theo vận tốc vào cũ quá nhanh nên **cái vợt trắng vọt lố trước viên bi tới <code>+9.0 cm</code> (<code>closest_off=+9.0cm, min_dist=10.0cm</code>), nhấc lên cái vợt trống rỗng** còn viên bi xanh lăn ra ngoài (<code>FAIL 150st</code>). Trái lại, <code>FastPhaseServo</code> thấy bi chậm qua ảnh live và **tự ghìm pha**, **xúc gọn viên bi xanh nằm ngay trong lòng vợt** (<code>min_dist=5.0cm, closest_off=+3.6cm</code>, <code>PASS 72st</code>, cả cohort đạt **<code>90.0%</code> vs <code>17.5%</code>** với ít hơn <code>2.2×</code> slow call)!</div>
+              <div class="fix-box"><b>Hướng xử lý:</b> Cùng với <code>DoorClose</code> (<code>92.5% vs 50.0%</code>), <code>DivertPick</code> (<code>52.5% vs 0.0%</code>) và <code>HookRail</code> (<code>62.5% vs 10.0%</code>) ở <code>A4-</code>, đây là bằng chứng thực nghiệm sắc nét nhất cho luận điểm paper.</div>
+            </div>
+          </div>
+        </article>
+
+
+        <article class="case-card">
+          <div class="case-head">
+            <div>
+              <h3>DoorClose <small>(Đẩy đóng cửa tủ đang trượt trên băng tải)</small></h3>
+              <p class="case-sub">Accel(-0.04) + L=4: v31_stage2 (PASS 64st, 92.5%) vs v2 LAAS (FAIL 157st, 50.0%) @ v_c=0.25, ep=5</p>
+            </div>
+            <span class="pill ok">Giảm Tốc + L=4: PhaseLock 92.5% vs LAAS 50.0%</span>
+          </div>
+          <div class="case-grid">
+            <div class="case-media">
+              <div class="vhead"><span id='caseBadge_DoorClose' class='vbadge live'>Paired Live Model Rollout (Side-by-Side SAPIEN)</span></div>
+              <div class='vtabs'><button type='button' class='vtab active' data-vid='caseVid_DoorClose' data-badge='caseBadge_DoorClose' data-src='videos/pair_07_DoorClose_A4neg_v31s2_vs_laas.mp4' data-poster='videos/posters/pair_07_DoorClose_A4neg_v31s2_vs_laas.jpg' data-label='Paired Live Model Rollout (Side-by-Side SAPIEN)' data-cls='live' onclick='switchCaseVideo(this)'>Live Paired Rollout</button><button type='button' class='vtab' data-vid='caseVid_DoorClose' data-badge='caseBadge_DoorClose' data-src='videos/expert_DoorClose.mp4' data-poster='videos/posters/expert_DoorClose.jpg' data-label='Expert Reference Demo (Exterior + Wrist · v=0.31 m/s)' data-cls='expert' onclick='switchCaseVideo(this)'>Dual-View (Ext+Wrist)</button><button type='button' class='vtab' data-vid='caseVid_DoorClose' data-badge='caseBadge_DoorClose' data-src='videos/speedcmp_DoorClose.mp4' data-poster='videos/posters/speedcmp_DoorClose.jpg' data-label='Expert Reference Demo — Slow (v=0.10) vs Fast (v=0.40 m/s)' data-cls='speed' onclick='switchCaseVideo(this)'>So sánh Slow vs Fast</button></div>
+              <video id='caseVid_DoorClose' controls playsinline muted loop preload='metadata' poster='videos/posters/pair_07_DoorClose_A4neg_v31s2_vs_laas.jpg' src='videos/pair_07_DoorClose_A4neg_v31s2_vs_laas.mp4'></video>
+              <img class='strip' src='videos/frames/pair_07_DoorClose_A4neg_v31s2_vs_laas_strip.png' alt='Paired Rollout Strip'/>
+            </div>
+            <div class="case-body">
+              <div class="stat-row">
+                <span>g13 (260 ep):</span>
+                <code>e0=93.5%</code> ·
+                <code>v2=98.8%</code> ·
+                <code>v31s2=98.1%</code> ·
+                <code>v31pl=92.7%</code>
+                <span class="muted">(v2 ef=3, to=0 | v31s2 ef=4, to=1)</span>
+              </div>
+              <div class='stat-row'><span>Stress Test:</span><code>L2: v31 95.0% vs async 8.8% / LAAS 96.2%</code> | <code>L4: v31 56.2% vs LAAS 96.2%</code> | <code>Decel+L4: v31 <b>92.5%</b> vs LAAS 50.0%</code></div>
+              <div class='stat-row'><span>Live Rollout Telemetry:</span><code>PhaseLock v31_s2 (Decel+L4): PASS 64st, closest_off=+9.6cm, min_dist=13.3cm</code> | <code>v2 LAAS (Decel+L4): FAIL 157st, closest_off=+13.1cm, min_dist=16.7cm</code></div>
+              <div class="explain-box"><b>Nguyên nhân vật lý &amp; mô hình:</b> Đóng cánh cửa tủ gắn bản lề trên băng tải giảm tốc <code>0.32 → 0.15 m/s</code> (<code>0.25a-0.04</code>, <code>L=4</code>). Trên strip live rollout <code>ep=5</code> (<code>robocasa 55</code>), kịch bản overshoot lặp lại y hệt <code>ScoopBall</code>: <code>v2 LAAS</code> nhảy theo token vận tốc đầu cao nên **vung cả cánh tay vọt lố sang trái <code>+13.1 cm</code> (<code>closest_step=23</code>, <code>min_dist=16.7cm</code>) từ rất sớm**, bỏ lại cánh cửa xanh vẫn mở toang <code>~90°</code> trôi khỏi băng (<code>FAIL 157st</code>). Trong khi đó <code>FastPhaseServo</code> ghìm pha kịp thời ở bước 52 (<code>min_dist=13.3cm</code>), gạt khít cửa vào tủ hoàn chỉnh (<code>PASS 64st</code>, cohort **<code>92.5%</code> vs <code>50.0%</code>**).</div>
+              <div class="fix-box"><b>Hướng xử lý:</b> Khẳng định <code>PhaseLock</code> không chỉ thắng ở tốc độ đồng nhất mà đặc biệt vượt trội khi băng tải giảm tốc.</div>
+            </div>
+          </div>
+        </article>
+
+
+        <article class="case-card">
+          <div class="case-head">
+            <div>
+              <h3>FruitDrop <small>(Nhặt trái cây thả vào tô đang di chuyển)</small></h3>
+              <p class="case-sub">Accel(+0.07) + L=4: v2 LAAS (PASS 95st, 82.5%) vs v31_stage2 (FAIL 132st, 42.5%) @ v_c=0.30, ep=1</p>
+            </div>
+            <span class="pill warn">Tăng Tốc + L=4: Tail Stall (LAAS 82.5% vs v31 42.5%)</span>
+          </div>
+          <div class="case-grid">
+            <div class="case-media">
+              <div class="vhead"><span id='caseBadge_FruitDrop' class='vbadge live'>Paired Live Model Rollout (Side-by-Side SAPIEN)</span></div>
+              <div class='vtabs'><button type='button' class='vtab active' data-vid='caseVid_FruitDrop' data-badge='caseBadge_FruitDrop' data-src='videos/pair_08_FruitDrop_A4pos_laas_vs_v31s2.mp4' data-poster='videos/posters/pair_08_FruitDrop_A4pos_laas_vs_v31s2.jpg' data-label='Paired Live Model Rollout (Side-by-Side SAPIEN)' data-cls='live' onclick='switchCaseVideo(this)'>Live Paired Rollout</button><button type='button' class='vtab' data-vid='caseVid_FruitDrop' data-badge='caseBadge_FruitDrop' data-src='videos/expert_FruitDrop.mp4' data-poster='videos/posters/expert_FruitDrop.jpg' data-label='Expert Reference Demo (Exterior + Wrist · v=0.31 m/s)' data-cls='expert' onclick='switchCaseVideo(this)'>Dual-View (Ext+Wrist)</button><button type='button' class='vtab' data-vid='caseVid_FruitDrop' data-badge='caseBadge_FruitDrop' data-src='videos/speedcmp_FruitDrop.mp4' data-poster='videos/posters/speedcmp_FruitDrop.jpg' data-label='Expert Reference Demo — Slow (v=0.10) vs Fast (v=0.40 m/s)' data-cls='speed' onclick='switchCaseVideo(this)'>So sánh Slow vs Fast</button></div>
+              <video id='caseVid_FruitDrop' controls playsinline muted loop preload='metadata' poster='videos/posters/pair_08_FruitDrop_A4pos_laas_vs_v31s2.jpg' src='videos/pair_08_FruitDrop_A4pos_laas_vs_v31s2.mp4'></video>
+              <img class='strip' src='videos/frames/pair_08_FruitDrop_A4pos_laas_vs_v31s2_strip.png' alt='Paired Rollout Strip'/>
+            </div>
+            <div class="case-body">
+              <div class="stat-row">
+                <span>g13 (260 ep):</span>
+                <code>e0=99.6%</code> ·
+                <code>v2=99.6%</code> ·
+                <code>v31s2=99.6%</code> ·
+                <code>v31pl=99.6%</code>
+                <span class="muted">(v2 ef=1, to=0 | v31s2 ef=1, to=0)</span>
+              </div>
+              <div class='stat-row'><span>Stress Test:</span><code>L2: v31 100.0% vs async 86.2% / LAAS 100.0%</code> | <code>L4: v31 100.0% vs LAAS 100.0%</code> | <code>Decel+L4: v31 <b>100.0%</b> vs LAAS 95.0%</code></div>
+              <div class='stat-row'><span>Live Rollout Telemetry:</span><code>v2 LAAS (Accel+L4): PASS 95st, closest_off=-3.4cm, min_dist=4.5cm, contact@st64 (-3.5cm)</code> | <code>PhaseLock v31_s2 (Accel+L4): FAIL 132st, closest_off=-6.8cm, min_dist=7.2cm</code></div>
+              <div class="explain-box"><b>Nguyên nhân vật lý &amp; mô hình:</b> Khi băng tải tăng tốc mạnh <code>0.14 → 0.40 m/s</code> (<code>0.30a+0.07</code>) với trễ <code>L=4</code>, live rollout (khung <code>65%</code>) phơi bày rõ lỗi đuôi chunk: <code>v2 LAAS</code> bám sát tô đỏ (<code>contact@st64 -3.5cm</code>, <code>min_dist=4.5cm</code>) thả quả cam lọt gọn vào giữa tô (<code>PASS 95st</code>), còn <code>v31_stage2</code> bị kẹt pha ở đuôi chunk khi servo phải tăng tốc nhanh hơn (<code>delta_s &gt; 0</code>) nên **buông quả cam rơi trễ <code>-6.8 cm</code> ngay sau chiếc tô xuống mặt băng tải trần (<code>min_dist=7.2cm</code>, <code>FAIL 132st</code>)**.</div>
+              <div class="fix-box"><b>Hướng xử lý:</b> Đã cài đặt <code>latency_predispatch</code> trong <code>PhaseLockRuntime</code> để phát slow call sớm hơn <code>L</code> step, tránh chạm trần chunk khi tăng tốc.</div>
+            </div>
+          </div>
+        </article>
+
+
+        <article class="case-card">
+          <div class="case-head">
+            <div>
+              <h3>ScanAim <small>(Chiếu giữ đầu quét đúng vùng mục tiêu trên khối đang chạy)</small></h3>
+              <p class="case-sub">v2 (FAIL 135st, 4.2%) vs v31_stage2 (FAIL 135st, 2.3%) @ v=0.25, ep=0, seed=1000</p>
+            </div>
+            <span class="pill bad">Đáy Bảng Thứ 2 Cùng WipeBoard (0–4.2%)</span>
+          </div>
+          <div class="case-grid">
+            <div class="case-media">
+              <div class="vhead"><span id='caseBadge_ScanAim' class='vbadge live'>Paired Live Model Rollout (Side-by-Side SAPIEN)</span></div>
+              <div class='vtabs'><button type='button' class='vtab active' data-vid='caseVid_ScanAim' data-badge='caseBadge_ScanAim' data-src='videos/pair_11_ScanAim_v2_vs_v31s2.mp4' data-poster='videos/posters/pair_11_ScanAim_v2_vs_v31s2.jpg' data-label='Paired Live Model Rollout (Side-by-Side SAPIEN)' data-cls='live' onclick='switchCaseVideo(this)'>Live Paired Rollout</button><button type='button' class='vtab' data-vid='caseVid_ScanAim' data-badge='caseBadge_ScanAim' data-src='videos/expert_ScanAim.mp4' data-poster='videos/posters/expert_ScanAim.jpg' data-label='Expert Reference Demo (Exterior + Wrist · v=0.31 m/s)' data-cls='expert' onclick='switchCaseVideo(this)'>Dual-View (Ext+Wrist)</button><button type='button' class='vtab' data-vid='caseVid_ScanAim' data-badge='caseBadge_ScanAim' data-src='videos/speedcmp_ScanAim.mp4' data-poster='videos/posters/speedcmp_ScanAim.jpg' data-label='Expert Reference Demo — Slow (v=0.10) vs Fast (v=0.40 m/s)' data-cls='speed' onclick='switchCaseVideo(this)'>So sánh Slow vs Fast</button></div>
+              <video id='caseVid_ScanAim' controls playsinline muted loop preload='metadata' poster='videos/posters/pair_11_ScanAim_v2_vs_v31s2.jpg' src='videos/pair_11_ScanAim_v2_vs_v31s2.mp4'></video>
+              <img class='strip' src='videos/frames/pair_11_ScanAim_v2_vs_v31s2_strip.png' alt='Paired Rollout Strip'/>
+            </div>
+            <div class="case-body">
+              <div class="stat-row">
+                <span>g13 (260 ep):</span>
+                <code>e0=0.0%</code> ·
+                <code>v2=4.2%</code> ·
+                <code>v31s2=2.3%</code> ·
+                <code>v31pl=3.1%</code>
+                <span class="muted">(v2 ef=229, to=20 | v31s2 ef=234, to=20)</span>
+              </div>
+              <div class='stat-row'><span>Stress Test:</span><code>L2: v31 1.2% vs async 0.0% / LAAS 3.8%</code> | <code>L4: v31 0.0% vs LAAS 2.5%</code> | <code>Decel+L4: v31 <b>0.0%</b> vs LAAS 0.0%</code></div>
+              <div class='stat-row'><span>Live Rollout Telemetry:</span><code>Clock-DEM v2 (L=0): FAIL 135st, closest_off=-4.0cm, min_dist=14.0cm</code> | <code>PhaseLock v31_s2 (L=0): FAIL 135st, closest_off=-4.1cm, min_dist=14.2cm</code></div>
+              <div class="explain-box"><b>Nguyên nhân vật lý &amp; mô hình:</b> Live rollout <code>ep=0</code> (<code>robocasa 109</code>) giải thích rõ vì sao <code>ScanAim</code> đứng bét cùng <code>WipeBoard</code> (88% <code>early_fail</code>): trong khung <code>40%</code>, cả <code>v2</code> lẫn <code>v31_stage2</code> cùng đưa đầu quét hướng vào hộp xám nhưng đều bị **giữ khoảng cách xa <code>~14.0–14.2 cm</code> và trễ sau vật <code>-4.0 cm</code> quanh bước 46–47**, sau đó **rút tay về sớm ở khung <code>65%</code>** khi chưa tích lũy đủ thời gian chiếu quét (<code>dwell time</code>). Do <code>n_obs_steps=1, history_buckets=0</code>, model không biết tiến trình dwell đã đủ hay chưa.</div>
+              <div class="fix-box"><b>Hướng xử lý:</b> Cần <code>history_buckets &gt; 0</code> để giữ trạng thái tiến trình dwell quét thay vì chỉ nhìn 1 frame hiện tại.</div>
+            </div>
+          </div>
+        </article>
+
+
+        <article class="case-card">
+          <div class="case-head">
+            <div>
+              <h3>TrayToBin <small>(Nhấc khay từ băng tải đưa sang thùng đích)</small></h3>
+              <p class="case-sub">v2 (PASS 68st, 97.3%) vs v31_stage2 (FAIL 90st, 85.8%) @ v=0.30, ep=1, seed=1000</p>
+            </div>
+            <span class="pill warn">Rơi Sớm Do Rung Pha v31 (-11.5 pp vs v2)</span>
+          </div>
+          <div class="case-grid">
+            <div class="case-media">
+              <div class="vhead"><span id='caseBadge_TrayToBin' class='vbadge live'>Paired Live Model Rollout (Side-by-Side SAPIEN)</span></div>
+              <div class='vtabs'><button type='button' class='vtab active' data-vid='caseVid_TrayToBin' data-badge='caseBadge_TrayToBin' data-src='videos/pair_12_TrayToBin_v2_vs_v31s2.mp4' data-poster='videos/posters/pair_12_TrayToBin_v2_vs_v31s2.jpg' data-label='Paired Live Model Rollout (Side-by-Side SAPIEN)' data-cls='live' onclick='switchCaseVideo(this)'>Live Paired Rollout</button><button type='button' class='vtab' data-vid='caseVid_TrayToBin' data-badge='caseBadge_TrayToBin' data-src='videos/expert_TrayToBin.mp4' data-poster='videos/posters/expert_TrayToBin.jpg' data-label='Expert Reference Demo (Exterior + Wrist · v=0.25 m/s)' data-cls='expert' onclick='switchCaseVideo(this)'>Dual-View (Ext+Wrist)</button><button type='button' class='vtab' data-vid='caseVid_TrayToBin' data-badge='caseBadge_TrayToBin' data-src='videos/speedcmp_TrayToBin.mp4' data-poster='videos/posters/speedcmp_TrayToBin.jpg' data-label='Expert Reference Demo — Slow (v=0.10) vs Fast (v=0.40 m/s)' data-cls='speed' onclick='switchCaseVideo(this)'>So sánh Slow vs Fast</button></div>
+              <video id='caseVid_TrayToBin' controls playsinline muted loop preload='metadata' poster='videos/posters/pair_12_TrayToBin_v2_vs_v31s2.jpg' src='videos/pair_12_TrayToBin_v2_vs_v31s2.mp4'></video>
+              <img class='strip' src='videos/frames/pair_12_TrayToBin_v2_vs_v31s2_strip.png' alt='Paired Rollout Strip'/>
+            </div>
+            <div class="case-body">
+              <div class="stat-row">
+                <span>g13 (260 ep):</span>
+                <code>e0=94.6%</code> ·
+                <code>v2=97.3%</code> ·
+                <code>v31s2=85.8%</code> ·
+                <code>v31pl=87.7%</code>
+                <span class="muted">(v2 ef=7, to=0 | v31s2 ef=37, to=0)</span>
+              </div>
+
+              <div class='stat-row'><span>Live Rollout Telemetry:</span><code>Clock-DEM v2 (L=0): PASS 68st, closest_off=+0.3cm, min_dist=2.7cm</code> | <code>PhaseLock v31_s2 (L=0): FAIL 90st, closest_off=-0.5cm, min_dist=2.1cm</code></div>
+              <div class="explain-box"><b>Nguyên nhân vật lý &amp; mô hình:</b> Nhấc khối đỏ từ khay trên băng tải đặt sang thùng xám bên cạnh (<code>v2</code> đạt <code>97.3%</code>, <code>v31_stage2</code> giảm còn <code>85.8%</code> với 37 <code>early_fail</code>). Trong live rollout <code>ep=1</code>, <code>v2</code> nhấc chuẩn ở bước 33 (<code>closest_off=+0.3cm, min_dist=2.7cm</code>) và thả khối đỏ lọt giữa thùng ở bước 68; còn <code>v31_stage2</code> khớp pha trễ hơn 6 bước (<code>closest_step=39, closest_off=-0.5cm</code>), đưa khối đỏ chạm và bật ra ở mép thùng (khung <code>65%–90%</code>), tay trống không ở bước 90.</div>
+              <div class="fix-box"><b>Hướng xử lý:</b> Giảm nhiễu <code>delta_s</code> (<code>deadzone</code>) trong pha kẹp giữ vật nặng ở <code>L=0</code>.</div>
+            </div>
+          </div>
+        </article>
+
+    </section>
+
+    <section id="gallery">
+      <h2 class="sec-title">6. Thư Viện Video Đầy Đủ 80 Task SWEEP-80 (Exterior + Wrist Cam)</h2>
+      <div class="callout info">
+        <b>80/80 Task Đều Có Video Song Nhãn (Exterior + Wrist):</b> Mỗi thẻ hiển thị clip H.264 <code>Expert Reference Demo (SWEEP-80 Dataset)</code> góc <code>Exterior (2×2)</code> bên trái + <code>Wrist Cam</code> bên phải ở tốc độ <code>v ≈ 0.28 m/s</code>, cho phép quan sát trực tiếp hình học gắp/thả và đối chiếu tỉ lệ thành công của 4 model. Video dùng <code>preload="none"</code> + ảnh thumbnail poster để trang mở tức thì.
+      </div>
+      <div class="filter-bar" id="galFilters">
+        <button type="button" class="fbtn active" data-filter="all" onclick="setGalFilter(this)">Tất cả (80)</button>
+        <button type="button" class="fbtn" data-filter="s20" onclick="setGalFilter(this)">Stress Test subset=20 (20)</button>
+        <button type="button" class="fbtn" data-filter="v2win" onclick="setGalFilter(this)">v2 Thắng Lớn (v2−e0 ≥ +15)</button>
+        <button type="button" class="fbtn" data-filter="plwin" onclick="setGalFilter(this)">PhaseLock Thắng L=0</button>
+        <button type="button" class="fbtn" data-filter="pldrop" onclick="setGalFilter(this)">PhaseLock Giảm Mạnh L=0</button>
+        <button type="button" class="fbtn" data-filter="hard" onclick="setGalFilter(this)">Task Khó Nhất (v2 &lt; 35%)</button>
+        <button type="button" class="fbtn" data-filter="decel" onclick="setGalFilter(this)">Decel+L4 Thắng Lớn</button>
+      </div>
+      <div class="controls">
+        <input type="search" id="galSearch" placeholder="Tìm tên task hoặc instruction..." oninput="renderGallery()" style="min-width:260px"/>
+        <label>Sắp xếp:
+          <select id="galSort" onchange="renderGallery()">
+            <option value="v2_desc">v2 Cao → Thấp</option>
+            <option value="v2_asc">v2 Thấp → Cao (Task khó nhất)</option>
+            <option value="dv2_desc">v2 − e0 Tăng mạnh nhất</option>
+            <option value="ds2_desc">v31s2 − v2 Tăng mạnh nhất</option>
+            <option value="ds2_asc">v31s2 − v2 Giảm mạnh nhất</option>
+            <option value="task_asc">Tên Task A → Z</option>
+          </select>
+        </label>
+        <span id="galCount" class="muted" style="font-weight:700">Đang hiển thị 80 / 80 video</span>
+      </div>
+      <div class="vid-grid" id="vidGalleryGrid"></div>
+    </section>
+
+    <section id="table-g13">
+      <h2 class="sec-title">7. Bảng Tương Tác Đầy Đủ 80 Task SWEEP-80 (g13)</h2>
+      <div class="controls">
+        <input type="search" id="g13Search" placeholder="Tìm tên task (vd: PinRelease, Insert)..." oninput="renderG13()"/>
+        <label>Sắp xếp:
+          <select id="g13Sort" onchange="renderG13()">
+            <option value="v2_desc">v2 Cao → Thấp</option>
+            <option value="v2_asc">v2 Thấp → Cao (Task khó nhất)</option>
+            <option value="dv2_desc">v2 − e0 Tăng mạnh nhất</option>
+            <option value="ds2_asc">v31s2 − v2 Giảm mạnh nhất</option>
+            <option value="ds2_desc">v31s2 − v2 Tăng mạnh nhất</option>
+          </select>
+        </label>
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Task</th><th>Video</th><th>e0 (%)</th><th>v2 (%)</th><th>v31_s2 (%)</th><th>v31_pl (%)</th><th>v2−e0</th><th>v31s2−v2</th><th>v2 Early-Fail</th><th>v2 Timeout</th><th>Avg Steps (OK)</th></tr></thead>
+          <tbody id="g13Body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="table-stress">
+      <h2 class="sec-title">8. Bảng Tương Tác Stress Test 20 Task (L=0 / L=2 / L=4 / Accel)</h2>
+      <div class="controls">
+        <input type="search" id="stressSearch" placeholder="Tìm task trong subset=20..." oninput="renderStress()"/>
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Task</th><th>Video</th><th>L0 v2</th><th>L0 v31</th><th>L2 v31</th><th>L2 async</th><th>L2 LAAS</th><th>L4 v31</th><th>L4 async</th><th>L4 LAAS</th><th>Acc v31</th><th>Acc v2</th><th>A4- v31</th><th>A4- LAAS</th><th>A4+ v31</th><th>A4+ LAAS</th></tr></thead>
+          <tbody id="stressBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="roadmap">
+      <h2 class="sec-title">9. Kết Luận &amp; Kế Hoạch Nâng Cấp PhaseLock-DEM v3.2</h2>
+      <div class="card">
+        <ol class="roadmap">
+          <li><b>[0 Retrain — Đã code &amp; test 41/41 pass] Latency-Aware Pre-Dispatch (<code>latency_predispatch=True</code>):</b> phát tín hiệu gọi slow planner sớm hơn <code>L</code> step trong <code>PhaseLockRuntime</code> (<code>policies/lerobot_policy_dem/src/lerobot_policy_dem/phase_servo.py</code>) để plan mới về kịp giữa chunk, xóa nút thắt 27% <code>cap_replans</code> trên <code>L=4</code> và <code>A4+</code>. Script <code>experiments/261202-dem-clock-sweep80/slurm/stress_test_predispatch.slurm</code> đã sẵn sàng chạy ngay khi GPU trống.</li>
+          <li><b>[0 Retrain] Bật lại Adaptive Replan đúng ngưỡng (<code>REPLAN_ERR_THRESH=0.08–0.12</code> thay vì <code>0.35</code>):</b> mở khóa khả năng phát hiện lệch quỹ đạo thật trên <code>--accel</code> và va chạm bất thường.</li>
+          <li><b>[0 Retrain / Tinh chỉnh nhỏ] Deadzone pha cho <code>on-track L=0</code>:</b> chỉ áp dụng hiệu chỉnh <code>delta_s</code> khi vượt deadzone (ví dụ <code>|delta_s| &gt; 0.015</code> hoặc khi <code>|v_accel|</code>/trễ xuất hiện) nhằm loại bỏ dao động vi mô làm hỏng các task latch siêu nhạy như <code>PinRelease</code>, đưa <code>L=0</code> từ <code>68.47%</code> về sát <code>70.6%+</code> của <code>v2</code>.</li>
+          <li><b>[Retrain thế hệ mới] Bổ sung bộ nhớ ngắn hạn (<code>history_buckets &gt; 0</code>):</b> giải quyết trực tiếp nhóm task đa pha/tiếp xúc tì lực như <code>WipeBoard (0%)</code> và <code>ScanAim (2–4%)</code> đang chiếm phần đáy bảng SWEEP-80.</li>
+        </ol>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="videoModal" class="modal-backdrop" onclick="if (event.target === this) closeVideoModal()">
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-head">
+      <div>
+        <h3 id="modalTitle">Task</h3>
+        <div id="modalPrompt" class="muted"></div>
+      </div>
+      <button type="button" class="modal-close" aria-label="Đóng" onclick="closeVideoModal()">&times;</button>
+    </div>
+    <div class="vhead" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <span id="modalBadge" class="vbadge expert">Expert Reference Demo (SWEEP-80 Dataset)</span>
+      <div id="modalTabs" class="vtabs" style="margin:0"></div>
+    </div>
+    <video id="modalVideo" controls playsinline muted loop></video>
+    <div id="modalStats" class="stat-row"></div>
+  </div>
+</div>
+
+<script>
+const G13_ROWS = [{"task": "AppleGrasp", "e0": 51.92, "v2": 58.46, "v31s2": 56.92, "v31pl": 48.85, "dv2": 6.5, "ds2": -1.5, "ef_v2": 97, "to_v2": 11, "steps_ok": 83.3}, {"task": "AxleSeat", "e0": 84.23, "v2": 98.46, "v31s2": 97.69, "v31pl": 94.62, "dv2": 14.2, "ds2": -0.8, "ef_v2": 4, "to_v2": 0, "steps_ok": 71.8}, {"task": "BeltCorner", "e0": 93.46, "v2": 95.0, "v31s2": 94.23, "v31pl": 93.46, "dv2": 1.5, "ds2": -0.8, "ef_v2": 0, "to_v2": 13, "steps_ok": 129.3}, {"task": "BeltSwap", "e0": 87.31, "v2": 93.85, "v31s2": 96.15, "v31pl": 91.54, "dv2": 6.5, "ds2": 2.3, "ef_v2": 14, "to_v2": 2, "steps_ok": 119.2}, {"task": "CakeTop", "e0": 56.15, "v2": 67.69, "v31s2": 70.77, "v31pl": 55.38, "dv2": 11.5, "ds2": 3.1, "ef_v2": 79, "to_v2": 5, "steps_ok": 73.8}, {"task": "CapPress", "e0": 83.08, "v2": 90.77, "v31s2": 89.62, "v31pl": 82.69, "dv2": 7.7, "ds2": -1.1, "ef_v2": 24, "to_v2": 0, "steps_ok": 71.4}, {"task": "CapSwipe", "e0": 96.54, "v2": 95.0, "v31s2": 93.85, "v31pl": 93.08, "dv2": -1.5, "ds2": -1.2, "ef_v2": 13, "to_v2": 0, "steps_ok": 85.7}, {"task": "CartCouple", "e0": 57.31, "v2": 79.23, "v31s2": 68.46, "v31pl": 55.77, "dv2": 21.9, "ds2": -10.8, "ef_v2": 51, "to_v2": 3, "steps_ok": 81.0}, {"task": "ClearArch", "e0": 96.15, "v2": 98.46, "v31s2": 98.46, "v31pl": 96.92, "dv2": 2.3, "ds2": 0.0, "ef_v2": 4, "to_v2": 0, "steps_ok": 67.5}, {"task": "ClipCard", "e0": 40.38, "v2": 41.54, "v31s2": 42.31, "v31pl": 25.0, "dv2": 1.2, "ds2": 0.8, "ef_v2": 136, "to_v2": 16, "steps_ok": 54.0}, {"task": "ClockHand", "e0": 18.46, "v2": 16.15, "v31s2": 17.69, "v31pl": 20.0, "dv2": -2.3, "ds2": 1.5, "ef_v2": 199, "to_v2": 19, "steps_ok": 83.0}, {"task": "ColorPress", "e0": 25.38, "v2": 33.46, "v31s2": 33.46, "v31pl": 33.08, "dv2": 8.1, "ds2": 0.0, "ef_v2": 144, "to_v2": 29, "steps_ok": 59.3}, {"task": "CrushLimitPick", "e0": 51.15, "v2": 63.46, "v31s2": 59.62, "v31pl": 59.23, "dv2": 12.3, "ds2": -3.8, "ef_v2": 44, "to_v2": 51, "steps_ok": 81.6}, {"task": "CullFlawed", "e0": 46.15, "v2": 34.23, "v31s2": 30.77, "v31pl": 37.31, "dv2": -11.9, "ds2": -3.5, "ef_v2": 157, "to_v2": 14, "steps_ok": 145.3}, {"task": "Decant", "e0": 94.62, "v2": 93.46, "v31s2": 85.38, "v31pl": 85.38, "dv2": -1.2, "ds2": -8.1, "ef_v2": 0, "to_v2": 17, "steps_ok": 163.6}, {"task": "DepthBand", "e0": 72.69, "v2": 89.23, "v31s2": 91.15, "v31pl": 90.77, "dv2": 16.5, "ds2": 1.9, "ef_v2": 23, "to_v2": 5, "steps_ok": 65.7}, {"task": "DivertPick", "e0": 93.85, "v2": 88.46, "v31s2": 88.08, "v31pl": 94.62, "dv2": -5.4, "ds2": -0.4, "ef_v2": 0, "to_v2": 30, "steps_ok": 92.8}, {"task": "DoorClose", "e0": 93.46, "v2": 98.85, "v31s2": 98.08, "v31pl": 92.69, "dv2": 5.4, "ds2": -0.8, "ef_v2": 3, "to_v2": 0, "steps_ok": 75.4}, {"task": "DrawerClose", "e0": 66.54, "v2": 90.38, "v31s2": 85.38, "v31pl": 83.46, "dv2": 23.8, "ds2": -5.0, "ef_v2": 21, "to_v2": 4, "steps_ok": 70.7}, {"task": "DrawerOpen", "e0": 98.08, "v2": 100.0, "v31s2": 100.0, "v31pl": 100.0, "dv2": 1.9, "ds2": 0.0, "ef_v2": 0, "to_v2": 0, "steps_ok": 74.3}, {"task": "DualPin", "e0": 76.15, "v2": 86.54, "v31s2": 79.23, "v31pl": 79.62, "dv2": 10.4, "ds2": -7.3, "ef_v2": 32, "to_v2": 3, "steps_ok": 63.7}, {"task": "EdgeFlush", "e0": 27.69, "v2": 65.38, "v31s2": 62.69, "v31pl": 64.62, "dv2": 37.7, "ds2": -2.7, "ef_v2": 80, "to_v2": 10, "steps_ok": 78.8}, {"task": "EdgeRecenter", "e0": 21.54, "v2": 36.92, "v31s2": 36.92, "v31pl": 13.46, "dv2": 15.4, "ds2": 0.0, "ef_v2": 127, "to_v2": 37, "steps_ok": 100.0}, {"task": "EvenLoad", "e0": 90.38, "v2": 92.31, "v31s2": 82.31, "v31pl": 97.69, "dv2": 1.9, "ds2": -10.0, "ef_v2": 20, "to_v2": 0, "steps_ok": 80.8}, {"task": "FaceUp", "e0": 51.54, "v2": 46.15, "v31s2": 42.31, "v31pl": 36.15, "dv2": -5.4, "ds2": -3.8, "ef_v2": 0, "to_v2": 140, "steps_ok": 148.4}, {"task": "FlapPost", "e0": 95.77, "v2": 98.46, "v31s2": 96.15, "v31pl": 99.23, "dv2": 2.7, "ds2": -2.3, "ef_v2": 4, "to_v2": 0, "steps_ok": 64.9}, {"task": "FlipLid", "e0": 15.38, "v2": 48.85, "v31s2": 58.08, "v31pl": 43.85, "dv2": 33.5, "ds2": 9.2, "ef_v2": 125, "to_v2": 8, "steps_ok": 89.4}, {"task": "FlushFit", "e0": 38.08, "v2": 50.0, "v31s2": 48.85, "v31pl": 44.23, "dv2": 11.9, "ds2": -1.1, "ef_v2": 112, "to_v2": 18, "steps_ok": 70.5}, {"task": "FruitDrop", "e0": 99.62, "v2": 99.62, "v31s2": 99.62, "v31pl": 99.62, "dv2": 0.0, "ds2": 0.0, "ef_v2": 1, "to_v2": 0, "steps_ok": 70.8}, {"task": "GapThread", "e0": 98.85, "v2": 99.62, "v31s2": 99.23, "v31pl": 99.23, "dv2": 0.8, "ds2": -0.4, "ef_v2": 1, "to_v2": 0, "steps_ok": 59.6}, {"task": "HandleGrasp", "e0": 77.31, "v2": 86.54, "v31s2": 84.23, "v31pl": 69.62, "dv2": 9.2, "ds2": -2.3, "ef_v2": 9, "to_v2": 26, "steps_ok": 87.4}, {"task": "HeapPick", "e0": 19.62, "v2": 28.08, "v31s2": 24.23, "v31pl": 27.31, "dv2": 8.5, "ds2": -3.8, "ef_v2": 152, "to_v2": 35, "steps_ok": 67.5}, {"task": "HexSocket", "e0": 20.0, "v2": 30.38, "v31s2": 24.62, "v31pl": 23.46, "dv2": 10.4, "ds2": -5.8, "ef_v2": 121, "to_v2": 60, "steps_ok": 84.0}, {"task": "HookRail", "e0": 96.15, "v2": 97.69, "v31s2": 90.77, "v31pl": 93.85, "dv2": 1.5, "ds2": -6.9, "ef_v2": 3, "to_v2": 3, "steps_ok": 70.3}, {"task": "KeySlot", "e0": 38.08, "v2": 48.85, "v31s2": 45.77, "v31pl": 54.23, "dv2": 10.8, "ds2": -3.1, "ef_v2": 29, "to_v2": 104, "steps_ok": 74.5}, {"task": "KitFill", "e0": 37.31, "v2": 70.0, "v31s2": 71.15, "v31pl": 78.08, "dv2": 32.7, "ds2": 1.2, "ef_v2": 74, "to_v2": 4, "steps_ok": 84.1}, {"task": "MatchAngle", "e0": 38.85, "v2": 42.69, "v31s2": 41.92, "v31pl": 44.23, "dv2": 3.8, "ds2": -0.8, "ef_v2": 137, "to_v2": 12, "steps_ok": 61.1}, {"task": "MeterInsert", "e0": 39.23, "v2": 29.62, "v31s2": 32.31, "v31pl": 45.77, "dv2": -9.6, "ds2": 2.7, "ef_v2": 183, "to_v2": 0, "steps_ok": 46.2}, {"task": "NamedPick", "e0": 31.15, "v2": 25.38, "v31s2": 23.85, "v31pl": 31.92, "dv2": -5.8, "ds2": -1.5, "ef_v2": 187, "to_v2": 7, "steps_ok": 101.6}, {"task": "NutRunDown", "e0": 16.15, "v2": 13.85, "v31s2": 13.85, "v31pl": 14.23, "dv2": -2.3, "ds2": 0.0, "ef_v2": 203, "to_v2": 21, "steps_ok": 76.8}, {"task": "OrderPick", "e0": 83.46, "v2": 87.69, "v31s2": 84.62, "v31pl": 90.77, "dv2": 4.2, "ds2": -3.1, "ef_v2": 31, "to_v2": 1, "steps_ok": 92.8}, {"task": "OrientPlace", "e0": 29.62, "v2": 20.38, "v31s2": 18.85, "v31pl": 18.85, "dv2": -9.2, "ds2": -1.5, "ef_v2": 190, "to_v2": 17, "steps_ok": 80.7}, {"task": "PatchCover", "e0": 31.92, "v2": 40.38, "v31s2": 40.0, "v31pl": 43.08, "dv2": 8.5, "ds2": -0.4, "ef_v2": 137, "to_v2": 18, "steps_ok": 75.4}, {"task": "PegPull", "e0": 84.62, "v2": 85.77, "v31s2": 82.31, "v31pl": 74.62, "dv2": 1.1, "ds2": -3.5, "ef_v2": 37, "to_v2": 0, "steps_ok": 71.3}, {"task": "PickPlace", "e0": 52.31, "v2": 61.15, "v31s2": 56.92, "v31pl": 45.38, "dv2": 8.8, "ds2": -4.2, "ef_v2": 68, "to_v2": 33, "steps_ok": 137.7}, {"task": "PinRelease", "e0": 53.85, "v2": 62.69, "v31s2": 39.23, "v31pl": 48.08, "dv2": 8.8, "ds2": -23.5, "ef_v2": 70, "to_v2": 27, "steps_ok": 73.2}, {"task": "PourFill", "e0": 98.85, "v2": 100.0, "v31s2": 99.62, "v31pl": 100.0, "dv2": 1.2, "ds2": -0.4, "ef_v2": 0, "to_v2": 0, "steps_ok": 64.0}, {"task": "PressButton", "e0": 99.23, "v2": 96.15, "v31s2": 91.54, "v31pl": 94.23, "dv2": -3.1, "ds2": -4.6, "ef_v2": 1, "to_v2": 9, "steps_ok": 65.0}, {"task": "PullCord", "e0": 50.38, "v2": 50.38, "v31s2": 43.46, "v31pl": 56.15, "dv2": 0.0, "ds2": -6.9, "ef_v2": 110, "to_v2": 19, "steps_ok": 63.6}, {"task": "RailBalance", "e0": 90.77, "v2": 86.92, "v31s2": 83.85, "v31pl": 91.54, "dv2": -3.8, "ds2": -3.1, "ef_v2": 29, "to_v2": 5, "steps_ok": 74.3}, {"task": "RampRoll", "e0": 98.08, "v2": 99.62, "v31s2": 98.85, "v31pl": 100.0, "dv2": 1.5, "ds2": -0.8, "ef_v2": 1, "to_v2": 0, "steps_ok": 59.5}, {"task": "Reach", "e0": 99.62, "v2": 98.85, "v31s2": 98.85, "v31pl": 100.0, "dv2": -0.8, "ds2": 0.0, "ef_v2": 3, "to_v2": 0, "steps_ok": 49.3}, {"task": "ReadPresent", "e0": 21.15, "v2": 15.0, "v31s2": 22.69, "v31pl": 19.62, "dv2": -6.1, "ds2": 7.7, "ef_v2": 174, "to_v2": 47, "steps_ok": 151.0}, {"task": "RelPlace", "e0": 91.92, "v2": 98.85, "v31s2": 99.23, "v31pl": 97.69, "dv2": 6.9, "ds2": 0.4, "ef_v2": 2, "to_v2": 1, "steps_ok": 71.1}, {"task": "RingHang", "e0": 83.46, "v2": 96.15, "v31s2": 96.15, "v31pl": 89.23, "dv2": 12.7, "ds2": 0.0, "ef_v2": 10, "to_v2": 0, "steps_ok": 70.8}, {"task": "RingHangTilt", "e0": 79.23, "v2": 91.54, "v31s2": 80.38, "v31pl": 75.77, "dv2": 12.3, "ds2": -11.2, "ef_v2": 18, "to_v2": 4, "steps_ok": 60.5}, {"task": "RockerToggle", "e0": 41.54, "v2": 36.54, "v31s2": 33.08, "v31pl": 35.38, "dv2": -5.0, "ds2": -3.5, "ef_v2": 154, "to_v2": 11, "steps_ok": 65.1}, {"task": "ScanAim", "e0": 0.0, "v2": 4.23, "v31s2": 2.31, "v31pl": 3.08, "dv2": 4.2, "ds2": -1.9, "ef_v2": 229, "to_v2": 20, "steps_ok": 47.5}, {"task": "ScoopBall", "e0": 75.77, "v2": 93.08, "v31s2": 93.85, "v31pl": 84.23, "dv2": 17.3, "ds2": 0.8, "ef_v2": 14, "to_v2": 4, "steps_ok": 78.2}, {"task": "SelectorSet", "e0": 33.85, "v2": 76.54, "v31s2": 65.0, "v31pl": 22.31, "dv2": 42.7, "ds2": -11.5, "ef_v2": 55, "to_v2": 6, "steps_ok": 86.9}, {"task": "SeqPress", "e0": 36.92, "v2": 69.62, "v31s2": 66.54, "v31pl": 68.46, "dv2": 32.7, "ds2": -3.1, "ef_v2": 30, "to_v2": 49, "steps_ok": 66.4}, {"task": "SheetEdgePick", "e0": 77.31, "v2": 96.92, "v31s2": 94.62, "v31pl": 98.46, "dv2": 19.6, "ds2": -2.3, "ef_v2": 0, "to_v2": 8, "steps_ok": 78.5}, {"task": "ShoeMat", "e0": 42.31, "v2": 99.23, "v31s2": 99.23, "v31pl": 93.85, "dv2": 56.9, "ds2": 0.0, "ef_v2": 2, "to_v2": 0, "steps_ok": 71.4}, {"task": "ShroudBore", "e0": 18.46, "v2": 31.15, "v31s2": 36.54, "v31pl": 41.54, "dv2": 12.7, "ds2": 5.4, "ef_v2": 178, "to_v2": 1, "steps_ok": 44.3}, {"task": "SideInsert", "e0": 10.38, "v2": 88.46, "v31s2": 87.69, "v31pl": 87.31, "dv2": 78.1, "ds2": -0.8, "ef_v2": 22, "to_v2": 8, "steps_ok": 54.7}, {"task": "SideLabel", "e0": 12.69, "v2": 45.77, "v31s2": 46.15, "v31pl": 26.15, "dv2": 33.1, "ds2": 0.4, "ef_v2": 131, "to_v2": 10, "steps_ok": 53.8}, {"task": "SoftSet", "e0": 91.92, "v2": 97.31, "v31s2": 99.62, "v31pl": 93.85, "dv2": 5.4, "ds2": 2.3, "ef_v2": 6, "to_v2": 1, "steps_ok": 71.2}, {"task": "SpringHold", "e0": 29.62, "v2": 26.54, "v31s2": 28.46, "v31pl": 43.08, "dv2": -3.1, "ds2": 1.9, "ef_v2": 59, "to_v2": 132, "steps_ok": 67.1}, {"task": "StampSeal", "e0": 99.62, "v2": 100.0, "v31s2": 99.23, "v31pl": 98.46, "dv2": 0.4, "ds2": -0.8, "ef_v2": 0, "to_v2": 0, "steps_ok": 52.4}, {"task": "SwingLoad", "e0": 45.0, "v2": 75.0, "v31s2": 65.38, "v31pl": 61.92, "dv2": 30.0, "ds2": -9.6, "ef_v2": 2, "to_v2": 63, "steps_ok": 155.4}, {"task": "TareLoad", "e0": 25.77, "v2": 56.15, "v31s2": 54.23, "v31pl": 41.92, "dv2": 30.4, "ds2": -1.9, "ef_v2": 0, "to_v2": 114, "steps_ok": 191.9}, {"task": "ThreadLoop", "e0": 94.23, "v2": 100.0, "v31s2": 99.62, "v31pl": 98.46, "dv2": 5.8, "ds2": -0.4, "ef_v2": 0, "to_v2": 0, "steps_ok": 57.8}, {"task": "Topple", "e0": 99.62, "v2": 100.0, "v31s2": 100.0, "v31pl": 100.0, "dv2": 0.4, "ds2": 0.0, "ef_v2": 0, "to_v2": 0, "steps_ok": 92.4}, {"task": "ToteUnload", "e0": 65.0, "v2": 60.38, "v31s2": 57.69, "v31pl": 65.38, "dv2": -4.6, "ds2": -2.7, "ef_v2": 95, "to_v2": 8, "steps_ok": 71.8}, {"task": "TrayLift", "e0": 99.23, "v2": 98.46, "v31s2": 98.46, "v31pl": 97.69, "dv2": -0.8, "ds2": 0.0, "ef_v2": 0, "to_v2": 4, "steps_ok": 92.3}, {"task": "TrayToBin", "e0": 94.62, "v2": 97.31, "v31s2": 85.77, "v31pl": 87.69, "dv2": 2.7, "ds2": -11.5, "ef_v2": 7, "to_v2": 0, "steps_ok": 79.8}, {"task": "TurntablePick", "e0": 87.69, "v2": 88.08, "v31s2": 85.38, "v31pl": 84.23, "dv2": 0.4, "ds2": -2.7, "ef_v2": 11, "to_v2": 20, "steps_ok": 70.6}, {"task": "Uncover", "e0": 80.77, "v2": 95.77, "v31s2": 85.77, "v31pl": 75.0, "dv2": 15.0, "ds2": -10.0, "ef_v2": 11, "to_v2": 0, "steps_ok": 76.7}, {"task": "UprightBottle", "e0": 98.08, "v2": 100.0, "v31s2": 100.0, "v31pl": 100.0, "dv2": 1.9, "ds2": 0.0, "ef_v2": 0, "to_v2": 0, "steps_ok": 164.4}, {"task": "WipeBoard", "e0": 0.77, "v2": 0.0, "v31s2": 0.38, "v31pl": 1.54, "dv2": -0.8, "ds2": 0.4, "ef_v2": 240, "to_v2": 20, "steps_ok": 0.0}];
+const STRESS_ROWS = [{"task": "FruitDrop", "l0_v2": 100.0, "l0_v31": 100.0, "l2_v31": 100.0, "l2_asy": 86.25, "l2_laa": 100.0, "l4_v31": 100.0, "l4_asy": 26.25, "l4_laa": 100.0, "ac_v31": 90.0, "ac_v2": 95.0, "a4n_v31": 100.0, "a4n_laa": 95.0, "a4p_v31": 42.5, "a4p_laa": 82.5}, {"task": "HandleGrasp", "l0_v2": 85.0, "l0_v31": 81.25, "l2_v31": 70.0, "l2_asy": 3.75, "l2_laa": 83.75, "l4_v31": 36.25, "l4_asy": 0.0, "l4_laa": 82.5, "ac_v31": 31.25, "ac_v2": 30.0, "a4n_v31": 70.0, "a4n_laa": 50.0, "a4p_v31": 2.5, "a4p_laa": 5.0}, {"task": "OrientPlace", "l0_v2": 18.75, "l0_v31": 15.0, "l2_v31": 22.5, "l2_asy": 0.0, "l2_laa": 23.75, "l4_v31": 3.75, "l4_asy": 0.0, "l4_laa": 25.0, "ac_v31": 2.5, "ac_v2": 1.25, "a4n_v31": 0.0, "a4n_laa": 2.5, "a4p_v31": 0.0, "a4p_laa": 0.0}, {"task": "ClipCard", "l0_v2": 40.0, "l0_v31": 33.75, "l2_v31": 31.25, "l2_asy": 3.75, "l2_laa": 47.5, "l4_v31": 25.0, "l4_asy": 0.0, "l4_laa": 30.0, "ac_v31": 41.25, "ac_v2": 35.0, "a4n_v31": 0.0, "a4n_laa": 10.0, "a4p_v31": 45.0, "a4p_laa": 70.0}, {"task": "DoorClose", "l0_v2": 98.75, "l0_v31": 96.25, "l2_v31": 95.0, "l2_asy": 8.75, "l2_laa": 96.25, "l4_v31": 56.25, "l4_asy": 0.0, "l4_laa": 96.25, "ac_v31": 31.25, "ac_v2": 32.5, "a4n_v31": 92.5, "a4n_laa": 50.0, "a4p_v31": 0.0, "a4p_laa": 12.5}, {"task": "HookRail", "l0_v2": 97.5, "l0_v31": 95.0, "l2_v31": 87.5, "l2_asy": 0.0, "l2_laa": 95.0, "l4_v31": 20.0, "l4_asy": 0.0, "l4_laa": 95.0, "ac_v31": 11.25, "ac_v2": 5.0, "a4n_v31": 62.5, "a4n_laa": 10.0, "a4p_v31": 0.0, "a4p_laa": 0.0}, {"task": "GapThread", "l0_v2": 100.0, "l0_v31": 98.75, "l2_v31": 93.75, "l2_asy": 2.5, "l2_laa": 100.0, "l4_v31": 48.75, "l4_asy": 0.0, "l4_laa": 97.5, "ac_v31": 62.5, "ac_v2": 58.75, "a4n_v31": 60.0, "a4n_laa": 100.0, "a4p_v31": 0.0, "a4p_laa": 17.5}, {"task": "DivertPick", "l0_v2": 87.5, "l0_v31": 83.75, "l2_v31": 77.5, "l2_asy": 3.75, "l2_laa": 96.25, "l4_v31": 32.5, "l4_asy": 0.0, "l4_laa": 80.0, "ac_v31": 1.25, "ac_v2": 0.0, "a4n_v31": 52.5, "a4n_laa": 0.0, "a4p_v31": 0.0, "a4p_laa": 0.0}, {"task": "CartCouple", "l0_v2": 80.0, "l0_v31": 66.25, "l2_v31": 62.5, "l2_asy": 20.0, "l2_laa": 73.75, "l4_v31": 30.0, "l4_asy": 13.75, "l4_laa": 71.25, "ac_v31": 37.5, "ac_v2": 33.75, "a4n_v31": 35.0, "a4n_laa": 55.0, "a4p_v31": 0.0, "a4p_laa": 0.0}, {"task": "TareLoad", "l0_v2": 58.75, "l0_v31": 57.5, "l2_v31": 31.25, "l2_asy": 1.25, "l2_laa": 31.25, "l4_v31": 2.5, "l4_asy": 0.0, "l4_laa": 35.0, "ac_v31": 3.75, "ac_v2": 2.5, "a4n_v31": 32.5, "a4n_laa": 2.5, "a4p_v31": 0.0, "a4p_laa": 0.0}, {"task": "CullFlawed", "l0_v2": 31.25, "l0_v31": 23.75, "l2_v31": 21.25, "l2_asy": 5.0, "l2_laa": 25.0, "l4_v31": 2.5, "l4_asy": 6.25, "l4_laa": 32.5, "ac_v31": 5.0, "ac_v2": 6.25, "a4n_v31": 15.0, "a4n_laa": 2.5, "a4p_v31": 0.0, "a4p_laa": 5.0}, {"task": "KitFill", "l0_v2": 66.25, "l0_v31": 70.0, "l2_v31": 66.25, "l2_asy": 11.25, "l2_laa": 66.25, "l4_v31": 57.5, "l4_asy": 0.0, "l4_laa": 67.5, "ac_v31": 10.0, "ac_v2": 3.75, "a4n_v31": 35.0, "a4n_laa": 7.5, "a4p_v31": 0.0, "a4p_laa": 0.0}, {"task": "MeterInsert", "l0_v2": 27.5, "l0_v31": 31.25, "l2_v31": 25.0, "l2_asy": 0.0, "l2_laa": 37.5, "l4_v31": 13.75, "l4_asy": 0.0, "l4_laa": 28.75, "ac_v31": 0.0, "ac_v2": 1.25, "a4n_v31": 0.0, "a4n_laa": 0.0, "a4p_v31": 0.0, "a4p_laa": 0.0}, {"task": "NamedPick", "l0_v2": 32.5, "l0_v31": 30.0, "l2_v31": 26.25, "l2_asy": 2.5, "l2_laa": 35.0, "l4_v31": 21.25, "l4_asy": 0.0, "l4_laa": 27.5, "ac_v31": 0.0, "ac_v2": 0.0, "a4n_v31": 15.0, "a4n_laa": 0.0, "a4p_v31": 0.0, "a4p_laa": 2.5}, {"task": "ScoopBall", "l0_v2": 86.25, "l0_v31": 91.25, "l2_v31": 90.0, "l2_asy": 0.0, "l2_laa": 91.25, "l4_v31": 65.0, "l4_asy": 0.0, "l4_laa": 82.5, "ac_v31": 70.0, "ac_v2": 70.0, "a4n_v31": 90.0, "a4n_laa": 17.5, "a4p_v31": 52.5, "a4p_laa": 70.0}, {"task": "ScanAim", "l0_v2": 2.5, "l0_v31": 1.25, "l2_v31": 1.25, "l2_asy": 0.0, "l2_laa": 3.75, "l4_v31": 0.0, "l4_asy": 0.0, "l4_laa": 2.5, "ac_v31": 0.0, "ac_v2": 0.0, "a4n_v31": 0.0, "a4n_laa": 0.0, "a4p_v31": 0.0, "a4p_laa": 0.0}, {"task": "UprightBottle", "l0_v2": 100.0, "l0_v31": 100.0, "l2_v31": 100.0, "l2_asy": 55.0, "l2_laa": 100.0, "l4_v31": 96.25, "l4_asy": 6.25, "l4_laa": 98.75, "ac_v31": 97.5, "ac_v2": 98.75, "a4n_v31": 97.5, "a4n_laa": 95.0, "a4p_v31": 62.5, "a4p_laa": 100.0}, {"task": "PickPlace", "l0_v2": 55.0, "l0_v31": 48.75, "l2_v31": 43.75, "l2_asy": 11.25, "l2_laa": 40.0, "l4_v31": 25.0, "l4_asy": 0.0, "l4_laa": 62.5, "ac_v31": 17.5, "ac_v2": 16.25, "a4n_v31": 52.5, "a4n_laa": 7.5, "a4p_v31": 2.5, "a4p_laa": 12.5}, {"task": "SeqPress", "l0_v2": 58.75, "l0_v31": 50.0, "l2_v31": 43.75, "l2_asy": 0.0, "l2_laa": 60.0, "l4_v31": 26.25, "l4_asy": 0.0, "l4_laa": 58.75, "ac_v31": 33.75, "ac_v2": 31.25, "a4n_v31": 15.0, "a4n_laa": 75.0, "a4p_v31": 0.0, "a4p_laa": 0.0}, {"task": "DrawerClose", "l0_v2": 92.5, "l0_v31": 83.75, "l2_v31": 80.0, "l2_asy": 37.5, "l2_laa": 93.75, "l4_v31": 57.5, "l4_asy": 7.5, "l4_laa": 90.0, "ac_v31": 33.75, "ac_v2": 33.75, "a4n_v31": 65.0, "a4n_laa": 22.5, "a4p_v31": 20.0, "a4p_laa": 35.0}];
+const VIDEO_GALLERY = [{"task": "AppleGrasp", "prompt": "pick up the blue can from the conveyor belt", "mp4": "videos/expert_AppleGrasp.mp4", "poster": "videos/posters/expert_AppleGrasp.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.311, "length": 76, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 51.92, "v2": 58.46, "v31s2": 56.92, "v31pl": 48.85, "dv2": 6.5, "ds2": -1.5, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "AxleSeat", "prompt": "seat the rod in the notched carrier on the conveyor belt", "mp4": "videos/expert_AxleSeat.mp4", "poster": "videos/posters/expert_AxleSeat.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.31, "length": 59, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 84.23, "v2": 98.46, "v31s2": 97.69, "v31pl": 94.62, "dv2": 14.2, "ds2": -0.8, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "BeltCorner", "prompt": "move the yellow box from the main conveyor onto the branch conveyor", "mp4": "videos/expert_BeltCorner.mp4", "poster": "videos/posters/expert_BeltCorner.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.311, "length": 120, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 93.46, "v2": 95.0, "v31s2": 94.23, "v31pl": 93.46, "dv2": 1.5, "ds2": -0.8, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "BeltSwap", "prompt": "move the red box from the far conveyor belt onto the near conveyor belt", "mp4": "videos/expert_BeltSwap.mp4", "poster": "videos/posters/expert_BeltSwap.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.25, "length": 110, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 87.31, "v2": 93.85, "v31s2": 96.15, "v31pl": 91.54, "dv2": 6.5, "ds2": 2.3, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "CakeTop", "prompt": "put the red box inside the printed target zone on the cake on the conveyor belt", "mp4": "videos/expert_CakeTop.mp4", "poster": "videos/posters/expert_CakeTop.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.313, "length": 68, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 56.15, "v2": 67.69, "v31s2": 70.77, "v31pl": 55.38, "dv2": 11.5, "ds2": 3.1, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "CapPress", "prompt": "press the cap onto the jar on the conveyor belt", "mp4": "videos/expert_CapPress.mp4", "poster": "videos/posters/expert_CapPress.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.25, "length": 62, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 83.08, "v2": 90.77, "v31s2": 89.62, "v31pl": 82.69, "dv2": 7.7, "ds2": -1.1, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "CapSwipe", "prompt": "swipe the cap off the block on the conveyor belt", "mp4": "videos/expert_CapSwipe.mp4", "poster": "videos/posters/expert_CapSwipe.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.31, "length": 61, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 96.54, "v2": 95.0, "v31s2": 93.85, "v31pl": 93.08, "dv2": -1.5, "ds2": -1.2, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "CartCouple", "prompt": "hold the front cart until the following cart couples to it, then let the pair ride on", "mp4": "videos/expert_CartCouple.mp4", "poster": "videos/posters/expert_CartCouple.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.25, "length": 70, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 57.31, "v2": 79.23, "v31s2": 68.46, "v31pl": 55.77, "dv2": 21.9, "ds2": -10.8, "in_s20": true, "l2_v31": 62.5, "l4_v31": 30.0, "a4n_v31": 35.0, "a4n_laa": 55.0, "a4n_diff": -20.0}, {"task": "ClearArch", "prompt": "put the red box in the pallet bin and pull your hand clear of the arch", "mp4": "videos/expert_ClearArch.mp4", "poster": "videos/posters/expert_ClearArch.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.25, "length": 56, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 96.15, "v2": 98.46, "v31s2": 98.46, "v31pl": 96.92, "dv2": 2.3, "ds2": 0.0, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "ClipCard", "prompt": "slide the shim under the clip on the conveyor belt", "mp4": "videos/expert_ClipCard.mp4", "poster": "videos/posters/expert_ClipCard.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.242, "length": 47, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 40.38, "v2": 41.54, "v31s2": 42.31, "v31pl": 25.0, "dv2": 1.2, "ds2": 0.8, "in_s20": true, "l2_v31": 31.25, "l4_v31": 25.0, "a4n_v31": 0.0, "a4n_laa": 10.0, "a4n_diff": -10.0}, {"task": "ClockHand", "prompt": "turn the gauge needle 40 degrees clockwise on the conveyor belt", "mp4": "videos/expert_ClockHand.mp4", "poster": "videos/posters/expert_ClockHand.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.31, "length": 83, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 18.46, "v2": 16.15, "v31s2": 17.69, "v31pl": 20.0, "dv2": -2.3, "ds2": 1.5, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "ColorPress", "prompt": "press the green button on the conveyor belt", "mp4": "videos/expert_ColorPress.mp4", "poster": "videos/posters/expert_ColorPress.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.255, "length": 58, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 25.38, "v2": 33.46, "v31s2": 33.46, "v31pl": 33.08, "dv2": 8.1, "ds2": 0.0, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "CrushLimitPick", "prompt": "pick up the crushable shell from the conveyor belt without squashing it", "mp4": "videos/expert_CrushLimitPick.mp4", "poster": "videos/posters/expert_CrushLimitPick.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.248, "length": 72, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 51.15, "v2": 63.46, "v31s2": 59.62, "v31pl": 59.23, "dv2": 12.3, "ds2": -3.8, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "CullFlawed", "prompt": "inspect the blue box on the conveyor belt: if it carries a defect band, put it in the reject bin; otherwise leave it alone and let it ride past", "mp4": "videos/expert_CullFlawed.mp4", "poster": "videos/posters/expert_CullFlawed.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.313, "length": 78, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 46.15, "v2": 34.23, "v31s2": 30.77, "v31pl": 37.31, "dv2": -11.9, "ds2": -3.5, "in_s20": true, "l2_v31": 21.25, "l4_v31": 2.5, "a4n_v31": 15.0, "a4n_laa": 2.5, "a4n_diff": 12.5}, {"task": "Decant", "prompt": "tip the ball out of the blue cup into the bin without touching the ball", "mp4": "videos/expert_Decant.mp4", "poster": "videos/posters/expert_Decant.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.28, "length": 160, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 94.62, "v2": 93.46, "v31s2": 85.38, "v31pl": 85.38, "dv2": -1.2, "ds2": -8.1, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "DepthBand", "prompt": "press the plunger down to the painted band and hold it there", "mp4": "videos/expert_DepthBand.mp4", "poster": "videos/posters/expert_DepthBand.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.309, "length": 53, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 72.69, "v2": 89.23, "v31s2": 91.15, "v31pl": 90.77, "dv2": 16.5, "ds2": 1.9, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "DivertPick", "prompt": "pick up the block as the plough pushes it across the conveyor belt", "mp4": "videos/expert_DivertPick.mp4", "poster": "videos/posters/expert_DivertPick.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.311, "length": 69, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 93.85, "v2": 88.46, "v31s2": 88.08, "v31pl": 94.62, "dv2": -5.4, "ds2": -0.4, "in_s20": true, "l2_v31": 77.5, "l4_v31": 32.5, "a4n_v31": 52.5, "a4n_laa": 0.0, "a4n_diff": 52.5}, {"task": "DoorClose", "prompt": "swing the cabinet door shut on the conveyor belt", "mp4": "videos/expert_DoorClose.mp4", "poster": "videos/posters/expert_DoorClose.jpg", "pair_mp4": "videos/pair_07_DoorClose_A4neg_v31s2_vs_laas.mp4", "pair_poster": "videos/posters/pair_07_DoorClose_A4neg_v31s2_vs_laas.jpg", "speed": 0.31, "length": 60, "speedcmp_mp4": "videos/speedcmp_DoorClose.mp4", "speedcmp_poster": "videos/posters/speedcmp_DoorClose.jpg", "slow_speed": 0.101, "fast_speed": 0.4, "e0": 93.46, "v2": 98.85, "v31s2": 98.08, "v31pl": 92.69, "dv2": 5.4, "ds2": -0.8, "in_s20": true, "l2_v31": 95.0, "l4_v31": 56.25, "a4n_v31": 92.5, "a4n_laa": 50.0, "a4n_diff": 42.5}, {"task": "DrawerClose", "prompt": "push the drawer shut on the conveyor belt", "mp4": "videos/expert_DrawerClose.mp4", "poster": "videos/posters/expert_DrawerClose.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.31, "length": 58, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 66.54, "v2": 90.38, "v31s2": 85.38, "v31pl": 83.46, "dv2": 23.8, "ds2": -5.0, "in_s20": true, "l2_v31": 80.0, "l4_v31": 57.5, "a4n_v31": 65.0, "a4n_laa": 22.5, "a4n_diff": 42.5}, {"task": "DrawerOpen", "prompt": "slide the drawer tray open on the conveyor belt and let go", "mp4": "videos/expert_DrawerOpen.mp4", "poster": "videos/posters/expert_DrawerOpen.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.31, "length": 72, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 98.08, "v2": 100.0, "v31s2": 100.0, "v31pl": 100.0, "dv2": 1.9, "ds2": 0.0, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "DualPin", "prompt": "fit the bracket onto both pins on the conveyor belt", "mp4": "videos/expert_DualPin.mp4", "poster": "videos/posters/expert_DualPin.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.25, "length": 56, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 76.15, "v2": 86.54, "v31s2": 79.23, "v31pl": 79.62, "dv2": 10.4, "ds2": -7.3, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "EdgeFlush", "prompt": "push the green box flush against the tray's rail on the conveyor belt", "mp4": "videos/expert_EdgeFlush.mp4", "poster": "videos/posters/expert_EdgeFlush.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.25, "length": 71, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 27.69, "v2": 65.38, "v31s2": 62.69, "v31pl": 64.62, "dv2": 37.7, "ds2": -2.7, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "EdgeRecenter", "prompt": "move the overhanging blue box back onto the middle of the conveyor belt", "mp4": "videos/expert_EdgeRecenter.mp4", "poster": "videos/posters/expert_EdgeRecenter.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.31, "length": 90, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 21.54, "v2": 36.92, "v31s2": 36.92, "v31pl": 13.46, "dv2": 15.4, "ds2": 0.0, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "EvenLoad", "prompt": "lay the bar evenly across both pads on the conveyor belt", "mp4": "videos/expert_EvenLoad.mp4", "poster": "videos/posters/expert_EvenLoad.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.249, "length": 72, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 90.38, "v2": 92.31, "v31s2": 82.31, "v31pl": 97.69, "dv2": 1.9, "ds2": -10.0, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "FaceUp", "prompt": "set the die down on the pad with its red face up", "mp4": "videos/expert_FaceUp.mp4", "poster": "videos/posters/expert_FaceUp.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.303, "length": 138, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 51.54, "v2": 46.15, "v31s2": 42.31, "v31pl": 36.15, "dv2": -5.4, "ds2": -3.8, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "FlapPost", "prompt": "post the green can through the flap of the bin on the conveyor belt", "mp4": "videos/expert_FlapPost.mp4", "poster": "videos/posters/expert_FlapPost.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.308, "length": 51, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 95.77, "v2": 98.46, "v31s2": 96.15, "v31pl": 99.23, "dv2": 2.7, "ds2": -2.3, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "FlipLid", "prompt": "flip open the lid of the box on the conveyor belt", "mp4": "videos/expert_FlipLid.mp4", "poster": "videos/posters/expert_FlipLid.jpg", "pair_mp4": "videos/pair_03_FlipLid_v31s2_vs_v2.mp4", "pair_poster": "videos/posters/pair_03_FlipLid_v31s2_vs_v2.jpg", "speed": 0.311, "length": 67, "speedcmp_mp4": "videos/speedcmp_FlipLid.mp4", "speedcmp_poster": "videos/posters/speedcmp_FlipLid.jpg", "slow_speed": 0.103, "fast_speed": 0.398, "e0": 15.38, "v2": 48.85, "v31s2": 58.08, "v31pl": 43.85, "dv2": 33.5, "ds2": 9.2, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "FlushFit", "prompt": "seat the blue can in the well on the conveyor carrier where its top sits flush", "mp4": "videos/expert_FlushFit.mp4", "poster": "videos/posters/expert_FlushFit.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.31, "length": 64, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 38.08, "v2": 50.0, "v31s2": 48.85, "v31pl": 44.23, "dv2": 11.9, "ds2": -1.1, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "FruitDrop", "prompt": "put the lemon into the red bowl on the conveyor belt", "mp4": "videos/expert_FruitDrop.mp4", "poster": "videos/posters/expert_FruitDrop.jpg", "pair_mp4": "videos/pair_08_FruitDrop_A4pos_laas_vs_v31s2.mp4", "pair_poster": "videos/posters/pair_08_FruitDrop_A4pos_laas_vs_v31s2.jpg", "speed": 0.311, "length": 64, "speedcmp_mp4": "videos/speedcmp_FruitDrop.mp4", "speedcmp_poster": "videos/posters/speedcmp_FruitDrop.jpg", "slow_speed": 0.101, "fast_speed": 0.397, "e0": 99.62, "v2": 99.62, "v31s2": 99.62, "v31pl": 99.62, "dv2": 0.0, "ds2": 0.0, "in_s20": true, "l2_v31": 100.0, "l4_v31": 100.0, "a4n_v31": 100.0, "a4n_laa": 95.0, "a4n_diff": 5.0}, {"task": "GapThread", "prompt": "lower the yellow box into the slot of the crate without touching the dividers", "mp4": "videos/expert_GapThread.mp4", "poster": "videos/posters/expert_GapThread.jpg", "pair_mp4": "videos/pair_04_GapThread_L2_v31s2_vs_async.mp4", "pair_poster": "videos/posters/pair_04_GapThread_L2_v31s2_vs_async.jpg", "speed": 0.257, "length": 49, "speedcmp_mp4": "videos/speedcmp_GapThread.mp4", "speedcmp_poster": "videos/posters/speedcmp_GapThread.jpg", "slow_speed": 0.102, "fast_speed": 0.399, "e0": 98.85, "v2": 99.62, "v31s2": 99.23, "v31pl": 99.23, "dv2": 0.8, "ds2": -0.4, "in_s20": true, "l2_v31": 93.75, "l4_v31": 48.75, "a4n_v31": 60.0, "a4n_laa": 100.0, "a4n_diff": -40.0}, {"task": "HandleGrasp", "prompt": "pick up the basket by its handle", "mp4": "videos/expert_HandleGrasp.mp4", "poster": "videos/posters/expert_HandleGrasp.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.249, "length": 77, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 77.31, "v2": 86.54, "v31s2": 84.23, "v31pl": 69.62, "dv2": 9.2, "ds2": -2.3, "in_s20": true, "l2_v31": 70.0, "l4_v31": 36.25, "a4n_v31": 70.0, "a4n_laa": 50.0, "a4n_diff": 20.0}, {"task": "HeapPick", "prompt": "lift a part out of the packed tray on the conveyor belt", "mp4": "videos/expert_HeapPick.mp4", "poster": "videos/posters/expert_HeapPick.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.25, "length": 61, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 19.62, "v2": 28.08, "v31s2": 24.23, "v31pl": 27.31, "dv2": 8.5, "ds2": -3.8, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "HexSocket", "prompt": "seat the hex bit into the hex socket on the conveyor belt", "mp4": "videos/expert_HexSocket.mp4", "poster": "videos/posters/expert_HexSocket.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.241, "length": 51, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 20.0, "v2": 30.38, "v31s2": 24.62, "v31pl": 23.46, "dv2": 10.4, "ds2": -5.8, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "HookRail", "prompt": "hang the saddle on the rack's rail on the conveyor belt", "mp4": "videos/expert_HookRail.mp4", "poster": "videos/posters/expert_HookRail.jpg", "pair_mp4": "videos/pair_05_HookRail_L4_laas_vs_v31s2.mp4", "pair_poster": "videos/posters/pair_05_HookRail_L4_laas_vs_v31s2.jpg", "speed": 0.25, "length": 61, "speedcmp_mp4": "videos/speedcmp_HookRail.mp4", "speedcmp_poster": "videos/posters/speedcmp_HookRail.jpg", "slow_speed": 0.104, "fast_speed": 0.398, "e0": 96.15, "v2": 97.69, "v31s2": 90.77, "v31pl": 93.85, "dv2": 1.5, "ds2": -6.9, "in_s20": true, "l2_v31": 87.5, "l4_v31": 20.0, "a4n_v31": 62.5, "a4n_laa": 10.0, "a4n_diff": 52.5}, {"task": "KeySlot", "prompt": "slide the blue part along its slot and lift it off the carrier", "mp4": "videos/expert_KeySlot.mp4", "poster": "videos/posters/expert_KeySlot.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.311, "length": 62, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 38.08, "v2": 48.85, "v31s2": 45.77, "v31pl": 54.23, "dv2": 10.8, "ds2": -3.1, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "KitFill", "prompt": "put the yellow box into the empty cell of the kit tray on the conveyor belt", "mp4": "videos/expert_KitFill.mp4", "poster": "videos/posters/expert_KitFill.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.248, "length": 71, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 37.31, "v2": 70.0, "v31s2": 71.15, "v31pl": 78.08, "dv2": 32.7, "ds2": 1.2, "in_s20": true, "l2_v31": 66.25, "l4_v31": 57.5, "a4n_v31": 35.0, "a4n_laa": 7.5, "a4n_diff": 27.5}, {"task": "MatchAngle", "prompt": "put the puck in the round cradle with its arrow pointing the same way as the display arrow", "mp4": "videos/expert_MatchAngle.mp4", "poster": "videos/posters/expert_MatchAngle.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.257, "length": 53, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 38.85, "v2": 42.69, "v31s2": 41.92, "v31pl": 44.23, "dv2": 3.8, "ds2": -0.8, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "MeterInsert", "prompt": "insert the rod until the painted band meets the bore mouth", "mp4": "videos/expert_MeterInsert.mp4", "poster": "videos/posters/expert_MeterInsert.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.256, "length": 54, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 39.23, "v2": 29.62, "v31s2": 32.31, "v31pl": 45.77, "dv2": -9.6, "ds2": 2.7, "in_s20": true, "l2_v31": 25.0, "l4_v31": 13.75, "a4n_v31": 0.0, "a4n_laa": 0.0, "a4n_diff": 0.0}, {"task": "NamedPick", "prompt": "pick up the green box from the conveyor belt", "mp4": "videos/expert_NamedPick.mp4", "poster": "videos/posters/expert_NamedPick.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.311, "length": 75, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 31.15, "v2": 25.38, "v31s2": 23.85, "v31pl": 31.92, "dv2": -5.8, "ds2": -1.5, "in_s20": true, "l2_v31": 26.25, "l4_v31": 21.25, "a4n_v31": 15.0, "a4n_laa": 0.0, "a4n_diff": 15.0}, {"task": "NutRunDown", "prompt": "screw the wing nut down the post until it seats on the conveyor belt", "mp4": "videos/expert_NutRunDown.mp4", "poster": "videos/posters/expert_NutRunDown.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.309, "length": 73, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 16.15, "v2": 13.85, "v31s2": 13.85, "v31pl": 14.23, "dv2": -2.3, "ds2": 0.0, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "OrderPick", "prompt": "take the second block coming toward you off the conveyor belt", "mp4": "videos/expert_OrderPick.mp4", "poster": "videos/posters/expert_OrderPick.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.311, "length": 79, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 83.46, "v2": 87.69, "v31s2": 84.62, "v31pl": 90.77, "dv2": 4.2, "ds2": -3.1, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "OrientPlace", "prompt": "place the block into the matching slot on the conveyor belt", "mp4": "videos/expert_OrientPlace.mp4", "poster": "videos/posters/expert_OrientPlace.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.311, "length": 66, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 29.62, "v2": 20.38, "v31s2": 18.85, "v31pl": 18.85, "dv2": -9.2, "ds2": -1.5, "in_s20": true, "l2_v31": 22.5, "l4_v31": 3.75, "a4n_v31": 0.0, "a4n_laa": 2.5, "a4n_diff": -2.5}, {"task": "PatchCover", "prompt": "cover the red patch on the board with the gray tile, leave the blue one showing", "mp4": "videos/expert_PatchCover.mp4", "poster": "videos/posters/expert_PatchCover.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.25, "length": 73, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 31.92, "v2": 40.38, "v31s2": 40.0, "v31pl": 43.08, "dv2": 8.5, "ds2": -0.4, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "PegPull", "prompt": "pull the peg out of the block on the conveyor belt", "mp4": "videos/expert_PegPull.mp4", "poster": "videos/posters/expert_PegPull.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.25, "length": 60, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 84.62, "v2": 85.77, "v31s2": 82.31, "v31pl": 74.62, "dv2": 1.1, "ds2": -3.5, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "PickPlace", "prompt": "pick up the robocasa_potato_potato_10 from the conveyor belt and place it in the bin", "mp4": "videos/expert_PickPlace.mp4", "poster": "videos/posters/expert_PickPlace.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.312, "length": 124, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 52.31, "v2": 61.15, "v31s2": 56.92, "v31pl": 45.38, "dv2": 8.8, "ds2": -4.2, "in_s20": true, "l2_v31": 43.75, "l4_v31": 25.0, "a4n_v31": 52.5, "a4n_laa": 7.5, "a4n_diff": 45.0}, {"task": "PinRelease", "prompt": "pull the retaining pin out of the carrier on the conveyor belt", "mp4": "videos/expert_PinRelease.mp4", "poster": "videos/posters/expert_PinRelease.jpg", "pair_mp4": "videos/pair_02_PinRelease_v2_vs_v31s2.mp4", "pair_poster": "videos/posters/pair_02_PinRelease_v2_vs_v31s2.jpg", "speed": 0.312, "length": 63, "speedcmp_mp4": "videos/speedcmp_PinRelease.mp4", "speedcmp_poster": "videos/posters/speedcmp_PinRelease.jpg", "slow_speed": 0.104, "fast_speed": 0.396, "e0": 53.85, "v2": 62.69, "v31s2": 39.23, "v31pl": 48.08, "dv2": 8.8, "ds2": -23.5, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "PourFill", "prompt": "pour the beads from the jug into the moving hopper", "mp4": "videos/expert_PourFill.mp4", "poster": "videos/posters/expert_PourFill.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.25, "length": 63, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 98.85, "v2": 100.0, "v31s2": 99.62, "v31pl": 100.0, "dv2": 1.2, "ds2": -0.4, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "PressButton", "prompt": "press the button on the conveyor belt", "mp4": "videos/expert_PressButton.mp4", "poster": "videos/posters/expert_PressButton.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.304, "length": 69, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 99.23, "v2": 96.15, "v31s2": 91.54, "v31pl": 94.23, "dv2": -3.1, "ds2": -4.6, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "PullCord", "prompt": "pull the starter handle on the conveyor and let it snap back", "mp4": "videos/expert_PullCord.mp4", "poster": "videos/posters/expert_PullCord.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.31, "length": 61, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 50.38, "v2": 50.38, "v31s2": 43.46, "v31pl": 56.15, "dv2": 0.0, "ds2": -6.9, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "RailBalance", "prompt": "balance the red box on the rail on the conveyor belt", "mp4": "videos/expert_RailBalance.mp4", "poster": "videos/posters/expert_RailBalance.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.25, "length": 67, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 90.77, "v2": 86.92, "v31s2": 83.85, "v31pl": 91.54, "dv2": -3.8, "ds2": -3.1, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "RampRoll", "prompt": "release the amber ball at the top of the ramp so it rolls into the catch pocket", "mp4": "videos/expert_RampRoll.mp4", "poster": "videos/posters/expert_RampRoll.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.308, "length": 45, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 98.08, "v2": 99.62, "v31s2": 98.85, "v31pl": 100.0, "dv2": 1.5, "ds2": -0.8, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "Reach", "prompt": "reach and hold the gripper above the marker on the conveyor belt", "mp4": "videos/expert_Reach.mp4", "poster": "videos/posters/expert_Reach.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.253, "length": 47, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 99.62, "v2": 98.85, "v31s2": 98.85, "v31pl": 100.0, "dv2": -0.8, "ds2": 0.0, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "ReadPresent", "prompt": "hold the red-marked face of the part up to the reader window, then set it back on the belt", "mp4": "videos/expert_ReadPresent.mp4", "poster": "videos/posters/expert_ReadPresent.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.254, "length": 139, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 21.15, "v2": 15.0, "v31s2": 22.69, "v31pl": 19.62, "dv2": -6.1, "ds2": 7.7, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "RelPlace", "prompt": "place the red can behind the marker block on the tray on the conveyor belt", "mp4": "videos/expert_RelPlace.mp4", "poster": "videos/posters/expert_RelPlace.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.249, "length": 75, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 91.92, "v2": 98.85, "v31s2": 99.23, "v31pl": 97.69, "dv2": 6.9, "ds2": 0.4, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "RingHang", "prompt": "hang the ring on the post on the conveyor belt", "mp4": "videos/expert_RingHang.mp4", "poster": "videos/posters/expert_RingHang.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.309, "length": 65, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 83.46, "v2": 96.15, "v31s2": 96.15, "v31pl": 89.23, "dv2": 12.7, "ds2": 0.0, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "RingHangTilt", "prompt": "hang the ring on the tilted post on the conveyor belt", "mp4": "videos/expert_RingHangTilt.mp4", "poster": "videos/posters/expert_RingHangTilt.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.306, "length": 47, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 79.23, "v2": 91.54, "v31s2": 80.38, "v31pl": 75.77, "dv2": 12.3, "ds2": -11.2, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "RockerToggle", "prompt": "flip the raised end of the rocker switch on the conveyor belt", "mp4": "videos/expert_RockerToggle.mp4", "poster": "videos/posters/expert_RockerToggle.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.248, "length": 57, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 41.54, "v2": 36.54, "v31s2": 33.08, "v31pl": 35.38, "dv2": -5.0, "ds2": -3.5, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "ScanAim", "prompt": "hold the scanner aimed at the code patch on the conveyor belt without touching it", "mp4": "videos/expert_ScanAim.mp4", "poster": "videos/posters/expert_ScanAim.jpg", "pair_mp4": "videos/pair_11_ScanAim_v2_vs_v31s2.mp4", "pair_poster": "videos/posters/pair_11_ScanAim_v2_vs_v31s2.jpg", "speed": 0.313, "length": 53, "speedcmp_mp4": "videos/speedcmp_ScanAim.mp4", "speedcmp_poster": "videos/posters/speedcmp_ScanAim.jpg", "slow_speed": 0.101, "fast_speed": 0.399, "e0": 0.0, "v2": 4.23, "v31s2": 2.31, "v31pl": 3.08, "dv2": 4.2, "ds2": -1.9, "in_s20": true, "l2_v31": 1.25, "l4_v31": 0.0, "a4n_v31": 0.0, "a4n_laa": 0.0, "a4n_diff": 0.0}, {"task": "ScoopBall", "prompt": "scoop the rolling red ball off the conveyor belt", "mp4": "videos/expert_ScoopBall.mp4", "poster": "videos/posters/expert_ScoopBall.jpg", "pair_mp4": "videos/pair_06_ScoopBall_A4neg_v31s2_vs_laas.mp4", "pair_poster": "videos/posters/pair_06_ScoopBall_A4neg_v31s2_vs_laas.jpg", "speed": 0.31, "length": 68, "speedcmp_mp4": "videos/speedcmp_ScoopBall.mp4", "speedcmp_poster": "videos/posters/speedcmp_ScoopBall.jpg", "slow_speed": 0.1, "fast_speed": 0.4, "e0": 75.77, "v2": 93.08, "v31s2": 93.85, "v31pl": 84.23, "dv2": 17.3, "ds2": 0.8, "in_s20": true, "l2_v31": 90.0, "l4_v31": 65.0, "a4n_v31": 90.0, "a4n_laa": 17.5, "a4n_diff": 72.5}, {"task": "SelectorSet", "prompt": "set the selector to the green position on the conveyor belt", "mp4": "videos/expert_SelectorSet.mp4", "poster": "videos/posters/expert_SelectorSet.jpg", "pair_mp4": "videos/pair_09_SelectorSet_v2_vs_v31pl.mp4", "pair_poster": "videos/posters/pair_09_SelectorSet_v2_vs_v31pl.jpg", "speed": 0.31, "length": 62, "speedcmp_mp4": "videos/speedcmp_SelectorSet.mp4", "speedcmp_poster": "videos/posters/speedcmp_SelectorSet.jpg", "slow_speed": 0.102, "fast_speed": 0.4, "e0": 33.85, "v2": 76.54, "v31s2": 65.0, "v31pl": 22.31, "dv2": 42.7, "ds2": -11.5, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "SeqPress", "prompt": "press the red button, then the blue button", "mp4": "videos/expert_SeqPress.mp4", "poster": "videos/posters/expert_SeqPress.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.25, "length": 51, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 36.92, "v2": 69.62, "v31s2": 66.54, "v31pl": 68.46, "dv2": 32.7, "ds2": -3.1, "in_s20": true, "l2_v31": 43.75, "l4_v31": 26.25, "a4n_v31": 15.0, "a4n_laa": 75.0, "a4n_diff": -60.0}, {"task": "SheetEdgePick", "prompt": "lift the framed sheet off its rack by the frame edge without touching the sheet face", "mp4": "videos/expert_SheetEdgePick.mp4", "poster": "videos/posters/expert_SheetEdgePick.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.25, "length": 67, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 77.31, "v2": 96.92, "v31s2": 94.62, "v31pl": 98.46, "dv2": 19.6, "ds2": -2.3, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "ShoeMat", "prompt": "set the olive shoe down flat on its sole on the mat on the conveyor belt", "mp4": "videos/expert_ShoeMat.mp4", "poster": "videos/posters/expert_ShoeMat.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.312, "length": 50, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 42.31, "v2": 99.23, "v31s2": 99.23, "v31pl": 93.85, "dv2": 56.9, "ds2": 0.0, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "ShroudBore", "prompt": "insert the rod into the angled port under the shroud on the conveyor belt", "mp4": "videos/expert_ShroudBore.mp4", "poster": "videos/posters/expert_ShroudBore.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.249, "length": 46, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 18.46, "v2": 31.15, "v31s2": 36.54, "v31pl": 41.54, "dv2": 12.7, "ds2": 5.4, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "SideInsert", "prompt": "insert the rod into the side keyway of the block on the conveyor belt", "mp4": "videos/expert_SideInsert.mp4", "poster": "videos/posters/expert_SideInsert.jpg", "pair_mp4": "videos/pair_01_SideInsert_v2_vs_e0.mp4", "pair_poster": "videos/posters/pair_01_SideInsert_v2_vs_e0.jpg", "speed": 0.31, "length": 48, "speedcmp_mp4": "videos/speedcmp_SideInsert.mp4", "speedcmp_poster": "videos/posters/speedcmp_SideInsert.jpg", "slow_speed": 0.102, "fast_speed": 0.398, "e0": 10.38, "v2": 88.46, "v31s2": 87.69, "v31pl": 87.31, "dv2": 78.1, "ds2": -0.8, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "SideLabel", "prompt": "press the label pad onto the printed patch on the side of the box on the conveyor belt", "mp4": "videos/expert_SideLabel.mp4", "poster": "videos/posters/expert_SideLabel.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.252, "length": 50, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 12.69, "v2": 45.77, "v31s2": 46.15, "v31pl": 26.15, "dv2": 33.1, "ds2": 0.4, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "SoftSet", "prompt": "set the green box down gently on the pad on the conveyor belt", "mp4": "videos/expert_SoftSet.mp4", "poster": "videos/posters/expert_SoftSet.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.252, "length": 55, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 91.92, "v2": 97.31, "v31s2": 99.62, "v31pl": 93.85, "dv2": 5.4, "ds2": 2.3, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "SpringHold", "prompt": "pull the tab out to the marked band and hold it there", "mp4": "videos/expert_SpringHold.mp4", "poster": "videos/posters/expert_SpringHold.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.248, "length": 60, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 29.62, "v2": 26.54, "v31s2": 28.46, "v31pl": 43.08, "dv2": -3.1, "ds2": 1.9, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "StampSeal", "prompt": "stamp the seal pad on the conveyor belt", "mp4": "videos/expert_StampSeal.mp4", "poster": "videos/posters/expert_StampSeal.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.247, "length": 46, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 99.62, "v2": 100.0, "v31s2": 99.23, "v31pl": 98.46, "dv2": 0.4, "ds2": -0.8, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "SwingLoad", "prompt": "lift the carry frame off the conveyor belt and steady its hanging weight", "mp4": "videos/expert_SwingLoad.mp4", "poster": "videos/posters/expert_SwingLoad.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.31, "length": 92, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 45.0, "v2": 75.0, "v31s2": 65.38, "v31pl": 61.92, "dv2": 30.0, "ds2": -9.6, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "TareLoad", "prompt": "press the tare button, then put the yellow box on the scale pan", "mp4": "videos/expert_TareLoad.mp4", "poster": "videos/posters/expert_TareLoad.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.328, "length": 159, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 25.77, "v2": 56.15, "v31s2": 54.23, "v31pl": 41.92, "dv2": 30.4, "ds2": -1.9, "in_s20": true, "l2_v31": 31.25, "l4_v31": 2.5, "a4n_v31": 32.5, "a4n_laa": 2.5, "a4n_diff": 30.0}, {"task": "ThreadLoop", "prompt": "pass the rod down through the ring and back out without touching it", "mp4": "videos/expert_ThreadLoop.mp4", "poster": "videos/posters/expert_ThreadLoop.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.251, "length": 52, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 94.23, "v2": 100.0, "v31s2": 99.62, "v31pl": 98.46, "dv2": 5.8, "ds2": -0.4, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "Topple", "prompt": "knock over the standing block on the conveyor belt", "mp4": "videos/expert_Topple.mp4", "poster": "videos/posters/expert_Topple.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.25, "length": 83, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 99.62, "v2": 100.0, "v31s2": 100.0, "v31pl": 100.0, "dv2": 0.4, "ds2": 0.0, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "ToteUnload", "prompt": "take the green box out of the tote on the conveyor belt", "mp4": "videos/expert_ToteUnload.mp4", "poster": "videos/posters/expert_ToteUnload.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.249, "length": 66, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 65.0, "v2": 60.38, "v31s2": 57.69, "v31pl": 65.38, "dv2": -4.6, "ds2": -2.7, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "TrayLift", "prompt": "lift the green tray off the conveyor belt without spilling the ball", "mp4": "videos/expert_TrayLift.mp4", "poster": "videos/posters/expert_TrayLift.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.31, "length": 82, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 99.23, "v2": 98.46, "v31s2": 98.46, "v31pl": 97.69, "dv2": -0.8, "ds2": 0.0, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "TrayToBin", "prompt": "move the yellow box from the tray into the bin on the conveyor belt", "mp4": "videos/expert_TrayToBin.mp4", "poster": "videos/posters/expert_TrayToBin.jpg", "pair_mp4": "videos/pair_12_TrayToBin_v2_vs_v31s2.mp4", "pair_poster": "videos/posters/pair_12_TrayToBin_v2_vs_v31s2.jpg", "speed": 0.25, "length": 75, "speedcmp_mp4": "videos/speedcmp_TrayToBin.mp4", "speedcmp_poster": "videos/posters/speedcmp_TrayToBin.jpg", "slow_speed": 0.1, "fast_speed": 0.398, "e0": 94.62, "v2": 97.31, "v31s2": 85.77, "v31pl": 87.69, "dv2": 2.7, "ds2": -11.5, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "TurntablePick", "prompt": "pick the block off the turning table on the conveyor belt", "mp4": "videos/expert_TurntablePick.mp4", "poster": "videos/posters/expert_TurntablePick.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.247, "length": 67, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 87.69, "v2": 88.08, "v31s2": 85.38, "v31pl": 84.23, "dv2": 0.4, "ds2": -2.7, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "Uncover", "prompt": "take the lid off the bin on the conveyor belt", "mp4": "videos/expert_Uncover.mp4", "poster": "videos/posters/expert_Uncover.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.25, "length": 68, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 80.77, "v2": 95.77, "v31s2": 85.77, "v31pl": 75.0, "dv2": 15.0, "ds2": -10.0, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}, {"task": "UprightBottle", "prompt": "stand the fallen green flask upright on the conveyor belt", "mp4": "videos/expert_UprightBottle.mp4", "poster": "videos/posters/expert_UprightBottle.jpg", "pair_mp4": null, "pair_poster": null, "speed": 0.281, "length": 160, "speedcmp_mp4": null, "speedcmp_poster": null, "slow_speed": null, "fast_speed": null, "e0": 98.08, "v2": 100.0, "v31s2": 100.0, "v31pl": 100.0, "dv2": 1.9, "ds2": 0.0, "in_s20": true, "l2_v31": 100.0, "l4_v31": 96.25, "a4n_v31": 97.5, "a4n_laa": 95.0, "a4n_diff": 2.5}, {"task": "WipeBoard", "prompt": "wipe the marks off the passing board", "mp4": "videos/expert_WipeBoard.mp4", "poster": "videos/posters/expert_WipeBoard.jpg", "pair_mp4": "videos/pair_10_WipeBoard_v2_vs_v31s2.mp4", "pair_poster": "videos/posters/pair_10_WipeBoard_v2_vs_v31s2.jpg", "speed": 0.31, "length": 54, "speedcmp_mp4": "videos/speedcmp_WipeBoard.mp4", "speedcmp_poster": "videos/posters/speedcmp_WipeBoard.jpg", "slow_speed": 0.101, "fast_speed": 0.391, "e0": 0.77, "v2": 0.0, "v31s2": 0.38, "v31pl": 1.54, "dv2": -0.8, "ds2": 0.4, "in_s20": false, "l2_v31": null, "l4_v31": null, "a4n_v31": null, "a4n_laa": null, "a4n_diff": null}];
+const GALLERY_MAP = Object.fromEntries(VIDEO_GALLERY.map(r => [r.task, r]));
+let activeGalFilter = "all";
+
+function escHtml(s) {
+  return String(s || "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function fmtDelta(v) {
+  const cls = v >= 0 ? "color:#059669;font-weight:700" : "color:#dc2626;font-weight:700";
+  return `<span style="${cls}">${v >= 0 ? "+" : ""}${v.toFixed(1)}</span>`;
+}
+
+function switchCaseVideo(btn) {
+  const vid = document.getElementById(btn.dataset.vid);
+  const badge = document.getElementById(btn.dataset.badge);
+  if (!vid) return;
+  const wasPlaying = !vid.paused;
+  btn.parentElement.querySelectorAll(".vtab").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  vid.poster = btn.dataset.poster || "";
+  vid.src = btn.dataset.src || "";
+  if (badge) {
+    badge.textContent = btn.dataset.label || "";
+    badge.className = "vbadge " + (btn.dataset.cls || "expert");
+  }
+  vid.load();
+  if (wasPlaying) vid.play().catch(() => {});
+}
+
+function setGalFilter(btn) {
+  activeGalFilter = btn.dataset.filter || "all";
+  document.querySelectorAll("#galFilters .fbtn").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  renderGallery();
+}
+
+function matchesGalFilter(r) {
+  if (activeGalFilter === "s20") return r.in_s20;
+  if (activeGalFilter === "v2win") return r.dv2 >= 15;
+  if (activeGalFilter === "plwin") return r.ds2 > 0;
+  if (activeGalFilter === "pldrop") return r.ds2 <= -5;
+  if (activeGalFilter === "hard") return r.v2 < 35;
+  if (activeGalFilter === "decel") return r.in_s20 && r.a4n_diff !== null && r.a4n_diff >= 15;
+  return true;
+}
+
+function renderGallery() {
+  const q = document.getElementById("galSearch").value.toLowerCase();
+  const mode = document.getElementById("galSort").value;
+  let rows = VIDEO_GALLERY.filter(r =>
+    matchesGalFilter(r) &&
+    (r.task.toLowerCase().includes(q) || (r.prompt || "").toLowerCase().includes(q))
+  );
+  const sorters = {
+    v2_desc: (a, b) => b.v2 - a.v2,
+    v2_asc: (a, b) => a.v2 - b.v2,
+    dv2_desc: (a, b) => b.dv2 - a.dv2,
+    ds2_desc: (a, b) => b.ds2 - a.ds2,
+    ds2_asc: (a, b) => a.ds2 - b.ds2,
+    task_asc: (a, b) => a.task.localeCompare(b.task),
+  };
+  rows.sort(sorters[mode] || sorters.v2_desc);
+  document.getElementById("galCount").textContent = `Đang hiển thị ${rows.length} / ${VIDEO_GALLERY.length} video`;
+  document.getElementById("vidGalleryGrid").innerHTML = rows.map(r => {
+    const stressRow = r.in_s20
+      ? `<div class="vid-stress">Stress: L2=${r.l2_v31.toFixed(1)}% · L4=${r.l4_v31.toFixed(1)}% · Decel+L4: <b>${r.a4n_v31.toFixed(1)}%</b> vs LAAS ${r.a4n_laa.toFixed(1)}% (${fmtDelta(r.a4n_diff)})</div>`
+      : "";
+    const s20Tag = r.in_s20 ? `<span class="tag-s20">subset=20</span>` : "";
+    const cmpLabel = r.speedcmp_mp4 ? "Phóng to / Slow-Fast" : "Phóng to";
+    return `<article class="vid-card">
+      <div class="vid-top">
+        <h4>${escHtml(r.task)}</h4>
+        <div class="vid-meta">${s20Tag}<span class="tag-spd">v=${r.speed.toFixed(2)} m/s · ${r.length} st</span></div>
+      </div>
+      <video controls playsinline muted loop preload="none" poster="${escHtml(r.poster)}" src="${escHtml(r.mp4)}"></video>
+      <p class="vid-prompt" title="${escHtml(r.prompt)}">${escHtml(r.prompt)}</p>
+      <div class="vid-scores">
+        <span class="sc-chip">e0 ${r.e0.toFixed(1)}%</span>
+        <span class="sc-chip"><b>v2 ${r.v2.toFixed(1)}%</b></span>
+        <span class="sc-chip">v31s2 ${r.v31s2.toFixed(1)}%</span>
+        <span class="sc-chip">v31pl ${r.v31pl.toFixed(1)}%</span>
+        <span class="sc-chip">Δv2 ${fmtDelta(r.dv2)}</span>
+        <span class="sc-chip">Δs2 ${fmtDelta(r.ds2)}</span>
+      </div>
+      ${stressRow}
+      <div class="vid-foot">
+        <span class="vbadge expert">Expert Reference (Ext+Wrist)</span>
+        <button type="button" class="play-btn" onclick="openVideoModal('${escHtml(r.task)}')">&#9654; ${cmpLabel}</button>
+      </div>
+    </article>`;
+  }).join("");
+}
+
+function setModalSource(src, poster, badgeTxt, clsName, activeIdx) {
+  const vid = document.getElementById("modalVideo");
+  const badge = document.getElementById("modalBadge");
+  document.querySelectorAll("#modalTabs .vtab").forEach((b, i) => {
+    b.classList.toggle("active", i === activeIdx);
+  });
+  badge.textContent = badgeTxt;
+  badge.className = "vbadge " + clsName;
+  vid.poster = poster || "";
+  vid.src = src || "";
+  vid.load();
+  vid.play().catch(() => {});
+}
+
+function openVideoModal(task) {
+  const r = GALLERY_MAP[task];
+  if (!r) return;
+  document.getElementById("modalTitle").textContent = `${r.task} — Video Phân Tích & Reference`;
+  document.getElementById("modalPrompt").textContent = r.prompt || "";
+  const tabs = document.getElementById("modalTabs");
+  tabs.innerHTML = "";
+  const entries = [];
+  if (r.pair_mp4) {
+    entries.push({
+      label: "Live Paired Rollout",
+      src: r.pair_mp4,
+      poster: r.pair_poster || "",
+      badge: "Paired Live Model Rollout (Side-by-Side SAPIEN)",
+      cls: "live",
+    });
+  }
+  entries.push({
+    label: `Dual-View (Ext+Wrist · v=${r.speed.toFixed(2)})`,
+    src: r.mp4,
+    poster: r.poster || "",
+    badge: `Expert Reference Demo (Exterior + Wrist · v=${r.speed.toFixed(2)} m/s)`,
+    cls: "expert",
+  });
+  if (r.speedcmp_mp4) {
+    entries.push({
+      label: `Slow vs Fast (${(r.slow_speed || 0.12).toFixed(2)} vs ${(r.fast_speed || 0.38).toFixed(2)})`,
+      src: r.speedcmp_mp4,
+      poster: r.speedcmp_poster || "",
+      badge: "Expert Reference Demo — Slow vs Fast",
+      cls: "speed",
+    });
+  }
+  entries.forEach((ent, idx) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "vtab" + (idx === 0 ? " active" : "");
+    b.textContent = ent.label;
+    b.onclick = () => setModalSource(ent.src, ent.poster, ent.badge, ent.cls, idx);
+    tabs.appendChild(b);
+  });
+
+  let statsHtml = `<code>e0=${r.e0.toFixed(1)}%</code> · <code><b>v2=${r.v2.toFixed(1)}%</b></code> · <code>v31s2=${r.v31s2.toFixed(1)}%</code> · <code>v31pl=${r.v31pl.toFixed(1)}%</code> · Δv2=${fmtDelta(r.dv2)} · Δs2=${fmtDelta(r.ds2)}`;
+  if (r.in_s20) {
+    statsHtml += `<br/>Stress: <code>L2=${r.l2_v31.toFixed(1)}%</code> · <code>L4=${r.l4_v31.toFixed(1)}%</code> · <code>Decel+L4: v31 <b>${r.a4n_v31.toFixed(1)}%</b> vs LAAS ${r.a4n_laa.toFixed(1)}%</code>`;
+  }
+  document.getElementById("modalStats").innerHTML = statsHtml;
+  document.getElementById("videoModal").classList.add("open");
+  const first = entries[0];
+  setModalSource(first.src, first.poster, first.badge, first.cls, 0);
+}
+
+function closeVideoModal() {
+  const modal = document.getElementById("videoModal");
+  const vid = document.getElementById("modalVideo");
+  vid.pause();
+  vid.removeAttribute("src");
+  vid.load();
+  modal.classList.remove("open");
+}
+
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") closeVideoModal();
+});
+
+function renderG13() {
+  const q = document.getElementById("g13Search").value.toLowerCase();
+  const mode = document.getElementById("g13Sort").value;
+  let rows = G13_ROWS.filter(r => r.task.toLowerCase().includes(q));
+  const sorters = {
+    v2_desc: (a, b) => b.v2 - a.v2,
+    v2_asc: (a, b) => a.v2 - b.v2,
+    dv2_desc: (a, b) => b.dv2 - a.dv2,
+    ds2_asc: (a, b) => a.ds2 - b.ds2,
+    ds2_desc: (a, b) => b.ds2 - a.ds2,
+  };
+  rows.sort(sorters[mode]);
+  document.getElementById("g13Body").innerHTML = rows.map(r =>
+    `<tr><td><b>${escHtml(r.task)}</b></td><td><button type="button" class="play-btn" onclick="openVideoModal('${escHtml(r.task)}')">&#9654; Xem</button></td>` +
+    `<td>${r.e0.toFixed(1)}</td><td><b>${r.v2.toFixed(1)}</b></td><td>${r.v31s2.toFixed(1)}</td><td>${r.v31pl.toFixed(1)}</td>` +
+    `<td>${fmtDelta(r.dv2)}</td><td>${fmtDelta(r.ds2)}</td><td>${r.ef_v2}</td><td>${r.to_v2}</td><td>${r.steps_ok.toFixed(1)}</td></tr>`
+  ).join("");
+}
+function renderStress() {
+  const q = document.getElementById("stressSearch").value.toLowerCase();
+  const rows = STRESS_ROWS.filter(r => r.task.toLowerCase().includes(q));
+  document.getElementById("stressBody").innerHTML = rows.map(r =>
+    `<tr><td><b>${escHtml(r.task)}</b></td><td><button type="button" class="play-btn" onclick="openVideoModal('${escHtml(r.task)}')">&#9654; Xem</button></td>` +
+    `<td>${r.l0_v2.toFixed(1)}</td><td>${r.l0_v31.toFixed(1)}</td>` +
+    `<td><b>${r.l2_v31.toFixed(1)}</b></td><td>${r.l2_asy.toFixed(1)}</td><td>${r.l2_laa.toFixed(1)}</td>` +
+    `<td><b>${r.l4_v31.toFixed(1)}</b></td><td>${r.l4_asy.toFixed(1)}</td><td>${r.l4_laa.toFixed(1)}</td>` +
+    `<td>${r.ac_v31.toFixed(1)}</td><td>${r.ac_v2.toFixed(1)}</td>` +
+    `<td style="background:#ecfdf5"><b>${r.a4n_v31.toFixed(1)}</b></td><td>${r.a4n_laa.toFixed(1)}</td>` +
+    `<td>${r.a4p_v31.toFixed(1)}</td><td>${r.a4p_laa.toFixed(1)}</td></tr>`
+  ).join("");
+}
+renderGallery();
+renderG13();
+renderStress();
+</script>
+</body>
+</html>

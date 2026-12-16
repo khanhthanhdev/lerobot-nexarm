@@ -175,6 +175,7 @@ skips = ["B101", "B311", "B404", "B603", "B615"]
 
 [tool.typos]
 # The last five are Vietnamese words in plans/261129-1138-clock-dem.
+files.extend-exclude = ["experiments/261202-dem-clock-sweep80/analysis_report/**"]
 default.extend-words = { trak = "trak", nd = "nd", Softwares = "Softwares", finsh = "finsh", ba = "ba", tham = "tham", thay = "thay", thi = "thi", vai = "vai" }
 default.extend-ignore-re = [
     "(?Rm)^.*(#|//)\\s*spellchecker:disable-line$",                      # spellchecker:disable-line
