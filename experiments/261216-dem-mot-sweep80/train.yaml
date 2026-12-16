@@ -1,0 +1,43 @@
+# DEM e0 of 261202-dem-clock-sweep80 (lerobot-nexarm-clock) with the head's cross-attention replaced by
+# Mixture-of-Transformers; see README.md. train.sh sets dataset.root, output_dir and num_workers:
+#   experiments/261216-dem-mot-sweep80/train.sh
+dataset:
+  # thanhkt/sweep80_av1 at revision 0e6d4a5a: the 80 SWEEP-Bench tasks, 16,000 episodes, 1,259,153 frames at
+  # 20 fps, exterior + wrist cameras as 224 px AV1. observation.environment_state = (|belt_speed| - 0.25) / 0.15.
+  repo_id: local/sweep80
+  video_backend: torchcodec
+  image_transforms:
+    enable: true
+    backend: gpu
+    gpu_chunk_size: 16
+    gpu_compile: false
+
+policy:
+  type: dem
+  push_to_hub: false
+  device: cuda
+  camera_keys: [observation.images.exterior, observation.images.wrist]
+  image_size: 224
+  head_size: new100m
+  env_state_as_proprio: true
+  # The one change from e0: a context expert of the head's width and depth whose keys and values every action
+  # block attends to, in place of the gated cross-attention. It runs under bf16 autocast.
+  context_fusion: mot
+  scheduler_warmup_steps: 2000
+  scheduler_decay_steps: 200000
+
+ema:
+  enable: true
+  decay: 0.999
+
+job_name: 261216-dem-mot-sweep80
+seed: 1000
+batch_size: 32
+steps: 200000
+save_freq: 50000
+log_freq: 200
+env_eval_freq: 0
+
+wandb:
+  enable: true
+  project: lerobot-nexarm
