@@ -4,7 +4,7 @@ import builtins
 import contextlib
 import contextvars
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -21,6 +21,7 @@ from lerobot.utils.constants import ACTION, OBS_ENV_STATE, OBS_STATE
 from .configuration_dem import DEMConfig
 from .curve_clock import cubic_basis, demo_clock, demo_curve
 from .head_dem import CurveClockHead, GlobalCondMeanFlowHead
+from .objective import SinglePassMeanFlowObjective
 
 T = TypeVar("T", bound="DEMPolicy")
 
@@ -78,6 +79,11 @@ class DEMPolicy(PreTrainedPolicy):
         self.model = DEM(make_model_config(config, load_backbone_weights=load_weights))
         if not load_weights and config.language_backend == "neobert":
             self.model.language.tokenizer = load_tokenizer(config.language_model)
+        self.model.objective = SinglePassMeanFlowObjective(
+            ratio_r_eq_t=config.ratio_r_eq_t,
+            dispersive_weight=config.dispersive_weight,
+            dispersive_tau=config.dispersive_tau,
+        )
         if config.global_conditioning:
             head = self.model.head
             dim, depth, heads = MeanFlowTokenHead.SIZES[config.head_size]
@@ -88,6 +94,8 @@ class DEMPolicy(PreTrainedPolicy):
                 "heads": heads,
                 "num_language_queries": config.num_language_queries,
                 "num_history_buckets": config.history_buckets,
+                "context_fusion": config.context_fusion,
+                "context_bf16_autocast": config.context_bf16_autocast,
             }
             if config.action_param == "velocity":
                 self.model.head = GlobalCondMeanFlowHead(*head_args, **head_kwargs)
@@ -102,6 +110,7 @@ class DEMPolicy(PreTrainedPolicy):
                     t_floor=config.clock_t_floor,
                     **head_kwargs,
                 )
+        self._compiled_encode_vision: Callable[[Tensor], Tensor] | None = None
         self._ensembler = (
             None
             if config.temporal_ensemble_coeff is None
@@ -273,8 +282,14 @@ class DEMPolicy(PreTrainedPolicy):
         images = preprocess_images(
             frames.clamp(0.0, 1.0), size=self.config.image_size, device=self.model.device
         )
+        encode = self.model.encode_vision
+        if self.training and self.config.compile_vision:
+            # The function is compiled, not the module, so the state dict keeps its keys.
+            if self._compiled_encode_vision is None:
+                self._compiled_encode_vision = torch.compile(encode)
+            encode = self._compiled_encode_vision
         with self._vision_autocast():
-            return self.model.encode_vision(images)
+            return encode(images)
 
     @torch.no_grad()
     def predict_action_chunk(self, batch: dict[str, Any], **kwargs: Any) -> Tensor:
@@ -349,6 +364,8 @@ class DEMPolicy(PreTrainedPolicy):
                 cond.update(self._history_buckets(actions[:, :past_frames].float(), is_pad[:, :past_frames]))
             if self.training:
                 self._training_masks(cond, states.shape[0], vis_tokens.shape[1])
+            # Built once for every head call of the step (Jacobian-vector product, dispersive, endpoint).
+            cond["_ctx"] = model.head.build_ctx(cond)
             target = model.action_norm.normalize(actions[:, past_frames:].to(model.device).float())
             loss, aux = model.objective.loss(model.head, target.to(model.compute_dtype), cond)
             logs: dict[str, float] = {}

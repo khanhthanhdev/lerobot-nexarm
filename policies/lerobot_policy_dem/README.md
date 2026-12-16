@@ -48,7 +48,26 @@ The rest follows the paper:
 | vision fine-tuned with the head (final configuration)       | `--policy.freeze_vision=false`                                                                                                     |
 | chunk 16, 256 px, 32 language tokens, `new100m` head, 1 NFE | `--policy.chunk_size`, `--policy.image_size`, `--policy.max_language_tokens`, `--policy.head_size`, `--policy.num_inference_steps` |
 
-On one RTX A5000, three cameras at batch 16 use 12.7 GB and run at 2.9 steps/s; two cameras at batch 32 use 18.1 GB and run at 1.7 steps/s.
+On one RTX A5000, before the changes under Training speed, three cameras at batch 16 used 12.7 GB and ran at 2.9 steps/s; two cameras at batch 32 used 18.1 GB and ran at 1.7 steps/s.
+
+### Training speed
+
+The GPU step is the bottleneck, not the data loader: in the sweep6 runs (`small` head, 224 px, two cameras, batch 32, 3 workers) loading a batch takes 0.008 s of a 0.3 s step. A step of the paper's model spends half its time in the backward pass, a fifth in the vision encoder's forward pass and a fifth in the head's Jacobian-vector product. Two always-on changes and one option cut it:
+
+| Configuration                                                               | `new100m`, 256 px, synthetic batch 32 | Peak memory | sweep6 with `lerobot-train` |
+| --------------------------------------------------------------------------- | ------------------------------------- | ----------- | --------------------------- |
+| `dem`'s objective and unfused AdamW (for reference)                         | 420 ms                                | 17.1 GB     | 400 ms                      |
+| The plugin: one head pass per step (`objective.py`) and fused AdamW on CUDA | 345 ms                                | 15.9 GB     | 330 ms                      |
+| With `--policy.compile_vision=true`                                         | 298 ms                                | 15.8 GB     | 310 ms                      |
+
+Both columns are from one idle RTX A5000 with torch 2.11; the sweep6 column is the wall time per step between steps 100 and 300, data loading and EMA included.
+
+- **One head pass.** `dem`'s objective runs the head inside the Jacobian-vector product and again for the dispersive regularizer's hidden state. `SinglePassMeanFlowObjective` takes that hidden state from the first pass (367 ms on its own). With the same seed the loss is the same and the gradients agree to 1e-7 in fp32 (1e-4 with TF32 and bf16); the sweep6 runs log the same loss to three decimals for 300 steps.
+- **Fused AdamW** is one kernel call per parameter group.
+- **`compile_vision`** sends the vision encoder through `torch.compile`: Inductor writes Triton kernels for the ConvNeXt. It is off by default because it adds about a minute to the first step (10 s once Inductor's cache is warm) and needs a C compiler. Only training is compiled, so rollouts start as before, and checkpoints are the same with or without it.
+- **Tried, not kept.** `channels_last` on the ConvNeXt (342 ms against 345 ms). `torch.compile` on the head: it fails on the forward-mode Jacobian-vector product. A tangent pass on detached weights followed by one autograd pass: 0.9 GB less, but 385 ms.
+- `lerobot-train` already turns on `cudnn.benchmark` and TF32 matrix products, and keeps the head in fp32 because of the Jacobian-vector product.
+- Step times vary with what else runs on the machine: a CPU-heavy job next to the training run cost up to 100 ms per step here.
 
 Differences from the paper code:
 
@@ -71,6 +90,25 @@ Both are off by default and need `global_conditioning` (the default).
 - In a rollout the policy remembers the actions `select_action` returned since `reset()`. The synchronous engine (`lerobot-rollout`'s default, and `lerobot-eval`) calls `select_action`; the RTC engine calls `predict_action_chunk` and would roll out with an empty history.
 
 **View masking** (M3 whole-view dropout): `--policy.camera_dropout_keys='["observation.images.front","observation.images.top"]' --policy.camera_dropout_prob=0.3` hides each listed camera's tokens from the head's cross-attention in that fraction of training samples, so the policy does not depend on a view that the arm can occlude. Inference sees every view unless `hidden_camera_keys` lists some: those views are hidden on every inference call, for a camera that has moved since recording. Set it at rollout (`rollout.py --hide-cameras front`, or `--policy.hidden_camera_keys='["observation.images.front"]'`) on a checkpoint trained with that view in `camera_dropout_keys`; the camera stays connected.
+
+## Context fusion: Mixture-of-Transformers (research)
+
+Off by default (`--policy.context_fusion=cross_attention` is the paper). `--policy.context_fusion=mot` replaces the gated cross-attention of every head block by joint attention with a context expert, as in pi0. The code is `mot.py`; it needs `global_conditioning`.
+
+- The context tokens (vision, instruction, state, history buckets) get their own transformer of the head's width and depth. The paper's context is one linear projection of the encoder outputs.
+- Layer `i` of the action expert attends over the context expert's keys and values of layer `i` and its own action tokens. The two experts share attention and no weights.
+- The context attends to the context only, so its expert runs once per observation and serves every head call (the Jacobian-vector product, the dispersive pass, every sampling step).
+- View masking, the history buckets and the AdaLN conditioning work as with cross-attention. The weights differ, so a checkpoint loads only with the `context_fusion` it was trained with.
+- The context expert runs under bf16 autocast on CUDA (`--policy.context_bf16_autocast`, on by default), like the vision encoder: it carries no tangent of the MeanFlow Jacobian-vector product, which is what keeps the action expert in fp32. Against an fp32 context the head's output differs by 8e-4 (relative).
+
+MoT costs more than cross-attention, mostly in training, where the context expert's 545 × 545 attention is backpropagated. Measured on an idle RTX A5000 with the `new100m` head, two cameras and randomly initialised towers:
+
+| Fusion            | Head parameters               | Head pass at inference | Training step, batch 24 | batch 32        |
+| ----------------- | ----------------------------- | ---------------------- | ----------------------- | --------------- |
+| `cross_attention` | 113.8M                        | 9 ms                   | not measured            | 0.35 s, 15.9 GB |
+| `mot`             | 145.7M (context expert 50.8M) | 15 ms                  | 0.38 s, 17.1 GB         | 0.46 s, 21.4 GB |
+
+The memory is PyTorch's peak allocation, which is below what `nvidia-smi` shows, so batch 32 with `mot` leaves little room on a 24 GB GPU; with the context expert in fp32 it ran out of memory. The only `mot` training so far is a 300-step run on sweep6 (`small` head, loss 1.34 to 0.50, against 1.32 to 0.34 for `cross_attention`), which is too short to compare them: its success rate is unknown.
 
 ## Action parameterization (research)
 
@@ -113,4 +151,4 @@ Each chunk is a one-step sample from fresh noise, and nothing ties it to the chu
 uv run pytest policies/lerobot_policy_dem -q
 ```
 
-The tests build DEM with randomly initialised towers and a small head on CPU (about 3 minutes). They check plugin discovery, the defaults, the processors, that the loss reaches the head, the vision encoder and the global conditioning branch (and not the frozen NeoBERT), the action queue, a save/load round trip, and that the globally conditioned head starts as the paper's head, reads the instruction and the state through AdaLN alone, ignores padded instruction tokens and supports the forward-mode JVP. They need the NeoBERT tokenizer in the local Hugging Face cache, or network access.
+The tests build DEM with randomly initialised towers and a small head on CPU (about 3 minutes). They check plugin discovery, the defaults, the processors, that the loss reaches the head, the vision encoder and the global conditioning branch (and not the frozen NeoBERT), the action queue, a save/load round trip, and that the globally conditioned head starts as the paper's head, reads the instruction and the state through AdaLN alone, ignores padded instruction tokens and supports the forward-mode JVP, and that the MoT head reads the context, hides masked tokens and trains through the policy. They need the NeoBERT tokenizer in the local Hugging Face cache, or network access.

@@ -21,6 +21,9 @@ Two optional inputs, read from `cond`:
   action). The buckets join the cross-attention context as K tokens with a learned position each, and
   the masked buckets, with the mask itself, enter `g` through a second zero-initialised MLP.
 - **View masking**: `vis_mask` `[B, Nv]` hides vision tokens (False = hidden) from the cross-attention.
+
+`context_fusion="mot"` replaces the gated cross-attention by a context expert whose keys and values every
+block's self-attention reads (`mot.py`). The context, the masks and the AdaLN conditioning stay the same.
 """
 
 import torch
@@ -30,17 +33,30 @@ from dem.head.layers import ManualCrossAttention
 from torch import Tensor, nn
 
 from .curve_clock import clock_from_logits, decode, fit_matrix, uniform_clock
+from .mot import MoTActionBlock, MoTContextBlock
 
 
 class GlobalCondMeanFlowHead(MeanFlowTokenHead):
     """`MeanFlowTokenHead` plus instruction and state conditioning through AdaLN."""
 
     def __init__(
-        self, *args: object, num_language_queries: int = 4, num_history_buckets: int = 0, **kwargs: object
+        self,
+        *args: object,
+        num_language_queries: int = 4,
+        num_history_buckets: int = 0,
+        context_fusion: str = "cross_attention",
+        context_bf16_autocast: bool = True,
+        **kwargs: object,
     ) -> None:
         """Build the paper's head, then the global conditioning branch and the optional history inputs."""
         super().__init__(*args, **kwargs)  # type: ignore[arg-type]
         dim = self.dim
+        self.context_fusion, self.context_bf16_autocast = context_fusion, context_bf16_autocast
+        if context_fusion == "mot":
+            self.blocks = nn.ModuleList(MoTActionBlock(dim, self.heads) for _ in range(self.depth))
+            self.context_blocks = nn.ModuleList(
+                MoTContextBlock(dim, self.heads, last=i == self.depth - 1) for i in range(self.depth)
+            )
         self.num_history_buckets = num_history_buckets
         if num_history_buckets:
             self.history_proj = nn.Linear(self.action_dim, dim)
@@ -83,7 +99,11 @@ class GlobalCondMeanFlowHead(MeanFlowTokenHead):
         return g
 
     def build_ctx(self, cond: dict) -> tuple[Tensor, Tensor]:
-        """The paper's context, with `vis_mask` applied and the history buckets appended."""
+        """The paper's context, with `vis_mask` applied and the history buckets appended.
+
+        With `context_fusion="mot"` the context expert then runs on it, and the context returned is the
+        keys and values of every layer `[B, depth, S, 2 * dim]` (`mot.py`).
+        """
         ctx, mask = super().build_ctx(cond)
         vis_mask = cond.get("vis_mask")
         if vis_mask is not None:
@@ -92,16 +112,31 @@ class GlobalCondMeanFlowHead(MeanFlowTokenHead):
             history = self.history_proj(cond["history"]) + self.history_pos
             ctx = torch.cat([ctx, history], dim=1)
             mask = torch.cat([mask, cond["history_mask"].bool()], dim=1)
+        if self.context_fusion == "mot":
+            # The context expert carries no tangent of the Jacobian-vector product, so unlike the action
+            # expert it can run in bf16; its keys and values come back in the head's dtype.
+            device_type, dtype = ctx.device.type, ctx.dtype
+            layers = []
+            with torch.autocast(
+                device_type,
+                dtype=torch.bfloat16,
+                enabled=self.context_bf16_autocast and device_type == "cuda",
+            ):
+                for blk in self.context_blocks:
+                    ctx, kv = blk(ctx, mask)
+                    layers.append(kv)
+            ctx = torch.stack(layers, dim=1).to(dtype)
         return ctx, mask
 
     def hidden(self, z: Tensor, r: Tensor, t: Tensor, cond: dict) -> tuple[Tensor, Tensor]:
         """Normalized last hidden state `[B, H, dim]` and the hidden state after block `depth // 2`."""
         ctx, mask = cond["_ctx"] if "_ctx" in cond else self.build_ctx(cond)
+        layers = ctx.unbind(dim=1) if self.context_fusion == "mot" else [ctx] * len(self.blocks)
         c = self.r_emb(r) + self.t_emb(t) + self.global_cond(cond)
         h = self.a_in(z) + self.pos
         mid = h
         for i, blk in enumerate(self.blocks):
-            h = blk(h, c, ctx, mask)
+            h = blk(h, c, layers[i], mask)
             if i == len(self.blocks) // 2:
                 mid = h
         return self.out_norm(h), mid

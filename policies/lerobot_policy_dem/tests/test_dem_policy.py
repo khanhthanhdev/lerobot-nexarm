@@ -6,10 +6,11 @@ pytest.importorskip("dem", reason="install the `dem` extra")
 pytest.importorskip("lerobot_policy_dem", reason="install the `dem` extra")
 
 import torch  # noqa: E402
-from dem.head import MeanFlowTokenHead  # noqa: E402
+from dem.head import MeanFlowObjective, MeanFlowTokenHead  # noqa: E402
 from lerobot_policy_dem import DEMConfig  # noqa: E402
 from lerobot_policy_dem.head_dem import CurveClockHead, GlobalCondMeanFlowHead  # noqa: E402
 from lerobot_policy_dem.modeling_dem import _LOAD_BACKBONE_WEIGHTS, DEMPolicy  # noqa: E402
+from lerobot_policy_dem.objective import SinglePassMeanFlowObjective  # noqa: E402
 
 from lerobot.configs import FeatureType, PolicyFeature, PreTrainedConfig  # noqa: E402
 from lerobot.policies.factory import get_policy_class, make_pre_post_processors  # noqa: E402
@@ -80,6 +81,11 @@ def test_config_defaults():
         1e-4,
         1.0,
     )
+    assert optimizer.fused is None  # the fused AdamW kernel is for CUDA
+    config.device = "cuda"
+    assert config.get_optimizer_preset().fused is True
+    config.device = "cpu"
+    assert not config.compile_vision and config.context_fusion == "cross_attention"
     scheduler = config.get_scheduler_preset()
     assert (scheduler.num_warmup_steps, scheduler.peak_lr, scheduler.decay_lr) == (2000, 5e-5, 0.0)
     with pytest.raises(ValueError, match="n_action_steps"):
@@ -570,3 +576,126 @@ def test_curve_options_are_validated():
         make_config(action_param="curve", curve_ctrl_points=20)
     with pytest.raises(ValueError, match="global_conditioning"):
         make_config(action_param="action", global_conditioning=False)
+
+
+def make_mot_head(**kwargs) -> GlobalCondMeanFlowHead:
+    """A small MoT head with its zero-initialised output and AdaLN layers opened, as training would.
+
+    `global_mlp` stays at zero, so the observation reaches the action tokens through the joint attention only.
+    """
+    torch.manual_seed(0)
+    head = GlobalCondMeanFlowHead(32, 48, 6, 6, 4, dim=64, depth=3, heads=4, context_fusion="mot", **kwargs)
+    with torch.no_grad():
+        torch.nn.init.normal_(head.out.weight, std=0.1)
+        for block in head.blocks:
+            torch.nn.init.normal_(block.ada[-1].weight, std=0.1)
+    return head
+
+
+def test_mot_head_reads_the_context_through_joint_attention():
+    head = make_mot_head(num_history_buckets=3)
+    assert not any("cross" in name or "gate" in name for name in head.state_dict())
+    cond = make_cond()
+    cond["history"] = torch.randn(3, 3, 6)
+    cond["history_mask"] = torch.tensor([[True, True, True], [False, True, True], [False, False, False]])
+    cond["vis_mask"] = torch.ones(3, 20, dtype=torch.bool)
+    cond["vis_mask"][:, 10:] = False  # the second of two 10-token views is hidden
+    z, r, t = torch.randn(3, 4, 6), torch.rand(3) * 0.5, 0.5 + torch.rand(3) * 0.5
+    out = head(z, r, t, cond)
+
+    for key in ("vis_tokens", "lang_tokens", "proprio"):
+        other = {**cond, key: cond[key].clone()}
+        other[key][:, :7] += 1.0  # the visible view, the unpadded instruction tokens, the state
+        assert (head(z, r, t, other) - out).abs().mean() > 1e-3, key
+    other_history = {**cond, "history": cond["history"] + 1.0}
+    assert ((head(z, r, t, other_history) - out).abs().mean(dim=(1, 2)) > 1e-3).tolist() == [
+        True,
+        True,
+        False,
+    ]
+    hidden = {key: value.clone() for key, value in cond.items()}
+    hidden["vis_tokens"][:, 10:] = 100.0
+    hidden["lang_tokens"][:, 7:] = 100.0
+    hidden["history"][~cond["history_mask"]] = 100.0
+    assert torch.allclose(head(z, r, t, hidden), out, atol=1e-5)
+
+    # The context expert sees neither z nor (r, t), so one pass serves every head call.
+    cached = {**cond, "_ctx": head.build_ctx(cond)}
+    assert torch.allclose(head(z, r, t, cached), out, atol=1e-6)
+    # The MeanFlow target differentiates the head along (v, 0, 1) with forward-mode AD.
+    v = torch.randn_like(z)
+    _, jvp = torch.func.jvp(
+        lambda z_, r_, t_: head(z_, r_, t_, cond), (z, r, t), (v, torch.zeros_like(r), torch.ones_like(t))
+    )
+    h = 1e-2
+    finite = (head(z + h * v, r, t + h, cached) - head(z - h * v, r, t - h, cached)) / (2 * h)
+    assert jvp.abs().mean() > 1e-2 and torch.allclose(jvp, finite, rtol=1e-2, atol=1e-2)
+
+
+def test_mot_policy_trains_and_round_trips(tmp_path):
+    token = _LOAD_BACKBONE_WEIGHTS.set(False)
+    try:
+        policy = DEMPolicy(
+            make_config(
+                head_size="small", image_size=64, chunk_size=4, n_action_steps=3, context_fusion="mot"
+            )
+        )
+    except OSError as error:
+        pytest.skip(f"NeoBERT tokenizer is neither cached nor downloadable: {error}")
+    finally:
+        _LOAD_BACKBONE_WEIGHTS.reset(token)
+    head = policy.model.head
+    with torch.no_grad():  # open the zero-initialised layers, as a few training steps would
+        torch.nn.init.normal_(head.out.weight, std=0.02)
+        for block in head.blocks:
+            torch.nn.init.normal_(block.ada[-1].weight, std=0.02)
+    policy.train()
+    loss, info = policy.forward(make_batch())
+    assert torch.isfinite(loss) and set(info) == {"meanflow_mse", "dispersive"}
+    loss.backward()
+    for module in (head.context_blocks, policy.model.vision):
+        assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in module.parameters())
+
+    observation = {k: v[:1] for k, v in make_batch().items() if k != ACTION}
+
+    def chunk(model: DEMPolicy, obs: dict) -> torch.Tensor:
+        torch.manual_seed(0)
+        return model.predict_action_chunk(obs)
+
+    other_view = {**observation, CAMERAS[0]: torch.rand(1, 3, 48, 64)}
+    assert chunk(policy, observation).shape == (1, 4, 6)
+    assert not torch.allclose(chunk(policy, observation), chunk(policy, other_view))
+    policy.config.num_inference_steps = 2  # the sampler then builds the context once for both steps
+    assert torch.isfinite(chunk(policy, observation)).all()
+    policy.config.num_inference_steps = 1
+
+    policy.save_pretrained(tmp_path)
+    loaded = DEMPolicy.from_pretrained(tmp_path)
+    assert loaded.config.context_fusion == "mot"
+    assert torch.allclose(chunk(loaded, observation), chunk(policy, observation), atol=1e-5)
+
+    with pytest.raises(ValueError, match="context_fusion"):
+        make_config(context_fusion="concat")
+    with pytest.raises(ValueError, match="global_conditioning"):
+        make_config(context_fusion="mot", global_conditioning=False)
+
+
+def test_single_pass_objective_matches_the_dem_objective():
+    kwargs = {"ratio_r_eq_t": 0.5, "dispersive_weight": 0.25, "dispersive_tau": 0.5}
+    x, cond = torch.randn(6, 4, 6), make_cond(6)
+    # The paper's head, the globally conditioned one and a MoT head (whose context the objective builds).
+    for head in (*make_heads(), make_mot_head()):
+        results = []
+        for objective in (MeanFlowObjective(**kwargs), SinglePassMeanFlowObjective(**kwargs)):
+            torch.manual_seed(0)  # the same (r, t) and noise for both
+            head.zero_grad()
+            loss, aux = objective.loss(head, x, cond)
+            loss.backward()
+            grads = {name: p.grad.clone() for name, p in head.named_parameters() if p.grad is not None}
+            results.append((loss.detach(), aux, grads))
+        (loss, aux, grads), (single_loss, single_aux, single_grads) = results
+        assert torch.allclose(single_loss, loss, atol=1e-6)
+        assert single_aux == pytest.approx(aux, abs=1e-6) and set(aux) == {"raw_mse", "disp"}
+        assert grads.keys() == single_grads.keys() and len(grads) > 20
+        for name, grad in grads.items():
+            assert torch.allclose(single_grads[name], grad, atol=1e-5), name

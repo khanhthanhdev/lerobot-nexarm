@@ -13,6 +13,7 @@ INFERENCE_NOISE = ("random", "fixed", "zero")
 ACTION_PARAMS = ("velocity", "action", "curve")
 CLOCKS = ("uniform", "global", "conditioned")
 CLOCK_OVERRIDES = ("none", "uniform", "demo_mean")
+CONTEXT_FUSIONS = ("cross_attention", "mot")
 
 
 @PreTrainedConfig.register_subclass("dem")
@@ -47,6 +48,10 @@ class DEMConfig(PreTrainedConfig):
         vision_feature_stage: ConvNeXt tokens from `stage3` (16 x 16 x 512 at 256 px) or `final`.
         freeze_vision: Keep the vision encoder frozen instead of fine-tuning it with the head.
         vision_bf16_autocast: Run the vision encoder under bf16 autocast on CUDA.
+        compile_vision: Run the vision encoder through `torch.compile` in training (Inductor, which writes
+            Triton kernels on CUDA). The first step then takes about a minute longer and later steps are
+            faster (the plugin README has the numbers). Inference is never compiled, and checkpoints are the
+            same with or without it.
         language_model: Hub id or folder of the language encoder.
         language_backend: `neobert` (the in-package NeoBERT port) or `hf` (any Hugging Face encoder).
         max_language_tokens: Instruction tokens kept, special tokens included.
@@ -67,6 +72,15 @@ class DEMConfig(PreTrainedConfig):
         global_conditioning: Also condition every head block on the instruction and the state through
             AdaLN. Checkpoints trained without it need `false`.
         num_language_queries: Learned queries pooling the instruction tokens for `global_conditioning`.
+        context_fusion: How the action tokens read the context (vision, instruction, state, history).
+            `cross_attention` is the paper: a gated cross-attention after every block. `mot`
+            (Mixture-of-Transformers, `mot.py`) gives the context its own transformer of the head's width
+            and depth, and every block's self-attention also reads that layer's context keys and values.
+            The weights differ, so a checkpoint loads only with the value it was trained with. `mot` needs
+            `global_conditioning`.
+        context_bf16_autocast: Run the `mot` context expert under bf16 autocast on CUDA, like the vision
+            encoder. It carries no tangent of the MeanFlow Jacobian-vector product, which is what keeps the
+            action expert in fp32.
         history_buckets: Past-action context (TEMPO-ACT): the last `history_buckets * history_bucket_frames`
             actions, averaged per bucket of `history_bucket_frames`, enter the head as extra cross-attention
             tokens and through AdaLN. 0 turns it off. Needs `global_conditioning`. In a rollout the policy
@@ -121,6 +135,7 @@ class DEMConfig(PreTrainedConfig):
     vision_feature_stage: str = "stage3"
     freeze_vision: bool = False
     vision_bf16_autocast: bool = True
+    compile_vision: bool = False
 
     language_model: str = "chandar-lab/NeoBERT"
     language_backend: str = "neobert"
@@ -135,6 +150,8 @@ class DEMConfig(PreTrainedConfig):
     temporal_ensemble_coeff: float | None = None
     global_conditioning: bool = True
     num_language_queries: int = 4
+    context_fusion: str = "cross_attention"
+    context_bf16_autocast: bool = True
     history_buckets: int = 0
     history_bucket_frames: int = 20
     history_dropout: float = 0.2
@@ -234,6 +251,7 @@ class DEMConfig(PreTrainedConfig):
                 "`history_buckets`, `camera_dropout_keys` and `hidden_camera_keys` need `global_conditioning=true`."
             )
         for name, allowed in (
+            ("context_fusion", CONTEXT_FUSIONS),
             ("action_param", ACTION_PARAMS),
             ("clock", CLOCKS),
             ("clock_override", CLOCK_OVERRIDES),
@@ -242,6 +260,10 @@ class DEMConfig(PreTrainedConfig):
                 raise ValueError(f"`{name}` must be one of {allowed}. Got {getattr(self, name)!r}.")
         if self.action_param != "velocity" and not self.global_conditioning:
             raise ValueError("`action_param` other than `velocity` needs `global_conditioning=true`.")
+        if self.context_fusion != "cross_attention" and not self.global_conditioning:
+            raise ValueError(
+                "`context_fusion` other than `cross_attention` needs `global_conditioning=true`."
+            )
         is_curve = self.action_param == "curve"
         if is_curve and not 4 <= self.curve_ctrl_points <= self.chunk_size:
             raise ValueError(f"`curve_ctrl_points` must be in [4, chunk_size]. Got {self.curve_ctrl_points}.")
@@ -315,12 +337,17 @@ class DEMConfig(PreTrainedConfig):
         return None
 
     def get_optimizer_preset(self) -> AdamWConfig:
-        """AdamW of the paper's runs; `get_optim_params` sets the per-group rates."""
+        """AdamW of the paper's runs; `get_optim_params` sets the per-group rates.
+
+        On CUDA the update is PyTorch's fused kernel: one call per parameter group instead of a chain of
+        tensor operations over the 200M parameters.
+        """
         return AdamWConfig(
             lr=self.optimizer_lr,
             betas=self.optimizer_betas,
             weight_decay=self.optimizer_weight_decay,
             grad_clip_norm=self.optimizer_grad_clip_norm,
+            fused=True if str(self.device).startswith("cuda") else None,
         )
 
     def get_scheduler_preset(self) -> CosineDecayWithWarmupSchedulerConfig:
