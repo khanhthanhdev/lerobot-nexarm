@@ -78,6 +78,21 @@ if USE_PHASE_LOCK:
         policy.config.phase_servo_max_step_delta = msd
         if getattr(policy, "_phase_runtime", None) is not None:
             policy._phase_runtime.max_step_delta = msd
+    if os.environ.get("LATENCY_PREDISPATCH") is not None and os.environ.get("LATENCY_PREDISPATCH") != "":
+        predisp = os.environ["LATENCY_PREDISPATCH"] == "1"
+        policy.config.phase_servo_latency_predispatch = predisp
+        if getattr(policy, "_phase_runtime", None) is not None:
+            policy._phase_runtime.latency_predispatch = predisp
+    if os.environ.get("MIN_STEPS") is not None and os.environ.get("MIN_STEPS") != "":
+        min_steps = int(os.environ["MIN_STEPS"])
+        policy.config.phase_servo_min_steps = min_steps
+        if getattr(policy, "_phase_runtime", None) is not None:
+            policy._phase_runtime.min_steps = min_steps
+    if os.environ.get("REPLAN_PHASE_RATIO"):
+        ratio = float(os.environ["REPLAN_PHASE_RATIO"])
+        policy.config.phase_servo_replan_phase_ratio = ratio
+        if getattr(policy, "_phase_runtime", None) is not None:
+            policy._phase_runtime.replan_phase_ratio = ratio
 METADATA = {"action_space": "joint_position", "speed_conditioned": USES_SPEED}
 TRACE, TIMING = os.environ.get("TRACE"), os.environ.get("TIMING")
 _EP_STATE: dict[str, Any] = {"prompt": None, "speed": None, "joint": None}

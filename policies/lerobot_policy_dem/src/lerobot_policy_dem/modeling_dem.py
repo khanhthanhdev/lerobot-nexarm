@@ -151,6 +151,7 @@ class DEMPolicy(PreTrainedPolicy):
                 min_steps=config.phase_servo_min_steps,
                 max_steps=config.phase_servo_max_steps,
                 max_step_delta=config.phase_servo_max_step_delta,
+                latency_predispatch=config.phase_servo_latency_predispatch,
             )
             if config.freeze_slow_planner:
                 for param in self.model.parameters():

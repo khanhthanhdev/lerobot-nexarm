@@ -599,6 +599,7 @@ class PhaseLockRuntime:
         min_steps: int = 2,
         max_steps: int = 12,
         max_step_delta: float = 0.04,
+        latency_predispatch: bool = False,
     ) -> None:
         """Configure replan triggers and initialize episode state."""
         self.servo = servo
@@ -607,6 +608,7 @@ class PhaseLockRuntime:
         self.min_steps = min_steps
         self.max_steps = max_steps
         self.max_step_delta = max_step_delta
+        self.latency_predispatch = latency_predispatch
         self.reset()
 
     def reset(self) -> None:
@@ -674,6 +676,63 @@ class PhaseLockRuntime:
             direct_knots=self.direct_knots,
         )
 
+    def _maybe_dispatch_plan(
+        self,
+        s_k: Tensor,
+        pred_err: Tensor,
+        cur_ds: Tensor,
+        cur_proprio: Tensor,
+        slow_plan_fn: Callable[[], SlowPlanTuple],
+        latency_steps: int,
+    ) -> tuple[Tensor, Tensor]:
+        """Trigger a slow replan if geometric error, (lead-adjusted) phase, or step cap fires."""
+        assert self.phi_nom is not None and self.alpha is not None
+        if self.pending is not None:
+            return s_k, pred_err
+
+        h_len = self.phi_nom.shape[1]
+        if self.latency_predispatch and latency_steps > 0:
+            k_now = min(self.steps_on_curve, h_len - 1)
+            k_arr = min(self.steps_on_curve + latency_steps, h_len - 1)
+            s_trigger = (s_k + (self.phi_nom[:, k_arr] - self.phi_nom[:, k_now])).clamp(0.0, 1.0)
+            cap_steps = max(self.min_steps, self.max_steps - latency_steps)
+        else:
+            s_trigger = s_k
+            cap_steps = self.max_steps
+
+        err_trigger = (
+            self.replan_err_threshold > 0.0
+            and self.steps_since_swap >= self.min_steps
+            and bool((pred_err > self.replan_err_threshold).any().item())
+        )
+        phase_trigger = self.steps_since_swap >= self.min_steps and bool(
+            (s_trigger >= self.replan_phase_ratio * self.alpha).any().item()
+        )
+        cap_trigger = self.steps_on_curve >= cap_steps
+
+        if err_trigger or phase_trigger or cap_trigger:
+            if err_trigger:
+                self.stats["adaptive_replans"] = int(self.stats["adaptive_replans"]) + 1
+            elif phase_trigger:
+                self.stats["phase_replans"] = int(self.stats["phase_replans"]) + 1
+            else:
+                self.stats["cap_replans"] = int(self.stats["cap_replans"]) + 1
+
+            new_plan = slow_plan_fn()
+            self.stats["slow_calls"] = int(self.stats["slow_calls"]) + 1
+            if latency_steps <= 0:
+                self._adopt_plan(new_plan, cur_ds, cur_proprio, steps_on_curve=0)
+                zero_vec = torch.zeros_like(s_k)
+                return zero_vec, zero_vec
+            self.pending = (
+                self.step_count + latency_steps,
+                new_plan,
+                cur_ds,
+                cur_proprio,
+                self.step_count,
+            )
+        return s_k, pred_err
+
     @torch.no_grad()
     def step(
         self,
@@ -705,6 +764,10 @@ class PhaseLockRuntime:
             prior = self.phi_nom[:, k_idx]
             pred_phase, pred_err = self._run_servo(prior, cur_ds, cur_proprio)
             s_k = pred_phase.clamp(0.0, 1.0)
+            if self.latency_predispatch and latency_steps > 0:
+                s_k, pred_err = self._maybe_dispatch_plan(
+                    s_k, pred_err, cur_ds, cur_proprio, slow_plan_fn, latency_steps
+                )
         else:
             assert self.phi_nom is not None and self.alpha is not None and self.current_phase is not None
             self.steps_on_curve += 1
@@ -719,40 +782,9 @@ class PhaseLockRuntime:
                 step_delta = (pred_phase - s_tilde).clamp(-self.max_step_delta, self.max_step_delta)
                 pred_phase = (s_tilde + step_delta).clamp(0.0, 1.0)
             s_k = torch.maximum(self.current_phase, pred_phase).clamp(0.0, 1.0)
-
-            err_trigger = (
-                self.replan_err_threshold > 0.0
-                and self.steps_since_swap >= self.min_steps
-                and bool((pred_err > self.replan_err_threshold).any().item())
+            s_k, pred_err = self._maybe_dispatch_plan(
+                s_k, pred_err, cur_ds, cur_proprio, slow_plan_fn, latency_steps
             )
-            phase_trigger = self.steps_since_swap >= self.min_steps and bool(
-                (s_k >= self.replan_phase_ratio * self.alpha).any().item()
-            )
-            cap_trigger = self.steps_on_curve >= self.max_steps
-
-            if self.pending is None and (err_trigger or phase_trigger or cap_trigger):
-                if err_trigger:
-                    self.stats["adaptive_replans"] = int(self.stats["adaptive_replans"]) + 1
-                elif phase_trigger:
-                    self.stats["phase_replans"] = int(self.stats["phase_replans"]) + 1
-                else:
-                    self.stats["cap_replans"] = int(self.stats["cap_replans"]) + 1
-
-                new_plan = slow_plan_fn()
-                self.stats["slow_calls"] = int(self.stats["slow_calls"]) + 1
-                if latency_steps <= 0:
-                    self._adopt_plan(new_plan, cur_ds, cur_proprio, steps_on_curve=0)
-                    zero_vec = torch.zeros(batch, device=device, dtype=dtype)
-                    s_k = zero_vec
-                    pred_err = zero_vec
-                else:
-                    self.pending = (
-                        self.step_count + latency_steps,
-                        new_plan,
-                        cur_ds,
-                        cur_proprio,
-                        self.step_count,
-                    )
 
         assert self.ctrl is not None and self.alpha is not None
         action, _ = eval_curve_at_phase(

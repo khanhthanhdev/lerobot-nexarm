@@ -201,6 +201,7 @@ class DEMConfig(PreTrainedConfig):
     phase_servo_min_steps: int = 2
     phase_servo_max_steps: int = 12
     phase_servo_latency_steps: int = 0
+    phase_servo_latency_predispatch: bool = False
     freeze_slow_planner: bool = False
 
     default_task: str | None = None

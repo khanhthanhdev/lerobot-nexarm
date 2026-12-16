@@ -1141,3 +1141,58 @@ def test_phase_servo_v31_dense_pairs_and_step_delta_clamp():
     assert rt.phi_nom is not None
     expected_max = float((rt.phi_nom[:, 1] - rt.phi_nom[:, 0]).item()) + 0.02 + 1e-5
     assert float(rt.stats["last_phase"]) <= expected_max
+
+
+def test_phase_servo_latency_predispatch():
+    """Pre-dispatch fires L steps ahead of replan_phase_ratio so delayed plans arrive before chunk tail."""
+    cfg = make_config(
+        head_size="small",
+        image_size=64,
+        chunk_size=16,
+        n_action_steps=8,
+        action_param="curve_vel",
+        curve_ctrl_points=8,
+        curve_exclude_dims=[-1],
+        clock="obs",
+        clock_knots=4,
+        clock_horizon_min=0.25,
+        inference_noise="zero",
+        phase_servo=True,
+        phase_servo_replan_phase_ratio=0.50,
+        phase_servo_max_steps=12,
+        phase_servo_latency_steps=4,
+    )
+    token = _LOAD_BACKBONE_WEIGHTS.set(False)
+    try:
+        policy = DEMPolicy(cfg)
+    except OSError as error:
+        pytest.skip(f"NeoBERT tokenizer is neither cached nor downloadable: {error}")
+    finally:
+        _LOAD_BACKBONE_WEIGHTS.reset(token)
+
+    with torch.no_grad():
+        policy.phase_servo.delta_phase_head.weight.zero_()
+        policy.phase_servo.delta_phase_head.bias.zero_()
+    obs = {k: v[:1] for k, v in make_batch().items() if k != ACTION}
+
+    def rollout(predisp: bool, min_steps: int) -> tuple[int, int]:
+        rt = policy._phase_runtime
+        assert rt is not None
+        policy.reset()
+        rt.latency_predispatch = predisp
+        rt.min_steps = min_steps
+        max_age = 0
+        for _ in range(16):
+            act = policy.select_action(obs)
+            assert act.shape == (1, 6) and torch.isfinite(act).all()
+            max_age = max(max_age, rt.steps_on_curve)
+        return max_age, int(rt.stats["slow_calls"])
+
+    age_base, _ = rollout(predisp=False, min_steps=2)
+    age_m2, calls_m2 = rollout(predisp=True, min_steps=2)
+    age_m0, calls_m0 = rollout(predisp=True, min_steps=0)
+
+    assert age_base >= 10
+    assert age_m2 <= 9
+    assert age_m0 <= 7
+    assert calls_m2 < calls_m0
