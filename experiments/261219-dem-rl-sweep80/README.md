@@ -6,9 +6,9 @@ DEM `e0` succeeds in 61.82% of SWEEP-Bench's official grid, and 38 of the 80 tas
 
 The two arms differ in what the actor controls:
 
-| Arm        | Actor output                                                                                      | Dimension | `e0` itself                  |
-| ---------- | ------------------------------------------------------------------------------------------------- | --------- | ---------------------------- |
-| `noise`    | DEM's start noise, z = 2 · tanh(·) (DSRL)                                                         | 16 × 8    | unchanged, z = 0 at the start |
+| Arm        | Actor output                                                                                     | Dimension | `e0` itself                   |
+| ---------- | ------------------------------------------------------------------------------------------------ | --------- | ----------------------------- |
+| `noise`    | DEM's start noise, z = 2 · tanh(·) (DSRL)                                                        | 16 × 8    | unchanged, z = 0 at the start |
 | `residual` | An offset on the 8 executed actions, at most 0.05 rad per joint and 0.5 on the gripper in [0, 1] | 8 × 8     | unchanged, z = 0              |
 
 **`noise` has little authority on `e0`.** On 12 sweep80 frames, 6 noise draws move the last step of a chunk by a standard deviation of 0.01–0.04 rad per joint, 10–17% of the chunk's own motion (0.08–0.24 rad), and change the gripper's open or closed decision at 0.5% of steps. Steering the noise can shift where the arm goes, but hardly when it grasps; `residual` can do both.
@@ -65,13 +65,13 @@ Pilot tasks: KitFill (`e0` 37.3%, Clock-DEM `v2` 70.0%), ShoeMat (42.3%, 99.2%),
 
 The base row must reproduce `e0`'s official rate before an RL row counts.
 
-| Task    | Arm                  | Official success (13 speeds × 20) | In-distribution (32 eps) | Env steps | Notes |
-| ------- | -------------------- | --------------------------------- | ------------------------ | --------- | ----- |
-| KitFill | `e0` official eval   | 37.3%                             |                          |           |       |
-| KitFill | base, this adapter   |                                   |                          |           |       |
-| KitFill | `residual`           |                                   |                          |           |       |
-| KitFill | `noise`              |                                   |                          |           |       |
-| KitFill | best-of-16, IQL      |                                   |                          |           |       |
+| Task    | Arm                | Official success (13 speeds × 20) | In-distribution (32 eps) | Env steps | Notes |
+| ------- | ------------------ | --------------------------------- | ------------------------ | --------- | ----- |
+| KitFill | `e0` official eval | 37.3%                             |                          |           |       |
+| KitFill | base, this adapter |                                   |                          |           |       |
+| KitFill | `residual`         |                                   |                          |           |       |
+| KitFill | `noise`            |                                   |                          |           |       |
+| KitFill | best-of-16, IQL    |                                   |                          |           |       |
 
 ## Notes
 
