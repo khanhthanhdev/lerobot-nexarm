@@ -14,7 +14,7 @@ All stages use up to three RGB cameras. Names must match between collection, tra
 
 All are 640x480 and capture at 30 FPS. The `top` camera is on by default everywhere (real collection, record, teleoperate, rollout, `inference.yaml`, simulation); pass `--no-top-cam` to run with `front` and `wrist` only. A policy must be given exactly the cameras it was trained on: `rollout.py` exits at startup when the opened cameras differ from the policy's image inputs. Legacy 2-camera models and datasets (for example `thanhkt/nexarm_stack_bowls`) need `--no-top-cam`.
 
-Install: use the full NexArm profile from [Install, Dependency profiles](../getting-started/install.md#dependency-profiles), which includes `intelrealsense`. Add `--extra turbovla` to it for TurboVLA. `uv sync` removes extras you do not list, so do not sync a smaller set.
+Install: use the full NexArm profile from [Install, Dependency profiles](../getting-started/install.md#dependency-profiles), which includes `intelrealsense`. Add `--extra dem` to it for DEM. `uv sync` removes extras you do not list, so do not sync a smaller set.
 
 ### Record rate
 
@@ -134,7 +134,7 @@ uv run lerobot-replay \
 
 ## 2. Training
 
-For simulation datasets trained on several GPUs (generation, TurboVLA and ACT with Accelerate,
+For simulation datasets trained on several GPUs (generation, ACT and B-spline Policy with Accelerate,
 evaluation), follow [Sim training](sim-training.md).
 
 Train from the dataset you collected. The merged real root is local only, so pass its directory (or your `--merge-root`):
@@ -142,25 +142,6 @@ Train from the dataset you collected. The merged real root is local only, so pas
 ```bash
 REAL_ROOT=~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_top_20fps
 ```
-
-### TurboVLA
-
-```bash
-# Simulation data: the published sim dataset (same flags as scripts/nexarm/train_turbovla_single_gpu.sh)
-uv run lerobot-train --policy.type=turbovla \
-    --dataset.repo_id=thanhkt/nexarm_stack_bowls_sim_mapped \
-    --policy.device=cuda --policy.push_to_hub=false \
-    --policy.vision_compute_precision=bf16_autocast --policy.interaction_compute_precision=bf16_autocast \
-    --accelerator.mixed_precision=bf16 --ema.enable=true --ema.decay=0.999 \
-    --batch_size=16 --steps=50000 --save_freq=5000 \
-    --output_dir=outputs/train/nexarm_turbovla
-
-# Collected real data: the same command with the real dataset
-#   --dataset.repo_id=thanhkt/nexarm_stack_bowls_top_20fps --dataset.root="$REAL_ROOT" \
-#   --output_dir=outputs/train/nexarm_turbovla_real
-```
-
-A policy trained on the published sim dataset learns its one bowl order; evaluate it in sim with `--env.stack_order=red,blue,black` ([Rollout, Run it in simulation](rollout.md#run-it-in-simulation)). The policy uses every camera of the dataset unless `--policy.camera_keys` selects and orders them. The checkpoint folder records the cameras, image size and normalization statistics, which rollout reads. Mixing sim and real data with a ratio and fine-tuning from the official TurboVLA weights are not supported; see [the TurboVLA guide](turbovla.md#3-training-turbovla).
 
 ### ACT on the real stack-bowls dataset
 
@@ -216,7 +197,7 @@ uv run python examples/nexarm/rollout.py --follower-port /dev/ttyUSB1 --front-ca
     --policy-path outputs/train/nexarm_act/checkpoints/last/pretrained_model
 ```
 
-Give the policy exactly the cameras it was trained on (`--no-top-cam` for 2-camera checkpoints; a mismatch exits at startup), pass `--task` with the training prompt for TurboVLA and other language-conditioned policies, and use TurboVLA's `pretrained_model_ema` folder. `Ctrl+C` stops. Recording rollouts as evaluation datasets (`sentry`, `highlight`, `episodic`, `dagger`), `lerobot-rollout` and `inference.yaml`, simulated rollouts with `lerobot-eval`, measuring the real success rate and troubleshooting are in [Rolling out a trained policy](rollout.md).
+Give the policy exactly the cameras it was trained on (`--no-top-cam` for 2-camera checkpoints; a mismatch exits at startup), pass `--task` with the training prompt for language-conditioned policies, and use the `pretrained_model_ema` folder of a run trained with EMA. `Ctrl+C` stops. Recording rollouts as evaluation datasets (`sentry`, `highlight`, `episodic`, `dagger`), `lerobot-rollout` and `inference.yaml`, simulated rollouts with `lerobot-eval`, measuring the real success rate and troubleshooting are in [Rolling out a trained policy](rollout.md).
 
 ## 4. Benchmark
 

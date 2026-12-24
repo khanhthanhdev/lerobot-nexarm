@@ -95,17 +95,15 @@ How many epochs to train: section 3 (a few to fine-tune a pretrained VLA, about 
 
 ### 2.3 Policy Compatibility Matrix on NexArm
 
-| Policy group  | Status on NexArm       | Requirements & Compatibility Notes                                                                                                                                           |
-| ------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **ACT**       | **Validated Baseline** | Fully compatible. front + wrist (+ top) cameras + 6-DoF raw joint positions.                                                                                                 |
-| **TurboVLA**  | **Validated VLA**      | Fully compatible. Real-time 32 Hz VLA with <1GB VRAM. Uses DINOv3 + BERT + ACT head.                                                                                         |
-| **DEM**       | **Experimental**       | DINOv3 ConvNeXt-B + NeoBERT + MeanFlow head, one-step sampling. The paper's recipe failed on stack-bowls (0/10); use the v2 defaults. Gated DINOv3 weights.                  |
-| **RTPolicy**  | **Untested**           | Frozen DINOv3 ConvNeXt-B, three fused views compressed to 12 tokens, four-step flow-matching DiT. Matches the paper's code; not yet trained on NexArm. Gated DINOv3 weights. |
-| **Diffusion** | **Validated Baseline** | Fully compatible. Requires `uv sync --extra diffusion`.                                                                                                                      |
-| **SmolVLA**   | **Validated Baseline** | Compatible VLA. Requires `uv sync --extra smolvla` and `--task` description.                                                                                                 |
-| **TDMPC**     | **Incompatible**       | Rejects 640x480 dual-cam setup (requires square images `H == W` and single camera).                                                                                          |
-| **VQ-BeT**    | **Incompatible**       | Rejects 2-camera setup (`len(image_features) == 1` enforced at config validation).                                                                                           |
-| **π0 / π0.5** | Experimental           | Requires 20+ GB VRAM or small batch + gradient accumulation.                                                                                                                 |
+| Policy group  | Status on NexArm       | Requirements & Compatibility Notes                                                                                                                          |
+| ------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **ACT**       | **Validated Baseline** | Fully compatible. front + wrist (+ top) cameras + 6-DoF raw joint positions.                                                                                |
+| **DEM**       | **Experimental**       | DINOv3 ConvNeXt-B + NeoBERT + MeanFlow head, one-step sampling. The paper's recipe failed on stack-bowls (0/10); use the v2 defaults. Gated DINOv3 weights. |
+| **Diffusion** | **Validated Baseline** | Fully compatible. Requires `uv sync --extra diffusion`.                                                                                                     |
+| **SmolVLA**   | **Validated Baseline** | Compatible VLA. Requires `uv sync --extra smolvla` and `--task` description.                                                                                |
+| **TDMPC**     | **Incompatible**       | Rejects 640x480 dual-cam setup (requires square images `H == W` and single camera).                                                                         |
+| **VQ-BeT**    | **Incompatible**       | Rejects 2-camera setup (`len(image_features) == 1` enforced at config validation).                                                                          |
+| **π0 / π0.5** | Experimental           | Requires 20+ GB VRAM or small batch + gradient accumulation.                                                                                                |
 
 ---
 
@@ -116,7 +114,7 @@ Think **epochs first**, then translate to steps. How many epochs depends on whet
 ### 3.1 Rule of thumb
 
 - **Fine-tuning a pretrained VLA** (SmolVLA, π0 / π0.5 from their base checkpoints): a **few epochs**, typically 5–10. Start at 5, eval, then decide if more helps.
-- **Training from scratch** (ACT, Diffusion, B-spline Policy, TurboVLA): typically **10–50 epochs** for a first run, Diffusion toward the top, and up to about 70 for a long run. The starting points in section 3.3 are in this range (ACT's 30k–80k steps at batch 8–16 on 50 episodes of 30 s are about 8–43 epochs at 20 fps), and the repository's `--batch_size=32 --steps=100000` ACT command is about 68 epochs of the 46,765-frame `thanhkt/nexarm_stack_bowls`.
+- **Training from scratch** (ACT, Diffusion, B-spline Policy, DEM): typically **10–50 epochs** for a first run, Diffusion toward the top, and up to about 70 for a long run. The starting points in section 3.3 are in this range (ACT's 30k–80k steps at batch 8–16 on 50 episodes of 30 s are about 8–43 epochs at 20 fps), and the repository's `--batch_size=32 --steps=100000` ACT command is about 68 epochs of the 46,765-frame `thanhkt/nexarm_stack_bowls`.
 - Very small datasets (< 30 episodes) may want more epochs — but first, **collect more data**.
 
 ### 3.2 Steps ↔ epochs conversion
@@ -142,9 +140,7 @@ Pass the resulting total with `--steps=<N>`; eval at intermediate checkpoints (`
 | Policy         | Batch | Steps (first run) | Notes                                                                           |
 | -------------- | ----: | ----------------: | ------------------------------------------------------------------------------- |
 | `act`          |  8–16 |           30k–80k | Usually converges under 50k for single-task.                                    |
-| `turbovla`     |  8–16 |           30k–50k | Lightweight VLA. DINOv3 + BERT; <1GB VRAM at 32 Hz inference.                   |
 | `dem`          |    32 |          50k–100k | 18 GB at batch 32 with front + wrist; EMA on. Watch `meanflow_mse`, not `loss`. |
-| `rtpolicy`     |    32 |              100k | 13 GB at batch 32 with three cameras, 0.9 s/step on an A5000; EMA on.           |
 | `diffusion`    |  8–16 |          80k–150k | Benefits from longer training than ACT.                                         |
 | `smolvla`      |   4–8 |           30k–80k | Pretrained VLM → converges fast.                                                |
 | `pi0` / `pi05` |   1–4 |           30k–80k | Memory-bound; use gradient accumulation for effective batch ≥ 16!               |
@@ -231,7 +227,7 @@ lerobot-eval \
 
 ### 4.2b Dockerfiles for benchmark eval
 
-Benchmark envs have native dependencies that are painful to install locally. Upstream LeRobot ships a pre-baked `Dockerfile.benchmark.<name>` for LIBERO, LIBERO+, MetaWorld, RoboCasa, RoboCerebra, RoboMME, RoboTwin and VLABench in [huggingface/lerobot `docker/`](https://github.com/huggingface/lerobot/tree/main/docker). Those images contain upstream LeRobot only, so use them for upstream policies; for TurboVLA on LIBERO, install `--extra libero --extra turbovla` here (see [`experiments/261024-turbovla-libero`](../../experiments/261024-turbovla-libero/README.md)).
+Benchmark envs have native dependencies that are painful to install locally. Upstream LeRobot ships a pre-baked `Dockerfile.benchmark.<name>` for LIBERO, LIBERO+, MetaWorld, RoboCasa, RoboCerebra, RoboMME, RoboTwin and VLABench in [huggingface/lerobot `docker/`](https://github.com/huggingface/lerobot/tree/main/docker). Those images contain upstream LeRobot only, so use them for upstream policies; for the research policies on LIBERO, install `--extra libero` here.
 
 See [`docker/README.md`](../../docker/README.md) for base-image details.
 

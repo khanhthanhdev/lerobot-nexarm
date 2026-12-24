@@ -96,7 +96,7 @@ Each chunk is a one-step sample from fresh noise, and nothing ties it to the chu
 
 ## Curve + Clock (Clock-DEM v2)
 
-Research head parameterizations for decoupling spatial trajectory geometry from execution timing (`curve_clock.py`, `head_dem.py`), motivated by SECD (arXiv 2609.23305) and our SWEEP-Bench ablations ([`plans/reports/clock-dem-v2-analysis-and-proof.md`](../../plans/reports/clock-dem-v2-analysis-and-proof.md)):
+Research head parameterizations for decoupling spatial trajectory geometry from execution timing (`curve_clock.py`, `head_dem.py`), motivated by SECD (arXiv 2609.23305) and our SWEEP-Bench ablations (`plans/reports/clock-dem-v2-analysis-and-proof.md` in the clock-dem repository):
 
 - **`--policy.action_param=curve_vel`** (Clock-DEM v2, recommended over x-prediction `curve`): uses the singularity-free hybrid MeanFlow velocity $u(z, r, t) = t(z - x) + (1 - t^2) v_{\text{aux}}$ instead of $u = (z - x) / t$, eliminating `1 / t` and `1 / t²` JVP spikes at small `t` while keeping exact cubic B-spline + clock decoding at one-step inference ($t = 1$).
 - **`--policy.clock=obs`**: dedicated observation-only clock module (`clock_knots` learned queries cross-attending into `ctx` + joint-knot MLP conditioned on `g`), independent of noise `z` and `(r, t)`.

@@ -26,7 +26,6 @@ outputs
 .vscode
 media
 .amp
-TurboVLA
 
 # Local virtualenvs (the image provides its own)
 .venv

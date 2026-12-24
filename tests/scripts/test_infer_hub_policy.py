@@ -1,10 +1,7 @@
 # Copyright 2026 The HuggingFace Inc. team. All rights reserved.
 """Commands that examples/nexarm/infer_hub_policy.py runs for the Hub presets, without network or hardware."""
 
-import sys
 from pathlib import Path
-
-import pytest
 
 from examples.nexarm import infer_hub_policy
 
@@ -21,8 +18,6 @@ def test_sim_eval_uses_the_single_order_the_model_was_trained_on():
     assert "--env.stack_order=red,blue,black" in cmd
     # Unknown flags reach lerobot-nexarm-eval unchanged.
     assert cmd[-1] == "--policy.planbind_latency=6"
-    # TurboVLA is prompt-conditioned with no fixed order, so the env keeps cycling orders and prompts.
-    assert not any(arg.startswith("--env.stack_order") for arg in build("turbovla"))
 
 
 def test_planbind_preset_points_inside_the_multi_run_repo():
@@ -80,10 +75,3 @@ def test_repo_id_is_the_rollout_dataset_and_model_repo_the_model():
     assert infer_hub_policy.model_name(args, infer_hub_policy.resolve(args)).startswith(
         "planbind--owner_other"
     )
-
-
-def test_turbovla_on_the_real_arm_requires_its_prompt(monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["infer_hub_policy.py", "turbovla", "--target", "real"])
-    # Fails before any download, so a missing prompt costs nothing.
-    with pytest.raises(SystemExit, match="--task"):
-        infer_hub_policy.main()

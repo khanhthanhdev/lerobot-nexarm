@@ -2,7 +2,7 @@
 
 ## Hypothesis
 
-DEM stacked the bowls in 25% of sim episodes with a single order ([261026](../261026-dem-stack-bowls-single-order/README.md)), and every failure picked the top bowl first. Trained on the real demonstrations alone, it should grasp, carry and nest on the real arm. This gives the DEM entry next to the real-only ACT baseline ([261116-act](../261116-act-stack-bowls-real/README.md)) and the RTPolicy fine-tune ([261116-rtpolicy-real](../261116-rtpolicy-stack-bowls-real-finetune/README.md)), on the same data, cameras and hold-out.
+DEM stacked the bowls in 25% of sim episodes with a single order ([261026](../261026-dem-stack-bowls-single-order/README.md)), and every failure picked the top bowl first. Trained on the real demonstrations alone, it should grasp, carry and nest on the real arm. This gives the DEM entry next to the real-only ACT baseline (261116-act) and the RTPolicy fine-tune (261116-rtpolicy-real), on the same data, cameras and hold-out.
 
 ## Data
 
@@ -11,7 +11,7 @@ DEM stacked the bowls in 25% of sim episodes with a single order ([261026](../26
 | Dataset `repo_id` | `thanhkt/nexarm_stack_bowls_sim_real_realonly`, local only: episodes 0-163 of `thanhkt/nexarm_stack_bowls_sim_real` at `1cc8ac82` (164 episodes, 40,658 frames; front, wrist, top; 20 fps) |
 | Episodes used     | 147 train (36,374 frames), 17 held out for eval loss (`eval_split: 0.1`, the last 10 %), as in 261116-act                                                                                  |
 
-How the subset was cut and checked is in [261116-act](../261116-act-stack-bowls-real/README.md#data). No joint mapping or sim calibration: the real demos and the arm both use raw servo ticks. The state and action standard deviations are 113-407 ticks per joint, so no joint's z-score is ill-conditioned.
+How the subset was cut and checked is in `experiments/261116-act-stack-bowls-real/README.md` (removed from the tree; in git history). No joint mapping or sim calibration: the real demos and the arm both use raw servo ticks. The state and action standard deviations are 113-407 ticks per joint, so no joint's z-score is ill-conditioned.
 
 ## Command
 
@@ -30,7 +30,7 @@ CUDA_VISIBLE_DEVICES=0 uv run --no-sync lerobot-train --config_path experiments/
 A first run used the paper's two views (front, wrist) at batch 32 and was stopped at about 600 steps (`outputs/train_dem_2cam_stopped`, W&B `83xuhssu`):
 
 - A checkpoint's image inputs are the dataset's image features (front, wrist, top), not `camera_keys`, and `rollout.py` stops unless the opened cameras match them. A two-view DEM would still need the top camera open on the rig and would ignore it.
-- The top view carries information on this data: blanking it raised ACT's held-out error from 71.0 to 87.9 ticks ([261116-act-occlusion-masking](../261116-act-occlusion-masking/README.md#results)).
+- The top view carries information on this data: blanking it raised ACT's held-out error from 71.0 to 87.9 ticks (261116-act-occlusion-masking).
 - ACT and RTPolicy on this data use all three, so the comparison is like for like.
 
 ### Trimmed run: without the still start

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Roll out a published stack-bowls policy on the collection rig's real arm.
-#   ./scripts/nexarm/rollout_stack_bowls.sh planbind|bspline|turbovla [rollout.py flags...]
+#   ./scripts/nexarm/rollout_stack_bowls.sh planbind|bspline [rollout.py flags...]
 # Rig defaults, as in collect.sh: follower /dev/ttyUSB1, front and wrist cameras by stable /dev/v4l/by-id
 # paths, top RealSense auto-detected. The weights come from outputs/models/stack_bowls/<policy>, downloaded
 # on the first run. Any flag passed here overrides these, e.g. --follower-port /dev/ttyUSB0 or --duration 60.
 # --strategy sentry --repo-id <hf_user>/rollout_<name> records the trials as a dataset (rollout.py's --repo-id);
 # --model-repo <repo> runs another Hub repo of the same kind of model instead of the preset's.
-# TASK sets the prompt (TurboVLA reads it; B-spline and Plan-Bind always stack red, blue, black).
+# TASK sets the task label saved with recorded trials; both models ignore it and always stack red, blue, black.
 set -euo pipefail
-policy="${1:?usage: $0 planbind|bspline|turbovla [rollout.py flags...]}"
+policy="${1:?usage: $0 planbind|bspline [rollout.py flags...]}"
 shift
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo"

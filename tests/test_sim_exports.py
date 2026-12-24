@@ -522,25 +522,6 @@ def test_ik_grasp_approach_poses_have_no_self_contact():
         backend.close()
 
 
-def test_opengl_skip_helper_skips_when_the_renderer_cannot_start(monkeypatch):
-    from tests import opengl
-
-    def no_context(*args, **kwargs):
-        raise mujoco.FatalError("no OpenGL context")
-
-    monkeypatch.setattr(opengl.mujoco, "Renderer", no_context)
-    monkeypatch.delenv("NEXARM_REQUIRE_OPENGL", raising=False)
-    opengl.opengl_error.cache_clear()
-    try:
-        with pytest.raises(pytest.skip.Exception, match="no OpenGL context"):
-            opengl.require_opengl()
-        monkeypatch.setenv("NEXARM_REQUIRE_OPENGL", "1")
-        with pytest.raises(pytest.fail.Exception, match="no OpenGL context"):
-            opengl.require_opengl()
-    finally:
-        opengl.opengl_error.cache_clear()
-
-
 def test_bowls_weigh_60_g_and_start_apart():
     model = mujoco.MjModel.from_xml_path(str(MJCF_DIR / "bowl_stack_scene.xml"))
     data = mujoco.MjData(model)

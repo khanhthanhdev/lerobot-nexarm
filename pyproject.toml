@@ -39,18 +39,9 @@ viz = ["lerobot[viz]"]
 nexarm = ["lerobot_robot_nexarm", "lerobot_teleoperator_nexarm", "lerobot_env_nexarm"]
 # Local engine behind the NexArm desktop app (lerobot-nexarm-service).
 service = ["nexarm_service"]
-# TurboVLA: the model package comes from its own repo, pinned by commit in [tool.uv.sources], and the
-# workspace plugin `policies/lerobot_policy_turbovla` registers it as `--policy.type=turbovla`.
-turbovla = ["lerobot[transformers-dep]", "turbovla", "lerobot_policy_turbovla"]
 # DEM (Decoupled Embodiment Model): the `dem` package from the paper's repo, pinned by commit in
 # [tool.uv.sources], and the workspace plugin `policies/lerobot_policy_dem` (`--policy.type=dem`).
 dem = ["lerobot[transformers-dep]", "dem", "lerobot_policy_dem"]
-# RTPolicy (D-Robotics-AI-Lab/RTPolicy): the workspace plugin `policies/lerobot_policy_rtpolicy`
-# (`--policy.type=rtpolicy`). It carries RTPolicy's model code, because the `rtpolicy` package pins
-# lerobot 0.3.3 and transformers 4.56 and does not import on transformers 5.
-rtpolicy = ["lerobot_policy_rtpolicy"]
-# TensorRT for RTPolicy's vision backbone at inference (`--policy.vision_runtime=tensorrt`); NVIDIA GPUs only.
-rtpolicy_tensorrt = ["lerobot_policy_rtpolicy[tensorrt]"]
 # cuRobo (GPU IK and motion planning, sim/curobo/): NVlabs/curobo pinned by commit in [tool.uv.sources].
 # Its kernels need Linux and an NVIDIA GPU, so the extra installs nothing elsewhere.
 curobo = ["nvidia-curobo[cu12] ; sys_platform == 'linux'"]
@@ -75,32 +66,24 @@ members = ["policies/*", "packages/*"]
 
 # Plain `uv sync` installs the workspace policy and NexArm plugins through these default groups.
 [dependency-groups]
-policies = ["lerobot_policy_bspline", "lerobot_policy_act_mask"]
+policies = ["lerobot_policy_bspline"]
 nexarm = ["lerobot_robot_nexarm", "lerobot_teleoperator_nexarm", "lerobot_env_nexarm"]
 
 [tool.uv]
 package = false
 default-groups = ["policies", "nexarm"]
-# `turbovla` pins transformers>=5.4,<5.6, which the pinned lerobot v0.7.0 (>=5.22,<5.23) and `dem`
-# (>=5.13) rule out. Keep lerobot's range until TurboVLA bumps its pin.
 # `gym-aloha` and `gym-hil` (pulled in by `lerobot[all]`) cap `mujoco<3.9.0`; override to allow MuJoCo 4.
-override-dependencies = ["transformers>=5.22.0,<5.23.0", "mujoco>=4.0.0"]
+override-dependencies = ["mujoco>=4.0.0"]
 
 [tool.uv.sources]
 # Upstream LeRobot (v0.7.0). To upgrade: bump `rev`, run `uv lock`, then the tests (see CONTRIBUTING.md).
 lerobot = { git = "https://github.com/huggingface/lerobot", rev = "410c095eacc0011d998a73383eb94abed2715af0" }
-lerobot_policy_act_mask = { workspace = true }
 lerobot_policy_bspline = { workspace = true }
 lerobot_policy_dem = { workspace = true }
-lerobot_policy_rtpolicy = { workspace = true }
-lerobot_policy_turbovla = { workspace = true }
 lerobot_env_nexarm = { workspace = true }
 lerobot_robot_nexarm = { workspace = true }
 lerobot_teleoperator_nexarm = { workspace = true }
 nexarm_service = { workspace = true }
-# Bump `rev` to a pushed TurboVLA commit. For local TurboVLA development, temporarily use
-# `turbovla = { path = "../TurboVLA", editable = true }` and never commit it (see docs/guides/turbovla.md).
-turbovla = { git = "https://github.com/khanhthanhdev/TurboVLA", rev = "28bc1e7e8cf259aacee4fd928258caa669cbaaae" }
 # DEM paper code (https://github.com/Apollo-Lab-Yale/decoupled-embodiment-model).
 dem = { git = "https://github.com/Apollo-Lab-Yale/decoupled-embodiment-model", rev = "e5c8f6a81dca59bdfea2d1de067a7ec6f8a3e0ea" }
 # PyPI's nvidia-curobo is a 0.1 placeholder; the real package is the GitHub repo.
@@ -174,9 +157,7 @@ exclude_dirs = [
 skips = ["B101", "B311", "B404", "B603", "B615"]
 
 [tool.typos]
-# The last five are Vietnamese words in plans/261129-1138-clock-dem.
-files.extend-exclude = ["experiments/261202-dem-clock-sweep80/analysis_report/**"]
-default.extend-words = { trak = "trak", nd = "nd", Softwares = "Softwares", finsh = "finsh", ba = "ba", tham = "tham", thay = "thay", thi = "thi", vai = "vai" }
+default.extend-words = { trak = "trak", nd = "nd", Softwares = "Softwares", finsh = "finsh" }
 default.extend-ignore-re = [
     "(?Rm)^.*(#|//)\\s*spellchecker:disable-line$",                      # spellchecker:disable-line
     "(?s)(#|//)\\s*spellchecker:off.*?\\n\\s*(#|//)\\s*spellchecker:on", # spellchecker:<on|off>
@@ -195,9 +176,6 @@ default.extend-ignore-identifiers-re = [
     "OT_VALUE",
     "VanderBilt",
     "seperated_timestep",
-    "nd",  # einsum output axes "...nd" in the vendored FLUX 3 Action transformer
-    "EmbedND",
-    "q4w4b0iy",  # W&B run id in experiments/261118-dem-history-libero-plus-pro
 ]
 
 [tool.pytest.ini_options]

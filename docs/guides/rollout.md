@@ -4,9 +4,9 @@ How to run a trained policy on the real NexArm follower and in simulation, recor
 
 ## Before you start
 
-- **A checkpoint folder.** `lerobot-train` writes `outputs/train/<run>/checkpoints/<step>/pretrained_model/` with `config.json`, `model.safetensors` and the pre/post-processor files. `last` points to the latest step. TurboVLA also writes `pretrained_model_ema/`; use that one. A Hub repo id such as `<user>/nexarm_act` works too.
+- **A checkpoint folder.** `lerobot-train` writes `outputs/train/<run>/checkpoints/<step>/pretrained_model/` with `config.json`, `model.safetensors` and the pre/post-processor files. `last` points to the latest step. A run trained with `--ema.enable=true` also writes `pretrained_model_ema/`; use that one. A Hub repo id such as `<user>/nexarm_act` works too.
 - **The cameras the policy was trained on.** The checkpoint records its image inputs (`front`, `wrist`, `top`) and `rollout.py` exits at startup when the opened cameras differ. Use `--no-top-cam` for a checkpoint trained on front and wrist only, such as one trained on `thanhkt/nexarm_stack_bowls`. Find the ports and camera indexes as in [Running NexArm: serial ports](../running.md#2-find-the-serial-ports) and [cameras](../running.md#3-find-and-test-the-cameras).
-- **The training prompt.** Language-conditioned policies (TurboVLA, SmolVLA, pi0) need `--task` identical to the prompt they were trained with. ACT ignores it.
+- **The training prompt.** Language-conditioned policies (DEM, SmolVLA, pi0) need `--task` identical to the prompt they were trained with. ACT ignores it.
 - **The same scene and settings as the training data.** Same camera positions, lighting, object start area and control rate (`--fps`, see [Control rate](#control-rate)). A policy trained only on simulated data also needs the [calibration checks](calibration.md#step-10-run-on-the-real-arm-and-iterate).
 - **Power and space.** The follower on 12V, nothing in reach of the arm, and a hand near the power switch the first time a new checkpoint moves it. Only the follower is needed; the leader can stay unplugged (except for DAgger).
 
@@ -21,11 +21,11 @@ uv run python examples/nexarm/rollout.py \
 
 On Windows pass your COM port, for example `--follower-port COM19`, and write the command on one line. A Rerun window shows the cameras, joint states and actions. The policy runs until you press `Ctrl+C`; the arm then moves smoothly back to the pose it had at startup, and the follower's torque turns off when it disconnects, so start from a resting pose or support the arm when you stop.
 
-A TurboVLA checkpoint with its prompt:
+A DEM checkpoint with its prompt:
 
 ```bash
 uv run python examples/nexarm/rollout.py --follower-port /dev/ttyUSB1 --front-cam 0 --wrist-cam 1 \
-    --policy-path outputs/train/nexarm_turbovla/checkpoints/last/pretrained_model_ema \
+    --policy-path outputs/train/nexarm_dem/checkpoints/last/pretrained_model_ema \
     --task "Stack the bowls with red on bottom, blue in middle, and black on top."
 ```
 
@@ -70,47 +70,40 @@ Tune the guards to your task. If the arm lags far behind the policy and the log 
 
 ### Control rate
 
-A policy must run at the fps of its training dataset (`fps` in the dataset's `meta/info.json`). Rollout, recording, the sim and the dataset generators all default to 20 fps, and `rollout.py` does not read the rate from the checkpoint. Checkpoints trained on older 30 fps data, such as the earlier `thanhkt/nexarm_stack_bowls_top` root, sim datasets generated before the switch to 20 fps and the [published Hub models](#models-already-on-the-hub-turbovla-b-spline-policy-plan-bind), need `--fps 30` on the arm (`--fps=30 --dataset.fps=30` with `lerobot-rollout`) and `--env.fps=30` in simulation.
+A policy must run at the fps of its training dataset (`fps` in the dataset's `meta/info.json`). Rollout, recording, the sim and the dataset generators all default to 20 fps, and `rollout.py` does not read the rate from the checkpoint. Checkpoints trained on older 30 fps data, such as the earlier `thanhkt/nexarm_stack_bowls_top` root, sim datasets generated before the switch to 20 fps and the [published Hub models](#models-already-on-the-hub-b-spline-policy-plan-bind), need `--fps 30` on the arm (`--fps=30 --dataset.fps=30` with `lerobot-rollout`) and `--env.fps=30` in simulation.
 
 ### Pick the checkpoint
 
 - Start with `checkpoints/last`, then compare earlier steps (`checkpoints/050000/...`) on the same protocol; a later step is not always better on the real arm.
-- Checkpoints from the former `train_turbovla.py` need a one-time conversion: [TurboVLA, section 4](turbovla.md#checkpoints-from-the-former-train_turbovlapy).
 - A checkpoint on another machine: copy the whole `pretrained_model` folder, or push it to the Hub and pass its repo id.
 
-### Models already on the Hub: TurboVLA, B-spline Policy, Plan-Bind
+### Models already on the Hub: B-spline Policy, Plan-Bind
 
-[`examples/nexarm/infer_hub_policy.py`](../../examples/nexarm/infer_hub_policy.py) runs the published stack-bowls models by name. The first time, it downloads only the chosen checkpoint into a plain folder, `outputs/models/stack_bowls/<preset>` (`--models-dir` moves it, `--download-only` stops there), converting the TurboVLA checkpoint into a LeRobot policy; then it runs the model from that folder in the MuJoCo stack-bowls env (default) or on the arm. On the collection rig, follow [Rolling out the stack-bowls models](stack-bowls-rollout.md) step by step:
+[`examples/nexarm/infer_hub_policy.py`](../../examples/nexarm/infer_hub_policy.py) runs the published stack-bowls models by name. The first time, it downloads only the chosen checkpoint into a plain folder, `outputs/models/stack_bowls/<preset>` (`--models-dir` moves it, `--download-only` stops there); then it runs the model from that folder in the MuJoCo stack-bowls env (default) or on the arm. On the collection rig, follow [Rolling out the stack-bowls models](stack-bowls-rollout.md) step by step:
 
-| Preset     | Hub repo                                          | Model                                                                      | Trained on                                                                        |
-| ---------- | ------------------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `turbovla` | `thanhkt/nexarm_stack_bowls_turbovla`             | TurboVLA, `final_ema_pytorch_model.pt` (former `train_turbovla.py` format) | Stack bowls, prompt-conditioned, 3 cameras (the repo does not record its dataset) |
-| `bspline`  | `thanhkt/bspline-nexarm-stack-bowls-single-order` | B-spline Policy (diffusion), 100k steps                                    | Sim, red-blue-black only, 3 cameras                                               |
-| `planbind` | `thanhkt/plan-bind-d1`                            | B-spline Plan-Bind, `train_planbind/checkpoints/060000`                    | Sim, red-blue-black only, 3 cameras                                               |
+| Preset     | Hub repo                                          | Model                                                   | Trained on                          |
+| ---------- | ------------------------------------------------- | ------------------------------------------------------- | ----------------------------------- |
+| `bspline`  | `thanhkt/bspline-nexarm-stack-bowls-single-order` | B-spline Policy (diffusion), 100k steps                 | Sim, red-blue-black only, 3 cameras |
+| `planbind` | `thanhkt/plan-bind-d1`                            | B-spline Plan-Bind, `train_planbind/checkpoints/060000` | Sim, red-blue-black only, 3 cameras |
 
 ```bash
 # In simulation: success rate and per-stage rates over 20 episodes, videos in outputs/eval/hub_<preset>
 MUJOCO_GL=egl uv run python examples/nexarm/infer_hub_policy.py planbind --env.fps=30
-MUJOCO_GL=egl uv run python examples/nexarm/infer_hub_policy.py turbovla --n-episodes 50 --env.fps=30
 
 # On the real arm: every other flag goes to rollout.py (--fps 30: these models were trained on 30 fps data)
 uv run python examples/nexarm/infer_hub_policy.py bspline --target real --follower-port /dev/ttyUSB1 --fps 30
-uv run python examples/nexarm/infer_hub_policy.py turbovla --target real --follower-port /dev/ttyUSB1 --fps 30 \
-    --task "Stack the bowls with red on bottom, blue in middle, and black on top."
 
 # Other checkpoints of the same repos
 uv run python examples/nexarm/infer_hub_policy.py planbind --list
 uv run python examples/nexarm/infer_hub_policy.py planbind --subfolder train_onestep/checkpoints/060000/pretrained_model
 uv run python examples/nexarm/infer_hub_policy.py planbind --model-repo thanhkt/plan-bind-d1b \
     --subfolder train_planbind_s1001/checkpoints/060000/pretrained_model
-uv run python examples/nexarm/infer_hub_policy.py turbovla --checkpoint-file steps_50000_ema_pytorch_model.pt
 ```
 
 - **Sim flags.** The single-order presets evaluate with `--env.stack_order=red,blue,black`, the order they learned; change it with `--stack-order`. `--policy.device` follows whether a GPU is available. Other flags go to `lerobot-nexarm-eval`, for example Plan-Bind's latency study options `--policy.planbind_latency=6 --policy.planbind_commit=latency`.
-- **Real-arm flags.** Ports, cameras, `--strategy`, `--duration` and the rest are the `rollout.py` flags above. TurboVLA needs `--task` with its training prompt on the arm; in sim the env supplies it. B-spline and Plan-Bind take no prompt, so they always stack in the order they learned.
-- **Install.** TurboVLA needs `--extra turbovla` in your `uv sync` line, and its first run downloads the DINOv3 and BERT backbones (DINOv3 is gated: accept its licence on the Hub first). On a CPU-only machine each simulated episode takes several minutes.
-- **They predate the current sim data.** The three presets were trained on the earlier 30 fps simulation data generated with the identity joint mapping, before the standard mapping `sim/calibration/joint_mapping.json` and the 20 fps sim dataset `thanhkt/nexarm_stack_bowls_sim_mapped`. Retrain them on `thanhkt/nexarm_stack_bowls_sim_mapped` ([Sim training](sim-training.md)) to get models that match the current sim and rollout defaults.
-- **Sim-trained models on the real arm.** B-spline and Plan-Bind were trained only on simulated data, and TurboVLA's three-camera setup matches the simulated datasets too. Calibrate the sim to your arm and check the cameras first ([Calibration, Step 10](calibration.md#step-10-run-on-the-real-arm-and-iterate)); expect a lower real success rate than in sim.
+- **Real-arm flags.** Ports, cameras, `--strategy`, `--duration` and the rest are the `rollout.py` flags above. B-spline and Plan-Bind take no prompt, so they always stack in the order they learned.
+- **They predate the current sim data.** Both presets were trained on the earlier 30 fps simulation data generated with the identity joint mapping, before the standard mapping `sim/calibration/joint_mapping.json` and the 20 fps sim dataset `thanhkt/nexarm_stack_bowls_sim_mapped`. Retrain them on `thanhkt/nexarm_stack_bowls_sim_mapped` ([Sim training](sim-training.md)) to get models that match the current sim and rollout defaults.
+- **Sim-trained models on the real arm.** B-spline and Plan-Bind were trained only on simulated data. Calibrate the sim to your arm and check the cameras first ([Calibration, Step 10](calibration.md#step-10-run-on-the-real-arm-and-iterate)); expect a lower real success rate than in sim.
 
 ## Strategies
 
@@ -207,9 +200,9 @@ Check a checkpoint in MuJoCo before it touches the arm. `lerobot-eval` runs seed
 
 ```bash
 MUJOCO_GL=egl uv run lerobot-nexarm-eval \
-    --policy.path=outputs/train/nexarm_turbovla/checkpoints/last/pretrained_model_ema \
+    --policy.path=outputs/train/nexarm_dem/checkpoints/last/pretrained_model_ema \
     --env.type=nexarm --env.task=NexArmStackBowls-v0 --eval.n_episodes=20 \
-    --output_dir=outputs/eval/nexarm_turbovla
+    --output_dir=outputs/eval/nexarm_dem
 ```
 
 The stack-bowls env gives each episode the prompt of its sampled bowl order, so no task is passed; add `--env.stack_order=red,blue,black` for a policy trained on one order, such as one trained on the published sim dataset `thanhkt/nexarm_stack_bowls_sim_mapped`. The env uses the standard joint mapping by default, like that dataset. Up to 10 episode videos are saved under `--output_dir`. Use `--env.task=NexArmPickPlace-v0` for pick-and-place, add `--env.calibration_path` / `--env.joint_mapping_path` for a [calibrated sim](calibration.md#calibration-files-and-where-they-are-used), and compare several pick-and-place checkpoints with `lerobot-nexarm-sim-benchmark` ([pipeline, section 4](pipeline.md#4-benchmark)).
@@ -252,6 +245,5 @@ What to expect and how to read the result: [Training tips, section 4](training-t
 | `dagger strategy requires --teleop.type to be set` | `lerobot-rollout` needs `--teleop.type=nexarm_leader --teleop.port=...`; `rollout.py` adds them from `--leader-port`                                       |
 | Upload fails during `sentry`                       | Log in with `uv run hf auth login`, or keep the dataset local with `lerobot-rollout --dataset.push_to_hub=false`                                           |
 | Freeze on exit                                     | Add `--play_sounds=false`                                                                                                                                  |
-| TurboVLA: `No module named 'turbovla'`             | Add `--extra turbovla` to your `uv sync` line                                                                                                              |
 
 Other hardware problems: [Troubleshooting](../reference/troubleshooting.md).

@@ -17,7 +17,7 @@ Include:
 
 - **This repository:** the NexArm plugins in `packages/` (including the desktop engine `nexarm_service`, an HTTP server on `127.0.0.1` by default that needs a token when bound to another address), the policy plugins in `policies/`, the scripts and tools, and the CI workflows in `.github/`.
 - **LeRobot itself:** bugs in the installed `lerobot` package (its CLIs, dataset and policy loading, Hub access) go upstream, following [LeRobot's security policy](https://github.com/huggingface/lerobot/security/policy).
-- **Other dependencies** (TurboVLA, MuJoCo, PyTorch, ...): report to their projects.
+- **Other dependencies** (MuJoCo, PyTorch, ...): report to their projects.
 
 ## Loading models and datasets from the Hub
 

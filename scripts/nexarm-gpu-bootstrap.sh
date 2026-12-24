@@ -8,7 +8,7 @@
 # usage:
 #   scripts/nexarm-gpu-bootstrap.sh                      # install from the checkout this script is in
 #   scripts/nexarm-gpu-bootstrap.sh --repo URL [--ref BRANCH_OR_TAG]
-#   NEXARM_EXTRAS="service training turbovla" scripts/nexarm-gpu-bootstrap.sh
+#   NEXARM_EXTRAS="service training dem" scripts/nexarm-gpu-bootstrap.sh
 set -euo pipefail
 
 HOME_DIR="${NEXARM_HOME_DIR:-$HOME/.nexarm}"
@@ -61,7 +61,7 @@ else
   [ -f "$SRC/pyproject.toml" ] || { echo "Run this from a lerobot-nexarm checkout or pass --repo URL." >&2; exit 1; }
   mkdir -p "$ENGINE_DIR"
   # Copy the working tree (no git history, caches or virtualenvs) so the install is self-contained.
-  tar -C "$SRC" --exclude=.git --exclude=.venv --exclude=__pycache__ --exclude=outputs --exclude=./TurboVLA \
+  tar -C "$SRC" --exclude=.git --exclude=.venv --exclude=__pycache__ --exclude=outputs \
     --exclude=.mypy_cache --exclude=.ruff_cache --exclude=.pytest_cache --exclude=./.amp \
     --exclude=./data --exclude=./wandb --exclude=./logs --exclude=./.cache -cf - . | tar -C "$ENGINE_DIR" -xf -
 fi

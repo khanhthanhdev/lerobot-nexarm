@@ -13,7 +13,7 @@ uv run hf auth login
 sudo usermod -a -G dialout $USER   # Linux only; log out and back in
 ```
 
-Add `--extra turbovla` for TurboVLA and `--extra service` for the desktop engine and `calibrate_arms.py`; `uv sync` removes every extra you do not list, so repeat the whole line. Check the install:
+Add `--extra dem` for DEM and `--extra service` for the desktop engine and `calibrate_arms.py`; `uv sync` removes every extra you do not list, so repeat the whole line. Check the install:
 
 ```bash
 uv run python -c "from lerobot_robot_nexarm.nexarm_follower import NexArmFollower; print('NexArm installation OK!')"
@@ -206,7 +206,7 @@ uv run python examples/nexarm/train_stack_bowls_act.py --repo-id thanhkt/nexarm_
 
 The simulation dataset to train on is `thanhkt/nexarm_stack_bowls_sim_mapped` (public: 300 stack-bowls episodes at 20 fps, front, wrist and top cameras, one bowl order red, blue, black, standard joint mapping). Pass it without a root (`--dataset.repo_id=thanhkt/nexarm_stack_bowls_sim_mapped` for `lerobot-train`); LeRobot downloads it to `~/.cache/huggingface/lerobot/thanhkt/nexarm_stack_bowls_sim_mapped`. Do not train on older sim datasets made without the standard joint mapping or at 30 fps. Details and generating your own: [Sim training](guides/sim-training.md#the-published-simulation-dataset).
 
-TurboVLA, other policies, training length and multi-GPU: [Pipeline, 2](guides/pipeline.md#2-training), [Training tips](guides/training-tips.md), [TurboVLA](guides/turbovla.md), [Sim training](guides/sim-training.md), [Server training](guides/server-training.md).
+Other policies, training length and multi-GPU: [Pipeline, 2](guides/pipeline.md#2-training), [Training tips](guides/training-tips.md), [Sim training](guides/sim-training.md).
 
 ## 9. Roll out and evaluate
 
@@ -223,7 +223,7 @@ MUJOCO_GL=egl uv run lerobot-eval --policy.path=<checkpoint> \
     --env.type=nexarm --env.task=NexArmStackBowls-v0 --env.stack_order=red,blue,black --eval.n_episodes=20
 ```
 
-The published TurboVLA, B-spline and Plan-Bind stack-bowls models run by name: `./scripts/nexarm/rollout_stack_bowls.sh planbind --fps 30` on the rig ([Stack-bowls rollout](guides/stack-bowls-rollout.md)). They predate the standard joint mapping and the 20 fps sim dataset ([Rollout, Models already on the Hub](guides/rollout.md#models-already-on-the-hub-turbovla-b-spline-policy-plan-bind)). For smooth DEM motion add `--inference-noise fixed --temporal-ensemble 0.01 --interpolation-multiplier 2` ([Stack-bowls rollout, DEM](guides/stack-bowls-rollout.md#dem-real-demonstrations-smooth-motion)).
+The published B-spline and Plan-Bind stack-bowls models run by name: `./scripts/nexarm/rollout_stack_bowls.sh planbind --fps 30` on the rig ([Stack-bowls rollout](guides/stack-bowls-rollout.md)). They predate the standard joint mapping and the 20 fps sim dataset ([Rollout, Models already on the Hub](guides/rollout.md#models-already-on-the-hub-b-spline-policy-plan-bind)). For smooth DEM motion add `--inference-noise fixed --temporal-ensemble 0.01 --interpolation-multiplier 2` ([Stack-bowls rollout, DEM](guides/stack-bowls-rollout.md#dem-real-demonstrations-smooth-motion)).
 
 Give the policy exactly the cameras it was trained on (`--no-top-cam` for 2-camera checkpoints) and the same task prompt. Keep a hand near the power the first time you run a new checkpoint. Record rollouts as evaluation datasets with `--strategy sentry --repo-id "${HF_USER}/rollout_<name>"` (`lerobot-rollout` only accepts names starting with `rollout_`). Rollout runs at 20 fps; a checkpoint trained on older 30 fps data, such as the published stack-bowls models, needs `--fps 30` ([Control rate](guides/rollout.md#control-rate)). Strategies, `lerobot-rollout` options, DAgger, measuring the success rate and troubleshooting: [Rolling out a trained policy](guides/rollout.md).
 

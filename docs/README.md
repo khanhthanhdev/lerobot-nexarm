@@ -26,13 +26,11 @@ Everything you need to use and develop the Hiwonder NexArm on LeRobot. Pick the 
 
 ### I train policies (researcher)
 
-- [Pipeline, section 2](guides/pipeline.md#2-training) for single-GPU training of ACT, TurboVLA and other policies
-- [TurboVLA](guides/turbovla.md): install, local development of the `turbovla` package, training, checkpoint conversion
+- [Pipeline, section 2](guides/pipeline.md#2-training) for single-GPU training of ACT and other policies
 - [Sim training](guides/sim-training.md): generate simulation datasets and train on several GPUs
-- [Server training](guides/server-training.md): TurboVLA on a remote GPU server or a Slurm cluster
 - [Calibration](guides/calibration.md): every calibration in one place, real arm → sim → real arm: servo zeros, joint mapping, latency and dynamics, cameras, scene, and running sim-trained policies on the arm
 - [`experiments/`](../experiments/README.md): one folder per experiment, with its configs and results
-- Policy plugins: [`lerobot_policy_turbovla`](../policies/lerobot_policy_turbovla/README.md), [`lerobot_policy_bspline`](../policies/lerobot_policy_bspline/README.md), [`lerobot_policy_dem`](../policies/lerobot_policy_dem/README.md), [`lerobot_policy_rtpolicy`](../policies/lerobot_policy_rtpolicy/README.md), [`lerobot_policy_act_mask`](../policies/lerobot_policy_act_mask/README.md)
+- Policy plugins: [`lerobot_policy_bspline`](../policies/lerobot_policy_bspline/README.md), [`lerobot_policy_dem`](../policies/lerobot_policy_dem/README.md)
 
 ### I want a policy trained in simulation to work on the real arm
 
@@ -62,9 +60,7 @@ Everything you need to use and develop the Hiwonder NexArm on LeRobot. Pick the 
 |                    | [Rollout](guides/rollout.md)                                                  | Run policies on the arm and in sim, strategies, DAgger, success rate                  |
 |                    | [Stack-bowls rollout](guides/stack-bowls-rollout.md)                          | Download the published models and run them on the rig, step by step                   |
 |                    | [Training tips](guides/training-tips.md)                                      | Data quality, policy choice, training length, evaluation                              |
-|                    | [TurboVLA](guides/turbovla.md)                                                | TurboVLA install, training, rollout, checkpoint conversion                            |
 |                    | [Sim training](guides/sim-training.md)                                        | Multi-GPU dataset generation and training                                             |
-|                    | [Server training](guides/server-training.md)                                  | Remote GPU server and Slurm                                                           |
 |                    | [Calibration](guides/calibration.md)                                          | Real to sim to real: arm zeros, joint mapping, dynamics, cameras, deploy              |
 |                    | [Desktop app](guides/desktop-app.md)                                          | The `lerobot-nexarm-service` engine                                                   |
 | Reference          | [Architecture](reference/architecture.md)                                     | LeRobot basics, plugins, code layout, protocol, conventions                           |

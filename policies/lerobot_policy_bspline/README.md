@@ -40,7 +40,7 @@ Options specific to this policy (all others are the `diffusion` options):
 | `--policy.n_action_steps`      | 32      | Max actions queued per prediction (fewer if the predicted spline ends sooner)            |
 | `--policy.bspline_fit_workers` | 0       | Processes that fit the training targets in parallel (0: in the training process)         |
 
-To train on several GPUs, launch `lerobot-train` through `accelerate launch` and set `--policy.bspline_fit_workers`; see [Sim training, section 4](../../docs/guides/sim-training.md#4-train-b-spline-policy-on-several-gpus) and `scripts/nexarm/train_bspline_multi_gpu.sh`.
+To train on several GPUs, launch `lerobot-train` through `accelerate launch` and set `--policy.bspline_fit_workers`; see [Sim training, section 3](../../docs/guides/sim-training.md#3-train-b-spline-policy-on-several-gpus) and `scripts/nexarm/train_bspline_multi_gpu.sh`.
 
 ## What B-spline Policy changes compared with diffusion policy
 

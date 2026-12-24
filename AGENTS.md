@@ -19,10 +19,10 @@ NexArm code is LeRobot plugins in `packages/` (uv workspace members, installed b
 - `lerobot_teleoperator_nexarm/`: `NexArmLeader` + config (`nexarm_leader`), leader→follower mapping
 - `lerobot_env_nexarm/`: `NexArmEnv` (`--env.type=nexarm`), gym envs, `lerobot-nexarm-eval`, `lerobot-nexarm-sim-benchmark`
 - `nexarm_service/`: desktop-app engine (`lerobot-nexarm-service`, `--extra service`)
-- `policies/`: Policy plugins: `lerobot_policy_{turbovla,dem,bspline,rtpolicy,act_mask}`; tests in `policies/*/tests/`
+- `policies/`: Policy plugins: `lerobot_policy_{dem,bspline}`; tests in `policies/*/tests/`
 - `sim/`: MuJoCo MJCF, URDF description, Isaac Lab configs, meshes, exporters
 - `sim/mobile_nexarm/`: mobile bimanual assets, ManiSkill/Isaac configs, video2sim
-- `examples/nexarm/`: teleoperate, record, rollout, sim demos, sim dataset generators, ACT/TurboVLA launchers
+- `examples/nexarm/`: teleoperate, record, rollout, sim demos, sim dataset generators, ACT launcher
 - `tools/nexarm/`: calibration, joint-mapping and servo probes, dataset audits, merges, uploads, videos
 - `scripts/`: protocol vectors, GPU bootstrap; `scripts/nexarm/`: collection, multi-GPU, Slurm launchers
 - `experiments/`: one `YYMMDD-<slug>` folder per experiment (README with hypothesis, data, command, results; configs)
@@ -71,19 +71,19 @@ To move to a newer LeRobot, follow "Upgrading LeRobot" in `CONTRIBUTING.md`.
 
 LeRobot is used unmodified: NexArm behavior LeRobot lacks lives in the plugins (`local_dataset`, `rerun_recording`, the manual-control keys in `recording_session`, `lerobot-nexarm-eval` for per-stage rates). Keep it that way: add NexArm behavior to `packages/`, fix LeRobot bugs upstream. `lerobot-find-joint-limits` and the HIL-SERL commands do not load plugins, so they do not see the NexArm types. The NexArm collection flags for recording (`--manual_control`, `--recording_log`, `--root_repo_id`, `--merge_root`, `--rerun_save_path`) live in the wrapper `examples/nexarm/record_collection.py`, not in `lerobot-record`. Upstream policies (`act`, `diffusion`, `smolvla`, `pi0*`, `groot`, ...) and simulation envs (`aloha`, `pusht`, `libero`, `metaworld`, ...) are still registered.
 
-## TurboVLA and B-spline Policy
+## Research Policies
 
-No git submodules. TurboVLA is the `turbovla` package (<https://github.com/khanhthanhdev/TurboVLA>), pinned by commit in `[tool.uv.sources]`; `uv sync --extra turbovla` installs it and the plugin `policies/lerobot_policy_turbovla/` (`--policy.type=turbovla`, trains with `lerobot-train`, runs with `lerobot-eval`/`lerobot-rollout`; its `convert_checkpoint.py` converts checkpoints of the former `train_turbovla.py`). For local development point that source at a checkout (`turbovla = { path = "../TurboVLA", editable = true }`) and never commit it; see `docs/guides/turbovla.md`. `examples/nexarm/setup_turbovla.py` sets it up. B-spline Policy is `policies/lerobot_policy_bspline/` (`--policy.type=bspline`), installed by plain `uv sync`.
+No git submodules. DEM is `policies/lerobot_policy_dem/` (`--policy.type=dem`, `--extra dem`); B-spline Policy is `policies/lerobot_policy_bspline/` (`--policy.type=bspline`), installed by plain `uv sync`.
 
 ## User-Facing Guides
 
-Point to these rather than re-deriving workflows. Each topic has one owning page that the others link to; update the owner when behaviour changes, and `docs/running.md` (every command on one page) when a command or default changes. Owners: install `docs/getting-started/install.md`; quickstarts `docs/getting-started/`; record, train, benchmark `docs/guides/pipeline.md`; rollout and real success rate `docs/guides/rollout.md`; the collection rig `docs/guides/data-collection.md`; policy choice and training length `docs/guides/training-tips.md`; every calibration, incl. sim-to-real `docs/guides/calibration.md`; TurboVLA, multi-GPU, server `docs/guides/`; conventions, troubleshooting `docs/reference/`; vendor tutorials `docs/hiwonder/`; tests `CONTRIBUTING.md`; sim assets and exporters `sim/README.md`. When helping a user (not developing the repo), first ask the questions in `docs/README.md`, "For AI assistants helping someone use NexArm".
+Point to these rather than re-deriving workflows. Each topic has one owning page that the others link to; update the owner when behaviour changes, and `docs/running.md` (every command on one page) when a command or default changes. Owners: install `docs/getting-started/install.md`; quickstarts `docs/getting-started/`; record, train, benchmark `docs/guides/pipeline.md`; rollout and real success rate `docs/guides/rollout.md`; the collection rig `docs/guides/data-collection.md`; policy choice and training length `docs/guides/training-tips.md`; every calibration, incl. sim-to-real `docs/guides/calibration.md`; multi-GPU sim training `docs/guides/sim-training.md`; conventions, troubleshooting `docs/reference/`; vendor tutorials `docs/hiwonder/`; tests `CONTRIBUTING.md`; sim assets and exporters `sim/README.md`. When helping a user (not developing the repo), first ask the questions in `docs/README.md`, "For AI assistants helping someone use NexArm".
 
 ## Notes
 
 - **Mypy** (`[tool.mypy]`, run with `pre-commit run mypy --all-files`) checks `packages/` and `scripts/`. `lerobot` ships no `py.typed`, so calls into it are `Any` and the tests cover that boundary. Add type annotations when modifying code.
 - **Imports**: top-level; relative (`from .sibling import X`) within a module, absolute (`from lerobot.module import X`) across modules.
-- **Optional dependencies** (extras such as `--extra turbovla`, `--extra service`, see `pyproject.toml`): check them at use time with `lerobot.utils.import_utils.require_package(...)`, as `lerobot_policy_bspline` does for `diffusers`.
+- **Optional dependencies** (extras such as `--extra dem`, `--extra service`, see `pyproject.toml`): check them at use time with `lerobot.utils.import_utils.require_package(...)`, as `lerobot_policy_bspline` does for `diffusers`.
 - **Video decoding**: datasets can store camera frames as video; tests that decode them need ffmpeg.
 - Run Python through `uv run`, not raw `python` or `pip`.
 - **NexArm conventions** (shared constants in `packages/lerobot_robot_nexarm/src/lerobot_robot_nexarm/motors/nexarm.py`; keep code and docs consistent): leader `/dev/ttyUSB0`, follower `/dev/ttyUSB1`; gripper raw 1195 = open, 2833 = closed; arm joints `rad = (raw - 2048) * 2π / 4096` in both hardware and sim, plus by default in sim the standard joint mapping `sim/calibration/joint_mapping.json`; the sim training dataset is `thanhkt/nexarm_stack_bowls_sim_mapped`; sim datasets use `robot_type="nexarm_follower"`; the RealSense `top` camera is on by default (`--no-top-cam` disables it); `lerobot-record` appends `_YYYYMMDD_HHMMSS` to `repo_id`; the real rig, the sim robot and env, and the sim dataset generators all control and record at 20 fps (`DEFAULT_FPS`) while the cameras capture at 30 (`CAMERA_FPS`).

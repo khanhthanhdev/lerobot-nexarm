@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> None:
     from nexarm_service.app import create_app
     from nexarm_service.auth import require_token_for_bind
 
-    # Policy checkpoints name their type (`turbovla`, `bspline`, ...); plugin types resolve only once imported.
+    # Policy checkpoints name their type (`bspline`, `dem`, ...); plugin types resolve only once imported.
     register_third_party_plugins()
 
     require_token_for_bind(args.host, args.token)

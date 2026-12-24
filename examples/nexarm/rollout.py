@@ -203,7 +203,7 @@ def policy_config(policy_path: str):
     from lerobot.configs import PreTrainedConfig
     from lerobot.utils import register_third_party_plugins
 
-    register_third_party_plugins()  # plugin policy types (bspline, turbovla, dem)
+    register_third_party_plugins()  # plugin policy types (bspline, dem)
     return PreTrainedConfig.from_pretrained(policy_path)
 
 

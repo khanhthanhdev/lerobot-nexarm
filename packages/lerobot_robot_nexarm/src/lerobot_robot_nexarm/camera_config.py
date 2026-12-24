@@ -1,7 +1,7 @@
 """Shared NexArm camera flags and camera-config builders for the real-robot scripts.
 
-Every real-robot script (collection, record, teleoperate, rollout, TurboVLA rollout) accepts the
-same camera flags with the same defaults:
+Every real-robot script (collection, record, teleoperate, rollout) accepts the same
+camera flags with the same defaults:
 
   --front-cam / --wrist-cam      OpenCV index (``0``) or device path (``/dev/v4l/by-id/...``)
   --front-fourcc / --wrist-fourcc  Optional 4-character pixel format, e.g. MJPG or YUYV
