@@ -53,7 +53,7 @@ CUDA_VISIBLE_DEVICES=4 uv run --no-sync lerobot-train --config_path experiments/
 
 ### History, view masking and augmentation run
 
-[`train_history_mask_aug.yaml`](train_history_mask_aug.yaml) is `train_trimmed.yaml` with three changes at once, from scratch (the [plugin README](../../policies/lerobot_policy_dem/README.md#action-history-and-view-masking) describes the first two):
+[`train_history_mask_aug.yaml`](train_history_mask_aug.yaml) is `train_trimmed.yaml` with three changes at once, from scratch (the [plugin README](https://github.com/khanhthanhdev/clock-dem#action-history-and-view-masking) describes the first two):
 
 - **Action history** (TEMPO-ACT): the mean action of each of the last 10 s (10 buckets of 20 frames), as 10 cross-attention tokens and through AdaLN; the whole history is hidden in 20% of training samples. The single-order sim run failed by not knowing which bowl came next, which one frame cannot tell and the gripper's past closings can.
 - **View masking**: the front and top views are each hidden from the head in 30% of training samples, the setting that gave ACT's lowest held-out error on this data (64.7 against 71.0 ticks; 66.5 against 94.3 with the front blanked).

@@ -229,7 +229,7 @@ Checkpoints are under `--output-dir/checkpoints/<step>/pretrained_model`, with `
 
 ## 3. Train B-spline Policy on several GPUs
 
-B-spline Policy (`--policy.type=bspline`, [plugin README](../../policies/lerobot_policy_bspline/README.md)) is a
+B-spline Policy (`--policy.type=bspline`, [plugin README](https://github.com/khanhthanhdev/lerobot-policy-bspline)) is a
 diffusion policy and trains through Accelerate (DDP). Before each step, every GPU process fits a
 B-spline to each action window of its part of the batch. That fit runs on the CPU, about 2 ms per window, and the
 GPU waits for it. `--policy.bspline_fit_workers=N` spreads it over N processes per GPU; 4 workers cut it about 3x.

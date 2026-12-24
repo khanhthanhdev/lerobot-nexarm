@@ -39,7 +39,7 @@ Add extras to that line instead of syncing a smaller set:
 
 > **Note**: Always invoke commands through `uv run <command>` (e.g. `uv run python ...` or `uv run lerobot-teleoperate`). Do not manually activate the `.venv` or install packages with `pip`.
 
-`lerobot` itself is installed from upstream, pinned to one commit in `[tool.uv.sources]` of `pyproject.toml`; the NexArm plugins in `packages/` and the policy plugins in `policies/` are installed with it. See [Architecture](../reference/architecture.md).
+`lerobot` itself is installed from upstream, pinned to one commit in `[tool.uv.sources]` of `pyproject.toml`; the NexArm plugins in `packages/` are installed with it. The policy plugins come from their own repositories, [clock-dem](https://github.com/khanhthanhdev/clock-dem) and [lerobot-policy-bspline](https://github.com/khanhthanhdev/lerobot-policy-bspline), pinned the same way. While those are private, `uv sync` needs a GitHub login with access to them (`gh auth login`, then `gh auth setup-git`). See [Architecture](../reference/architecture.md).
 
 ## Git LFS and Hugging Face login
 

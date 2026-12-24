@@ -30,7 +30,7 @@ Everything you need to use and develop the Hiwonder NexArm on LeRobot. Pick the 
 - [Sim training](guides/sim-training.md): generate simulation datasets and train on several GPUs
 - [Calibration](guides/calibration.md): every calibration in one place, real arm → sim → real arm: servo zeros, joint mapping, latency and dynamics, cameras, scene, and running sim-trained policies on the arm
 - [`experiments/`](../experiments/README.md): one folder per experiment, with its configs and results
-- Policy plugins: [`lerobot_policy_bspline`](../policies/lerobot_policy_bspline/README.md), [`lerobot_policy_dem`](../policies/lerobot_policy_dem/README.md)
+- Policy plugins: [`lerobot_policy_bspline`](https://github.com/khanhthanhdev/lerobot-policy-bspline), [`lerobot_policy_dem`](https://github.com/khanhthanhdev/clock-dem)
 
 ### I want a policy trained in simulation to work on the real arm
 

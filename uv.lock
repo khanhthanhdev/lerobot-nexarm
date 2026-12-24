@@ -40,8 +40,6 @@ resolution-markers = [
 members = [
     "lerobot-env-nexarm",
     "lerobot-nexarm",
-    "lerobot-policy-bspline",
-    "lerobot-policy-dem",
     "lerobot-robot-nexarm",
     "lerobot-teleoperator-nexarm",
     "nexarm-service",
@@ -3463,8 +3461,6 @@ dataset-viz = [
     { name = "lerobot", extra = ["dataset-viz"] },
 ]
 dem = [
-    { name = "dem" },
-    { name = "lerobot", extra = ["transformers-dep"] },
     { name = "lerobot-policy-dem" },
 ]
 dev = [
@@ -3525,7 +3521,6 @@ policies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dem", marker = "extra == 'dem'", git = "https://github.com/Apollo-Lab-Yale/decoupled-embodiment-model?rev=e5c8f6a81dca59bdfea2d1de067a7ec6f8a3e0ea" },
     { name = "lerobot", git = "https://github.com/huggingface/lerobot?rev=410c095eacc0011d998a73383eb94abed2715af0" },
     { name = "lerobot", extras = ["all"], marker = "extra == 'all'", git = "https://github.com/huggingface/lerobot?rev=410c095eacc0011d998a73383eb94abed2715af0" },
     { name = "lerobot", extras = ["core-scripts"], marker = "extra == 'core-scripts'", git = "https://github.com/huggingface/lerobot?rev=410c095eacc0011d998a73383eb94abed2715af0" },
@@ -3542,10 +3537,9 @@ requires-dist = [
     { name = "lerobot", extras = ["smolvla"], marker = "extra == 'smolvla'", git = "https://github.com/huggingface/lerobot?rev=410c095eacc0011d998a73383eb94abed2715af0" },
     { name = "lerobot", extras = ["test"], marker = "extra == 'test'", git = "https://github.com/huggingface/lerobot?rev=410c095eacc0011d998a73383eb94abed2715af0" },
     { name = "lerobot", extras = ["training"], marker = "extra == 'training'", git = "https://github.com/huggingface/lerobot?rev=410c095eacc0011d998a73383eb94abed2715af0" },
-    { name = "lerobot", extras = ["transformers-dep"], marker = "extra == 'dem'", git = "https://github.com/huggingface/lerobot?rev=410c095eacc0011d998a73383eb94abed2715af0" },
     { name = "lerobot", extras = ["viz"], marker = "extra == 'viz'", git = "https://github.com/huggingface/lerobot?rev=410c095eacc0011d998a73383eb94abed2715af0" },
     { name = "lerobot-env-nexarm", marker = "extra == 'nexarm'", editable = "packages/lerobot_env_nexarm" },
-    { name = "lerobot-policy-dem", marker = "extra == 'dem'", editable = "policies/lerobot_policy_dem" },
+    { name = "lerobot-policy-dem", marker = "extra == 'dem'", git = "https://github.com/khanhthanhdev/clock-dem?rev=b05beea5e70c72b541605ffdaf02dfecc5f1a07e" },
     { name = "lerobot-robot-nexarm", marker = "extra == 'nexarm'", editable = "packages/lerobot_robot_nexarm" },
     { name = "lerobot-teleoperator-nexarm", marker = "extra == 'nexarm'", editable = "packages/lerobot_teleoperator_nexarm" },
     { name = "nexarm-service", marker = "extra == 'service'", editable = "packages/nexarm_service" },
@@ -3560,36 +3554,36 @@ nexarm = [
     { name = "lerobot-robot-nexarm", editable = "packages/lerobot_robot_nexarm" },
     { name = "lerobot-teleoperator-nexarm", editable = "packages/lerobot_teleoperator_nexarm" },
 ]
-policies = [{ name = "lerobot-policy-bspline", editable = "policies/lerobot_policy_bspline" }]
+policies = [{ name = "lerobot-policy-bspline", git = "https://github.com/khanhthanhdev/lerobot-policy-bspline?rev=76737ded917903e8fc9eb8f46eed7e52f099bf83" }]
 
 [[package]]
 name = "lerobot-policy-bspline"
 version = "0.1.0"
-source = { editable = "policies/lerobot_policy_bspline" }
+source = { git = "https://github.com/khanhthanhdev/lerobot-policy-bspline?rev=76737ded917903e8fc9eb8f46eed7e52f099bf83#76737ded917903e8fc9eb8f46eed7e52f099bf83" }
 dependencies = [
     { name = "lerobot", extra = ["diffusion"] },
     { name = "scipy" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "lerobot", extras = ["diffusion"], git = "https://github.com/huggingface/lerobot?rev=410c095eacc0011d998a73383eb94abed2715af0" },
-    { name = "scipy", specifier = ">=1.15.0,<2.0.0" },
+    { name = "torch", version = "2.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15' and sys_platform == 'linux'" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15' and sys_platform == 'linux'" },
+    { name = "torchvision", version = "0.25.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15' and sys_platform == 'linux'" },
+    { name = "torchvision", version = "0.26.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
+    { name = "torchvision", version = "0.29.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15' and sys_platform == 'linux'" },
 ]
 
 [[package]]
 name = "lerobot-policy-dem"
 version = "0.1.0"
-source = { editable = "policies/lerobot_policy_dem" }
+source = { git = "https://github.com/khanhthanhdev/clock-dem?rev=b05beea5e70c72b541605ffdaf02dfecc5f1a07e#b05beea5e70c72b541605ffdaf02dfecc5f1a07e" }
 dependencies = [
     { name = "dem" },
-    { name = "lerobot" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dem", git = "https://github.com/Apollo-Lab-Yale/decoupled-embodiment-model?rev=e5c8f6a81dca59bdfea2d1de067a7ec6f8a3e0ea" },
-    { name = "lerobot", git = "https://github.com/huggingface/lerobot?rev=410c095eacc0011d998a73383eb94abed2715af0" },
+    { name = "lerobot", extra = ["transformers-dep"] },
+    { name = "torch", version = "2.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15' and sys_platform == 'linux'" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15' and sys_platform == 'linux'" },
+    { name = "torchvision", version = "0.25.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15' and sys_platform == 'linux'" },
+    { name = "torchvision", version = "0.26.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
+    { name = "torchvision", version = "0.29.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15' and sys_platform == 'linux'" },
 ]
 
 [[package]]

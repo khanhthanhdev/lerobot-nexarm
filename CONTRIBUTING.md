@@ -8,7 +8,7 @@ This repository holds the NexArm plugins, research policies, sim assets and tool
 
 - **Fixing issues:** resolve bugs or improve the NexArm code.
 - **New features:** NexArm hardware support, sim tasks, tools.
-- **Research policies:** add a LeRobot policy plugin under `policies/`.
+- **Research policies:** give each policy its own repository, a LeRobot plugin named `lerobot_policy_<name>`, and pin it by commit in `[tool.uv.sources]`.
 - **Documentation:** improve the NexArm guides and examples.
 - **Feedback:** open an issue for bugs or wanted features.
 
@@ -49,7 +49,7 @@ git lfs pull
 Run the suite (hardware is mocked). The MuJoCo rendering tests need OpenGL (`MUJOCO_GL=egl` on headless Linux) and are skipped when MuJoCo cannot open a context:
 
 ```bash
-uv run pytest tests policies -sv
+uv run pytest tests -sv
 uv run pytest tests/robots/test_nexarm_follower.py -sv   # one file
 make test-nexarm-ete                                    # NexArm sim end-to-end
 ```
@@ -59,10 +59,11 @@ make test-nexarm-ete                                    # NexArm sim end-to-end
 `lerobot` is pinned to an upstream commit in `[tool.uv.sources]` of the root `pyproject.toml`. To move to a newer one:
 
 1. Set `rev` to the new upstream commit (prefer a release tag's commit).
-2. Run `uv lock`, then `uv sync --locked` with the extras you use.
-3. Run `uv run pytest tests policies`, `make test-nexarm-ete` and `uv run pre-commit run --all-files`.
-4. Check the CLIs still see the plugins: `uv run lerobot-record --help` lists `nexarm_follower`, `uv run lerobot-eval --env.type=nexarm --help` parses, and `lerobot-nexarm-eval`, `lerobot-nexarm-rollout` and `lerobot-nexarm-service --dump-openapi` start.
-5. Where a test fails because LeRobot changed an API, fix the plugin. The wrappers `lerobot-nexarm-eval` and `lerobot-nexarm-rollout` replace a function inside `lerobot.scripts.lerobot_eval` / `lerobot_rollout`, so check those names first.
+2. Make the same bump in [clock-dem](https://github.com/khanhthanhdev/clock-dem) and [lerobot-policy-bspline](https://github.com/khanhthanhdev/lerobot-policy-bspline), push them, and update their `rev` here; uv rejects two LeRobot commits.
+3. Run `uv lock`, then `uv sync --locked` with the extras you use.
+4. Run `uv run pytest tests`, `make test-nexarm-ete` and `uv run pre-commit run --all-files`.
+5. Check the CLIs still see the plugins: `uv run lerobot-record --help` lists `nexarm_follower`, `uv run lerobot-eval --env.type=nexarm --help` parses, and `lerobot-nexarm-eval`, `lerobot-nexarm-rollout` and `lerobot-nexarm-service --dump-openapi` start.
+6. Where a test fails because LeRobot changed an API, fix the plugin. The wrappers `lerobot-nexarm-eval` and `lerobot-nexarm-rollout` replace a function inside `lerobot.scripts.lerobot_eval` / `lerobot_rollout`, so check those names first.
 
 mypy does not see LeRobot's types (no `py.typed`), so the tests are what catch API changes.
 

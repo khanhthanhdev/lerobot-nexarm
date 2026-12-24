@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# This workflow runs the NexArm and research-policy tests against the pinned upstream lerobot.
+# This workflow runs the NexArm tests against the pinned upstream lerobot.
 # Hardware is mocked; the MuJoCo tests render offscreen through EGL.
 name: NexArm Tests
 
@@ -25,7 +25,6 @@ on:
       - main
     paths:
       - "packages/**"
-      - "policies/**"
       - "tests/**"
       - "examples/nexarm/**"
       - "tools/**"
@@ -40,7 +39,6 @@ on:
       - main
     paths:
       - "packages/**"
-      - "policies/**"
       - "tests/**"
       - "examples/nexarm/**"
       - "tools/**"
@@ -104,4 +102,4 @@ jobs:
           --extra intelrealsense --extra dem --extra service --extra viz
 
       - name: Test
-        run: uv run pytest tests policies -vv --maxfail=10
+        run: uv run pytest tests -vv --maxfail=10

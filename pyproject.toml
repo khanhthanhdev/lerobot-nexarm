@@ -1,5 +1,5 @@
 # The NexArm workspace root. LeRobot itself comes from upstream, pinned by commit in [tool.uv.sources];
-# this project only holds the NexArm plugins (packages/), the research policies (policies/) and the tool
+# this project only holds the NexArm plugins (packages/), pins for the research policies and the tool
 # configuration. It is never built or published.
 
 [project]
@@ -39,9 +39,9 @@ viz = ["lerobot[viz]"]
 nexarm = ["lerobot_robot_nexarm", "lerobot_teleoperator_nexarm", "lerobot_env_nexarm"]
 # Local engine behind the NexArm desktop app (lerobot-nexarm-service).
 service = ["nexarm_service"]
-# DEM (Decoupled Embodiment Model): the `dem` package from the paper's repo, pinned by commit in
-# [tool.uv.sources], and the workspace plugin `policies/lerobot_policy_dem` (`--policy.type=dem`).
-dem = ["lerobot[transformers-dep]", "dem", "lerobot_policy_dem"]
+# DEM and Clock-DEM (`--policy.type=dem`): the plugin from its own repo, pinned by commit in [tool.uv.sources].
+# It brings the paper's `dem` package.
+dem = ["lerobot_policy_dem"]
 # cuRobo (GPU IK and motion planning, sim/curobo/): NVlabs/curobo pinned by commit in [tool.uv.sources].
 # Its kernels need Linux and an NVIDIA GPU, so the extra installs nothing elsewhere.
 curobo = ["nvidia-curobo[cu12] ; sys_platform == 'linux'"]
@@ -60,11 +60,11 @@ name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
-# Research policies and NexArm plugin packages install as workspace members.
+# The NexArm plugin packages install as workspace members.
 [tool.uv.workspace]
-members = ["policies/*", "packages/*"]
+members = ["packages/*"]
 
-# Plain `uv sync` installs the workspace policy and NexArm plugins through these default groups.
+# Plain `uv sync` installs the B-spline policy and the NexArm plugins through these default groups.
 [dependency-groups]
 policies = ["lerobot_policy_bspline"]
 nexarm = ["lerobot_robot_nexarm", "lerobot_teleoperator_nexarm", "lerobot_env_nexarm"]
@@ -78,14 +78,14 @@ override-dependencies = ["mujoco>=4.0.0"]
 [tool.uv.sources]
 # Upstream LeRobot (v0.7.0). To upgrade: bump `rev`, run `uv lock`, then the tests (see CONTRIBUTING.md).
 lerobot = { git = "https://github.com/huggingface/lerobot", rev = "410c095eacc0011d998a73383eb94abed2715af0" }
-lerobot_policy_bspline = { workspace = true }
-lerobot_policy_dem = { workspace = true }
+# Research policies, each in its own repo that pins the same LeRobot commit. Bump `rev` to a pushed commit. For
+# local development use `{ path = "../clock-dem", editable = true }` and never commit it.
+lerobot_policy_bspline = { git = "https://github.com/khanhthanhdev/lerobot-policy-bspline", rev = "76737ded917903e8fc9eb8f46eed7e52f099bf83" }
+lerobot_policy_dem = { git = "https://github.com/khanhthanhdev/clock-dem", rev = "b05beea5e70c72b541605ffdaf02dfecc5f1a07e" }
 lerobot_env_nexarm = { workspace = true }
 lerobot_robot_nexarm = { workspace = true }
 lerobot_teleoperator_nexarm = { workspace = true }
 nexarm_service = { workspace = true }
-# DEM paper code (https://github.com/Apollo-Lab-Yale/decoupled-embodiment-model).
-dem = { git = "https://github.com/Apollo-Lab-Yale/decoupled-embodiment-model", rev = "e5c8f6a81dca59bdfea2d1de067a7ec6f8a3e0ea" }
 # PyPI's nvidia-curobo is a 0.1 placeholder; the real package is the GitHub repo.
 nvidia-curobo = { git = "https://github.com/NVlabs/curobo", rev = "163e335cbfc559b6cec48dbcb9d82e4375ea2f70" }
 torch = [{ index = "pytorch-cu128", marker = "sys_platform == 'linux'" }]
@@ -127,7 +127,6 @@ ignore = [
 "__init__.py" = ["F401", "F403", "E402", "D104"]
 # D (pydocstyle) is enabled globally; this code is still on the old docstring style.
 "tests/**" = ["D"]
-"policies/*/tests/**" = ["D"]
 "examples/**" = ["D"]
 "tools/**" = ["D"]
 "scripts/**" = ["D"]

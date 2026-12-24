@@ -2,7 +2,7 @@
 
 ## Hypothesis
 
-DEM failed on six-order stack-bowls (0/10 with the paper's recipe, results in the [plugin README](../../policies/lerobot_policy_dem/README.md)) partly because only the prompt names the order, and its head ignored the prompt. With a single order (red bottom, blue middle, black top) the prompt carries no information, so the task needs only vision and state. If DEM, with the v2 head (state through AdaLN) and the stabilised recipe, stacks reliably here, its manipulation works, and instruction following is the remaining problem for the six-order task.
+DEM failed on six-order stack-bowls (0/10 with the paper's recipe, results in the [plugin README](https://github.com/khanhthanhdev/clock-dem)) partly because only the prompt names the order, and its head ignored the prompt. With a single order (red bottom, blue middle, black top) the prompt carries no information, so the task needs only vision and state. If DEM, with the v2 head (state through AdaLN) and the stabilised recipe, stacks reliably here, its manipulation works, and instruction following is the remaining problem for the six-order task.
 
 ## Data
 

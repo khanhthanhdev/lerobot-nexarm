@@ -4,7 +4,7 @@
 
 ## Hypothesis
 
-B-spline Policy (`--policy.type=bspline`, plugin `policies/lerobot_policy_bspline/`) reaches a stack-bowls success rate within noise of the diffusion baseline trained on the same data for the same steps. With `--policy.bspline_speed_up` above 1 it finishes episodes faster, because the predicted spline is executed at a higher rate. The paper (arXiv 2607.09648) reports that kind of speed-up at similar success.
+B-spline Policy (`--policy.type=bspline`, [plugin](https://github.com/khanhthanhdev/lerobot-policy-bspline)) reaches a stack-bowls success rate within noise of the diffusion baseline trained on the same data for the same steps. With `--policy.bspline_speed_up` above 1 it finishes episodes faster, because the predicted spline is executed at a higher rate. The paper (arXiv 2607.09648) reports that kind of speed-up at similar success.
 
 ## Data
 

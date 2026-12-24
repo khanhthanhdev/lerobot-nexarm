@@ -64,7 +64,7 @@ For data generation, recording, training and tests, install the full profile in 
 
 ## What this repository is
 
-The NexArm research repository on top of [LeRobot](https://github.com/huggingface/lerobot). It contains no LeRobot sources: `lerobot` is installed from upstream, pinned by commit, and this repository adds the NexArm robot, teleoperator, environment and desktop-engine plugins (`packages/`), the research policies DEM and B-spline Policy (`policies/`), simulation assets (`sim/`), tools (`tools/nexarm/`), examples (`examples/nexarm/`) and experiments (`experiments/`). Upstream's robots, policies and environments stay available next to the NexArm ones.
+The NexArm research repository on top of [LeRobot](https://github.com/huggingface/lerobot). It contains no LeRobot sources: `lerobot` is installed from upstream, pinned by commit, and this repository adds the NexArm robot, teleoperator, environment and desktop-engine plugins (`packages/`), pins for the research policies [DEM](https://github.com/khanhthanhdev/clock-dem) and [B-spline Policy](https://github.com/khanhthanhdev/lerobot-policy-bspline), simulation assets (`sim/`), tools (`tools/nexarm/`), examples (`examples/nexarm/`) and experiments (`experiments/`). Upstream's robots, policies and environments stay available next to the NexArm ones.
 
 ## License
 

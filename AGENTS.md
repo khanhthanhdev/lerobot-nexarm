@@ -19,7 +19,7 @@ NexArm code is LeRobot plugins in `packages/` (uv workspace members, installed b
 - `lerobot_teleoperator_nexarm/`: `NexArmLeader` + config (`nexarm_leader`), leader→follower mapping
 - `lerobot_env_nexarm/`: `NexArmEnv` (`--env.type=nexarm`), gym envs, `lerobot-nexarm-eval`, `lerobot-nexarm-sim-benchmark`
 - `nexarm_service/`: desktop-app engine (`lerobot-nexarm-service`, `--extra service`)
-- `policies/`: Policy plugins: `lerobot_policy_{dem,bspline}`; tests in `policies/*/tests/`
+- Research policies live in their own repos, pinned by commit in `[tool.uv.sources]`: DEM in <https://github.com/khanhthanhdev/clock-dem>, B-spline Policy in <https://github.com/khanhthanhdev/lerobot-policy-bspline>
 - `sim/`: MuJoCo MJCF, URDF description, Isaac Lab configs, meshes, exporters
 - `sim/mobile_nexarm/`: mobile bimanual assets, ManiSkill/Isaac configs, video2sim
 - `examples/nexarm/`: teleoperate, record, rollout, sim demos, sim dataset generators, ACT launcher
@@ -42,7 +42,7 @@ uv sync --locked --extra test --extra dev   # Test + dev tools
 uv sync --locked --extra all                # Everything (lerobot[all])
 git lfs install && git lfs pull             # Sim meshes (STL) and firmware binaries
 
-uv run pytest tests policies -svv --maxfail=10       # All tests (NexArm + research policies)
+uv run pytest tests -svv --maxfail=10                # All tests
 uv run pytest tests/robots/test_nexarm_follower.py::test_config_defaults -svv  # Single test
 uv run pytest tests -k nexarm -svv                   # All NexArm-related tests (hardware is mocked)
 make test-nexarm-ete                                 # NexArm sim gym integration test
@@ -73,7 +73,7 @@ LeRobot is used unmodified: NexArm behavior LeRobot lacks lives in the plugins (
 
 ## Research Policies
 
-No git submodules. DEM is `policies/lerobot_policy_dem/` (`--policy.type=dem`, `--extra dem`); B-spline Policy is `policies/lerobot_policy_bspline/` (`--policy.type=bspline`), installed by plain `uv sync`.
+No git submodules. Each policy is a LeRobot plugin in its own repo, pinned by commit in `[tool.uv.sources]`: DEM (<https://github.com/khanhthanhdev/clock-dem>, `--policy.type=dem`, `--extra dem`) and B-spline Policy (<https://github.com/khanhthanhdev/lerobot-policy-bspline>, `--policy.type=bspline`), installed by plain `uv sync`. For local development point the source at a checkout (`{ path = "../clock-dem", editable = true }`) and never commit it.
 
 ## User-Facing Guides
 

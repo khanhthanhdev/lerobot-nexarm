@@ -16,7 +16,7 @@ LeRobot's own documentation is at <https://huggingface.co/docs/lerobot>.
 
 ## How this repository uses LeRobot
 
-This repository contains no LeRobot sources. `lerobot` is installed from upstream, pinned by commit in `[tool.uv.sources]` of `pyproject.toml`. The NexArm robot, teleoperator, env and desktop-engine code are LeRobot plugins in `packages/`, and the research policies are plugins in `policies/`; `uv sync` installs them all. LeRobot's CLIs find them through `register_third_party_plugins()`, so `--robot.type=nexarm_follower`, `--teleop.type=nexarm_leader`, `--env.type=nexarm` and `--policy.type=dem` / `bspline` work in the stock commands. Upstream's robots, policies and envs stay available next to them.
+This repository contains no LeRobot sources. `lerobot` is installed from upstream, pinned by commit in `[tool.uv.sources]` of `pyproject.toml`. The NexArm robot, teleoperator, env and desktop-engine code are LeRobot plugins in `packages/`, and the research policies are plugins in their own repositories ([DEM](https://github.com/khanhthanhdev/clock-dem), [B-spline Policy](https://github.com/khanhthanhdev/lerobot-policy-bspline)); `uv sync` installs them all. LeRobot's CLIs find them through `register_third_party_plugins()`, so `--robot.type=nexarm_follower`, `--teleop.type=nexarm_leader`, `--env.type=nexarm` and `--policy.type=dem` / `bspline` work in the stock commands. Upstream's robots, policies and envs stay available next to them.
 
 `lerobot-find-joint-limits` and the HIL-SERL commands do not load plugins, so they do not see the NexArm types. NexArm behaviour that LeRobot lacks lives in the plugins and wrappers: `examples/nexarm/record_collection.py` (collection flags), `lerobot-nexarm-eval` (per-stage success rates) and `lerobot-nexarm-rollout` (`.rrd` recording). Moving to a newer LeRobot is described in [`CONTRIBUTING.md`, Upgrading LeRobot](../../CONTRIBUTING.md#upgrading-lerobot).
 
@@ -32,7 +32,6 @@ packages/                            # LeRobot plugins, each under <package>/src
 ├── lerobot_teleoperator_nexarm/     # Leader arm driver (torque disable, joint mirroring)
 ├── lerobot_env_nexarm/              # Gymnasium environments (NexArmPickPlace-v0, NexArmStackBowls-v0), sim benchmark
 └── nexarm_service/                  # Desktop-app engine (lerobot-nexarm-service)
-policies/                            # lerobot_policy_dem, lerobot_policy_bspline
 examples/nexarm/                     # Ready-to-run tutorials and launchers
 tools/nexarm/                        # Calibration, probes, dataset audits, merges, uploads, videos
 sim/                                 # MuJoCo MJCF, URDF, Isaac Lab configs, meshes, exporters
