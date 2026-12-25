@@ -356,6 +356,71 @@ The tool overlays the simulated view on the live camera. Keys: `m` switches mode
 
 Known open point: the `front` and `top` cameras of `bowl_stack_scene.xml` are fitted to `thanhkt/nexarm_stack_bowls_20fps` (bowl centres from the top images and the jaw positions at each grasp under the probe mapping, then a perspective-n-point fit of the bowls in the front images), while `scene.xml` keeps the older values. The front fit cannot separate `fovy` from distance (any `fovy` from 20° to 38° fits equally well along one viewing ray), so it keeps the C270's 37.6°; a checkerboard `fovy` (step 1) fixes the distance. Measure the real cameras to confirm, and copy them to `scene.xml` if the pick-place rig is the same.
 
+#### Measure the cameras with a ChArUco board
+
+`tools/nexarm/charuco_calibration.py` measures what the overlay steps below tune by eye. It runs the `charuco-calibration` skill's runner on the NexArm: one printed board on the table, the follower sweeping the wrist camera over it. The skill is not part of this repo; set `CHARUCO_SKILL_SCRIPTS` to its `scripts` folder if the tool does not find it. It reports:
+
+- each camera's lens intrinsics (focal length, centre and distortion);
+- where the wrist camera sits on the gripper;
+- the `front` and `top` camera poses in the sim world frame;
+- the table height;
+- small joint zero offsets on top of the standard joint mapping.
+
+```bash
+uv run python tools/nexarm/charuco_calibration.py generate-board               # outputs/charuco/board_a4.pdf
+uv run python tools/nexarm/charuco_calibration.py wave-calibrate --camera front=0
+uv run python tools/nexarm/charuco_calibration.py wave-calibrate --camera wrist=1 --fourcc ""
+S=outputs/charuco/session
+uv run python tools/nexarm/charuco_calibration.py discover \
+    --wrist-cam wrist=1:$S/intrinsics_wrist.json --world-cam front=0:$S/intrinsics_front.json --world-cam top=rs://
+uv run python tools/nexarm/charuco_calibration.py sweep-capture --port /dev/ttyUSB1 --confirm-motion \
+    --wrist-cam wrist=1:$S/intrinsics_wrist.json --world-cam front=0:$S/intrinsics_front.json --world-cam top=rs://
+```
+
+Prepare the board and the rig first:
+
+1. Print the PDF at 100 % (Actual size). Check that its ruler bar measures 100.0 mm; if it does not, pass the ratio as `--scale-x` and `--scale-y` to every command.
+2. Tape the board flat on the table, centred on the middle bowl slot, 26 cm in front of the pan axis.
+3. In `wave-calibrate`, wave the board by hand in front of one camera while the arm stays still. Give the wrist camera its own lens calibration too: in simulation, fitting its lens from the sweep alone left errors of centimetres, against about 1 mm with the lens calibrated first.
+4. `discover` plans 20 sweep poses and checks each with IK before anything moves.
+
+`sweep-capture` moves the arm, at most 0.5 rad/s:
+
+- It turns the wrist up to ±90°. Check that the wrist camera cable allows that, or pass `--max-wrist-roll-deg` to `discover`.
+- It ends at a raised look-down park pose with torque still on. Lower the arm before you power it off.
+
+The report and `outputs/charuco/robot_calibration.json` hold the results; `solve` recomputes them offline from a session, on Linux or Windows. In a simulated sweep the solved wrist camera was within 1.5 mm and 0.15° of the truth and the table within 0.6 mm. The `top` camera pose came out about 1.5 cm and 1° off, because a single straight-down view hardly separates tilt from sideways shift. You can apply the solved poses directly to the scene XML (preserving comments and validating with MuJoCo) using `apply-mjcf`, then check them in the overlay below:
+
+```bash
+uv run python tools/nexarm/charuco_calibration.py apply-mjcf --dry-run
+uv run python tools/nexarm/charuco_calibration.py apply-mjcf \
+    --result outputs/charuco/session/calibration_result.json \
+    --scene-xml sim/description/mjcf/bowl_stack_scene.xml
+```
+
+#### RoboRAS joint calibration and SAEP domain randomization
+
+`tools/nexarm/roboras_calibrate.py` implements a RoboRAS-inspired joint workspace calibration workflow:
+
+- Joint MAP optimization over arm joint zero offsets and camera SE(3) + `fovy` parameters;
+- Two-level **Godambe sandwich covariance** clustered by capture pose to prevent posterior collapse from systematic pose/board bias;
+- **Sim-Admissible Equivalent Projection (SAEP)** that exports a correlated Gaussian domain randomization distribution into `WorkspaceCalibration` JSON (`apply_workspace_calibration` applies it in `NexArmMujocoBackend`).
+
+```bash
+# Zero-hardware synthetic verification in MuJoCo
+uv run python tools/nexarm/roboras_calibrate.py smoke-test
+
+# Fit from a ChArUco session (requires observations.json exported per pose)
+uv run python tools/nexarm/roboras_calibrate.py fit-from-charuco \
+    --session-dir outputs/charuco/session \
+    --out outputs/calibration/nexarm_workspace_calibration.json
+
+# Safely apply calibrated camera poses (and optionally wrist/table_z) to MJCF
+uv run python tools/nexarm/roboras_calibrate.py apply-mjcf \
+    --calibration outputs/calibration/nexarm_workspace_calibration.json \
+    --scene-xml sim/description/mjcf/bowl_stack_scene.xml --dry-run
+```
+
 Step by step for each camera. Fix the field of view first; a pose error cannot be tuned away while the field of view is wrong.
 
 1. **Field of view.**

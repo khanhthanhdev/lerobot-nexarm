@@ -19,12 +19,15 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lerobot_robot_nexarm.motors.mujoco_mapping import DEFAULT_JOINT_MAPPING_VERSION
 from lerobot_robot_nexarm.motors.nexarm import JOINT_NAMES
 
 from .mujoco_backend import SIM_DYNAMICS_MODEL, NexArmMujocoBackend
+
+if TYPE_CHECKING:
+    from .workspace_calibration import WorkspaceCalibration
 
 MIN_SPREAD = 0.10
 
@@ -189,3 +192,14 @@ def apply_calibration(
         )
     backend.snapshot_nominal_dynamics()
     backend.action_delay_steps = resolve_action_delay_steps(action_delay_steps, calibration)
+
+
+def apply_workspace_calibration(
+    backend: NexArmMujocoBackend,
+    workspace_calibration: WorkspaceCalibration,
+) -> None:
+    """Apply calibrated camera poses and SAEP domain randomization distribution to a backend."""
+    for name, cam in workspace_calibration.cameras.items():
+        if name in backend._camera_ids:
+            backend.set_camera_nominal(name, cam.pos_m, cam.xyaxes, cam.fovy_deg)
+    backend._saep_distribution = workspace_calibration.saep

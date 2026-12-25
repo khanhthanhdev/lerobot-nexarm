@@ -236,6 +236,7 @@ uv run python examples/nexarm/record.py --leader-port /dev/ttyUSB0 --follower-po
     --repo-id <user>/nexarm_sysid --num-episodes 20 --episode-time 20                       # free-motion episodes
 MUJOCO_GL=egl uv run python tools/nexarm/calibrate_sim.py --repo-id <sysid_repo_id> \
     --out outputs/calibration/nexarm_sim_calibration.json                                   # latency and dynamics
+uv run python tools/nexarm/charuco_calibration.py generate-board  # then wave-calibrate, discover, sweep-capture
 uv run python tools/nexarm/calibrate_camera_alignment.py --camera-name front --cam-index 0  # repeat for wrist, top
 uv run python tools/nexarm/fit_camera_color.py --camera top                                 # top camera colour cast
 ```

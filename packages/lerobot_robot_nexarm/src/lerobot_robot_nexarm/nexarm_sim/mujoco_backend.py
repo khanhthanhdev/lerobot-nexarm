@@ -19,10 +19,14 @@ from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import mujoco
 import numpy as np
 import numpy.typing as npt
+
+if TYPE_CHECKING:
+    from .workspace_calibration import SaepDistribution
 
 from lerobot_robot_nexarm.motors.mujoco_mapping import (
     HOME_POSITIONS,
@@ -293,6 +297,35 @@ class NexArmMujocoBackend:
         self._servo_velocity = np.zeros(len(JOINT_NAMES))
         self._servo_control_per_tick = control_per_tick
         self._servo_offset = np.zeros(len(JOINT_NAMES))
+        self._saep_distribution: SaepDistribution | None = None
+
+    def set_camera_nominal(
+        self,
+        name: str,
+        pos: npt.ArrayLike,
+        xyaxes: npt.ArrayLike,
+        fovy: float,
+    ) -> None:
+        """Update a camera's nominal pose and vertical field of view in place."""
+        if name not in self._camera_ids:
+            raise KeyError(f"Camera {name!r} is not configured")
+        cid = self._camera_ids[name]
+        pos_arr = np.asarray(pos, dtype=np.float64).reshape(3)
+        xy_arr = np.asarray(xyaxes, dtype=np.float64).reshape(6)
+        x_axis = xy_arr[:3] / np.linalg.norm(xy_arr[:3])
+        y_raw = xy_arr[3:] - np.dot(xy_arr[3:], x_axis) * x_axis
+        y_axis = y_raw / np.linalg.norm(y_raw)
+        z_axis = np.cross(x_axis, y_axis)
+        rot_mat = np.column_stack([x_axis, y_axis, z_axis])
+        quat: npt.NDArray[np.float64] = np.zeros(4, dtype=np.float64)
+        mujoco.mju_mat2Quat(quat, rot_mat.ravel())
+
+        self.model.cam_pos[cid] = pos_arr
+        self.model.cam_quat[cid] = quat
+        self.model.cam_fovy[cid] = float(fovy)
+        self._nominal_cam_pos[name] = pos_arr.copy()
+        self._nominal_cam_quat[name] = quat.copy()
+        self._nominal_cam_fovy[name] = float(fovy)
 
     def raw_to_control(self, feature_name: str, raw_position: float) -> float:
         joint_range = self.model.jnt_range[self._joint_ids[feature_name]]
@@ -322,11 +355,34 @@ class NexArmMujocoBackend:
         params: dict[str, object] = {}
 
         # 1. Camera extrinsics & intrinsics perturbation
+        saep_draw = self._saep_distribution.sample(rng) if self._saep_distribution is not None else None
+        if saep_draw is not None:
+            params["saep"] = True
+            params["saep_draw"] = saep_draw
         cameras: dict[str, dict[str, object]] = {}
         for name, cid in self._camera_ids.items():
-            pos_delta = rng.uniform(-ranges.camera_pos_m, ranges.camera_pos_m, size=3)
-            fovy_delta = float(rng.uniform(-ranges.camera_fovy_deg, ranges.camera_fovy_deg))
-            euler_noise = rng.uniform(-ranges.camera_rot_rad, ranges.camera_rot_rad, size=3)
+            if saep_draw is not None and any(k.startswith(f"{name}.") for k in saep_draw):
+                pos_delta = np.array(
+                    [
+                        saep_draw.get(f"{name}.pos_x", 0.0),
+                        saep_draw.get(f"{name}.pos_y", 0.0),
+                        saep_draw.get(f"{name}.pos_z", 0.0),
+                    ],
+                    dtype=np.float64,
+                )
+                fovy_delta = float(saep_draw.get(f"{name}.fovy_deg", 0.0))
+                euler_noise = np.array(
+                    [
+                        saep_draw.get(f"{name}.rot_x", 0.0),
+                        saep_draw.get(f"{name}.rot_y", 0.0),
+                        saep_draw.get(f"{name}.rot_z", 0.0),
+                    ],
+                    dtype=np.float64,
+                )
+            else:
+                pos_delta = rng.uniform(-ranges.camera_pos_m, ranges.camera_pos_m, size=3)
+                fovy_delta = float(rng.uniform(-ranges.camera_fovy_deg, ranges.camera_fovy_deg))
+                euler_noise = rng.uniform(-ranges.camera_rot_rad, ranges.camera_rot_rad, size=3)
             self.model.cam_pos[cid] = self._nominal_cam_pos[name] + pos_delta
             self.model.cam_fovy[cid] = self._nominal_cam_fovy[name] + fovy_delta
             delta_q = np.array([1.0, euler_noise[0] / 2, euler_noise[1] / 2, euler_noise[2] / 2])
@@ -430,10 +486,18 @@ class NexArmMujocoBackend:
                 "frictionloss_scale": friction_scale,
                 "time_constant_scale": time_constant_scale,
             }
-        offsets = rng.uniform(
-            -ranges.servo_offset_ticks, ranges.servo_offset_ticks, size=len(JOINT_NAMES) - 1
-        )
-        self._servo_offset[:-1] = offsets * self._servo_control_per_tick[:-1]
+        if saep_draw is not None and any(k.startswith("joint_offset.") for k in saep_draw):
+            offsets_rad = np.array(
+                [saep_draw.get(f"joint_offset.{name}", 0.0) for name in JOINT_NAMES[:-1]],
+                dtype=np.float64,
+            )
+            self._servo_offset[:-1] = offsets_rad
+            offsets = offsets_rad / self._servo_control_per_tick[:-1]
+        else:
+            offsets = rng.uniform(
+                -ranges.servo_offset_ticks, ranges.servo_offset_ticks, size=len(JOINT_NAMES) - 1
+            )
+            self._servo_offset[:-1] = offsets * self._servo_control_per_tick[:-1]
         for feature_name, offset in zip(JOINT_NAMES[:-1], offsets, strict=True):
             joints[feature_name]["offset_ticks"] = float(offset)
         params["joints"] = joints
