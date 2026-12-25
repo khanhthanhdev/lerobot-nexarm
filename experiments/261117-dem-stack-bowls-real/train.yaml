@@ -3,7 +3,7 @@
 #   CUDA_VISIBLE_DEVICES=0 uv run lerobot-train --config_path experiments/261117-dem-stack-bowls-real/train.yaml
 dataset:
   # Episodes 0-163 of thanhkt/nexarm_stack_bowls_sim_real, cut out with lerobot-edit-dataset so the
-  # normalization stats are the real data's (see experiments/261116-act-stack-bowls-real/README.md).
+  # normalization stats are the real data's (see experiments/261116-act-stack-bowls-real in git history).
   repo_id: thanhkt/nexarm_stack_bowls_sim_real_realonly
   root: outputs/datasets/nexarm_stack_bowls_sim_real_realonly
   # The same 17 held-out episodes as the ACT and RTPolicy real runs.
