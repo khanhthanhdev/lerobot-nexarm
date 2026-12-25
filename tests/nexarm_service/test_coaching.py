@@ -8,6 +8,7 @@ The strategy loop is a small fake that uses the library's real ``DAggerEvents`` 
 ``DAggerStrategy._apply_transition`` (on a real, never-started strategy), so the phase machine and its leader side effects are the library's.
 """
 
+import threading
 import time
 import types
 from unittest.mock import MagicMock
@@ -23,6 +24,7 @@ from lerobot.rollout.configs import DAggerStrategyConfig  # noqa: E402
 from lerobot.rollout.strategies.dagger import DAggerEvents, DAggerPhase, DAggerStrategy  # noqa: E402
 from lerobot_robot_nexarm.motors.nexarm import JOINT_NAMES, map_follower_to_leader  # noqa: E402
 from nexarm_service.app import API_PREFIX, create_app  # noqa: E402
+from nexarm_service.safety import clamp_action  # noqa: E402
 from tests.nexarm_service.fakes import FakeBus, FakeFollower  # noqa: E402
 
 REST = [2000, 2100, 1900, 2050, 2048, 2000]
@@ -172,8 +174,13 @@ class FakeCoachApi:
 
 @pytest.fixture(autouse=True)
 def fast_handover(monkeypatch):
-    """The library's smooth handover sleeps 2 s; make it instant."""
-    monkeypatch.setattr("lerobot.common.control_utils.time.sleep", lambda _: None)
+    """The library's smooth handover sleeps 2 s; make it instant.
+
+    Only that module's `time` is replaced: without real sleeps the engine's polling loops spin and can starve
+    the strategy loop of the phase lock.
+    """
+    instant = types.SimpleNamespace(**{**vars(time), "sleep": lambda _: None})
+    monkeypatch.setattr("lerobot.common.control_utils.time", instant)
 
 
 @pytest.fixture
@@ -198,8 +205,14 @@ def coach(tmp_path):
         )
         assert started.status_code == 201, started.text
         sid = started.json()["id"]
+        # Pausing moves the leader only once the policy has commanded a pose.
+        assert wait_for(lambda: api.follower.sent)
 
         def control(action, **payload):
+            # The phase changes just before the handover thread ends, and a control sent between is refused.
+            handover = app.state.sessions.current_worker()._handover_thread
+            if handover is not None:
+                handover.join(timeout=10)
             return client.post(
                 f"{API_PREFIX}/sessions/{sid}/control", json={"action": action, "payload": payload}
             )
@@ -289,16 +302,30 @@ def test_reset_holds_the_follower_at_rest_until_the_next_handover(coach):
     assert wait_for(lambda: coach.status()["phase"] == "autonomous" and coach.status()["hold"] is False)
 
 
-def test_reset_ramps_follower_before_holding_and_joins_handover_on_stop(coach):
+def test_reset_ramps_follower_before_holding_and_joins_handover_on_stop(coach, monkeypatch):
     coach.control("hold")
     assert wait_for(lambda: coach.status()["phase"] == "paused")
+    # Stall one send of the strategy loop, after it chose its action, across the start of the reset: its
+    # command must not land between or after the ramp's steps.
+    stalled, resumed = threading.Event(), threading.Event()
+
+    def stall_once(action):
+        if not stalled.is_set():
+            stalled.set()
+            time.sleep(0.2)
+            resumed.set()
+        return clamp_action(action)
+
+    monkeypatch.setattr("nexarm_service.rollout.clamp_action", stall_once)
+    assert stalled.wait(5)
     # FakeDagger holds last_action ([2100..2105]), which is >200 ticks from REST on elbow_flex.
     # Reset must ramp there in <=40-tick steps rather than jumping in one tick.
     coach.api.follower.sent.clear()
     assert coach.control("reset").status_code == 200
     rest = {f"{n}.pos": float(REST[i]) for i, n in enumerate(JOINT_NAMES)}
-    assert wait_for(lambda: coach.api.follower.sent and coach.api.follower.sent[-1] == rest)
-    sent = coach.api.follower.sent
+    assert resumed.wait(5)
+    assert wait_for(lambda: coach.status()["hold"] and coach.api.follower.sent[-3:] == [rest] * 3)
+    sent = list(coach.api.follower.sent)
     deltas = [
         max(abs(b[f"{n}.pos"] - a[f"{n}.pos"]) for n in JOINT_NAMES)
         for a, b in zip(sent, sent[1:], strict=False)

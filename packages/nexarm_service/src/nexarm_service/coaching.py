@@ -56,6 +56,9 @@ class CoachingWorker(RolloutWorker):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__("coaching", *args, **kwargs)
         self._hold_action: dict[str, float] | None = None
+        # Held from choosing a command until it is sent: the strategy loop and a reset both drive the follower,
+        # and a command chosen before a ramp step but sent after it would make the arm jump back.
+        self._send_lock = threading.RLock()
         self._leader_rest: list[int] | None = None
         self._leader_torque = False
         self._corrections = 0
@@ -73,7 +76,8 @@ class CoachingWorker(RolloutWorker):
 
         def holding_send(action: dict[str, float]) -> Any:
             # After a reset the follower is held at rest whatever the strategy sends, until a handover clears it.
-            return clamped_send(self._hold_action if self._hold_action is not None else action)
+            with self._send_lock:
+                return clamped_send(self._hold_action if self._hold_action is not None else action)
 
         robot.send_action = holding_send
 
@@ -245,8 +249,9 @@ class CoachingWorker(RolloutWorker):
             if self._shutdown.is_set():
                 raise RuntimeError("session stopping during reset")
             step_action = {f"{name}.pos": float(positions[i]) for i, name in enumerate(JOINT_NAMES)}
-            self._hold_action = step_action
-            robot.send_action(step_action)
+            with self._send_lock:
+                self._hold_action = step_action
+                robot.send_action(step_action)
 
         ramp_to(robot.bus.read_positions, hold_step, rest)
         if self._shutdown.is_set():
