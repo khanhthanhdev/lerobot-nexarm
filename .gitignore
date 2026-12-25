@@ -205,3 +205,6 @@ sim/isaac_lab/usd/
 # Local agent state and MuJoCo logs
 /.claude/
 MUJOCO_LOG.TXT
+
+# Local agent skills and rules (Antigravity robotics plugins)
+/.agents/
