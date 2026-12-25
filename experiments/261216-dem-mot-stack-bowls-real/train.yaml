@@ -1,0 +1,49 @@
+# 261117's train_trimmed.yaml with the head's cross-attention replaced by Mixture-of-Transformers (see README.md):
+#   CUDA_VISIBLE_DEVICES=3 uv run --no-sync lerobot-train --config_path experiments/261216-dem-mot-stack-bowls-real/train.yaml
+dataset:
+  # Episodes 0-163 of thanhkt/nexarm_stack_bowls_sim_real, each starting 3 frames before the leader first moves
+  # (experiments/261117-dem-stack-bowls-real/README.md#trimmed-run-without-the-still-start).
+  repo_id: thanhkt/nexarm_stack_bowls_sim_real_realonly_trimmed
+  root: outputs/datasets/nexarm_stack_bowls_sim_real_realonly_trimmed
+  # The same 17 held-out episodes as the 261117 DEM runs and the ACT and RTPolicy real runs.
+  eval_split: 0.1
+
+policy:
+  type: dem
+  push_to_hub: false
+  device: cuda
+  camera_keys: [observation.images.front, observation.images.wrist, observation.images.top]
+  # The one change from the reference run: a context expert of the head's width and depth (50.8M parameters)
+  # whose keys and values every action block attends to, in place of the gated cross-attention. It runs under
+  # bf16 autocast (context_bf16_autocast, the default).
+  context_fusion: mot
+  # Speed only: the ConvNeXt through torch.compile. The checkpoint is the same without it.
+  compile_vision: true
+  # As the reference: 4000 warmup and 40000 decay micro-batches are 2000 and 20000 updates.
+  scheduler_warmup_steps: 4000
+  scheduler_decay_steps: 40000
+
+ema:
+  enable: true
+  decay: 0.999
+
+output_dir: experiments/261216-dem-mot-stack-bowls-real/outputs/train_dem_mot
+job_name: 261216-dem-mot-stack-bowls-real
+seed: 1000
+# As the reference: batch 16 with two accumulated micro-batches, 32 samples per update.
+batch_size: 16
+accelerator:
+  gradient_accumulation:
+    steps: 2
+num_workers: 8
+# The same 20k updates of 32 as the reference.
+steps: 40000
+save_freq: 10000
+log_freq: 200
+eval_steps: 4000
+max_eval_samples: 512
+env_eval_freq: 0
+
+wandb:
+  enable: true
+  project: lerobot-nexarm

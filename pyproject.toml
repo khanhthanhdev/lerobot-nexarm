@@ -81,7 +81,7 @@ lerobot = { git = "https://github.com/huggingface/lerobot", rev = "410c095eacc00
 # Research policies, each in its own repo that pins the same LeRobot commit. Bump `rev` to a pushed commit. For
 # local development use `{ path = "../clock-dem", editable = true }` and never commit it.
 lerobot_policy_bspline = { git = "https://github.com/khanhthanhdev/lerobot-policy-bspline", rev = "76737ded917903e8fc9eb8f46eed7e52f099bf83" }
-lerobot_policy_dem = { git = "https://github.com/khanhthanhdev/clock-dem", rev = "b05beea5e70c72b541605ffdaf02dfecc5f1a07e" }
+lerobot_policy_dem = { git = "https://github.com/khanhthanhdev/clock-dem", rev = "3d029aca298069063d625f8b8c3873299f627d56" }
 lerobot_env_nexarm = { workspace = true }
 lerobot_robot_nexarm = { workspace = true }
 lerobot_teleoperator_nexarm = { workspace = true }

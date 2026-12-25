@@ -3539,7 +3539,7 @@ requires-dist = [
     { name = "lerobot", extras = ["training"], marker = "extra == 'training'", git = "https://github.com/huggingface/lerobot?rev=410c095eacc0011d998a73383eb94abed2715af0" },
     { name = "lerobot", extras = ["viz"], marker = "extra == 'viz'", git = "https://github.com/huggingface/lerobot?rev=410c095eacc0011d998a73383eb94abed2715af0" },
     { name = "lerobot-env-nexarm", marker = "extra == 'nexarm'", editable = "packages/lerobot_env_nexarm" },
-    { name = "lerobot-policy-dem", marker = "extra == 'dem'", git = "https://github.com/khanhthanhdev/clock-dem?rev=b05beea5e70c72b541605ffdaf02dfecc5f1a07e" },
+    { name = "lerobot-policy-dem", marker = "extra == 'dem'", git = "https://github.com/khanhthanhdev/clock-dem?rev=3d029aca298069063d625f8b8c3873299f627d56" },
     { name = "lerobot-robot-nexarm", marker = "extra == 'nexarm'", editable = "packages/lerobot_robot_nexarm" },
     { name = "lerobot-teleoperator-nexarm", marker = "extra == 'nexarm'", editable = "packages/lerobot_teleoperator_nexarm" },
     { name = "nexarm-service", marker = "extra == 'service'", editable = "packages/nexarm_service" },
@@ -3574,7 +3574,7 @@ dependencies = [
 [[package]]
 name = "lerobot-policy-dem"
 version = "0.1.0"
-source = { git = "https://github.com/khanhthanhdev/clock-dem?rev=b05beea5e70c72b541605ffdaf02dfecc5f1a07e#b05beea5e70c72b541605ffdaf02dfecc5f1a07e" }
+source = { git = "https://github.com/khanhthanhdev/clock-dem?rev=3d029aca298069063d625f8b8c3873299f627d56#3d029aca298069063d625f8b8c3873299f627d56" }
 dependencies = [
     { name = "dem" },
     { name = "lerobot", extra = ["transformers-dep"] },
