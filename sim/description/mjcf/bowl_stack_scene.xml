@@ -22,10 +22,10 @@
          tan(23 deg) = 0.43: a pressed-in bowl then lifts the one below and flings it. Bowl-on-bowl friction is
          therefore low, as for plastic or glazed ceramic; the jaws grip the rim shell at full friction. -->
     <default class="bowl_col">
-      <geom mass="0.001818" friction="0.3 0.01 0.001" contype="4" conaffinity="7" group="3" />
+      <geom mass="0.001818" friction="0.3 0.01 0.001" contype="4" conaffinity="7" group="3" rgba="0.2 0.7 0.2 0.45" />
     </default>
     <default class="bowl_rim">
-      <geom mass="0" friction="1.2 0.01 0.001" solref="0.004 1" solimp="0.95 0.99 0.001" contype="8" conaffinity="0" group="3" />
+      <geom mass="0" friction="1.2 0.01 0.001" solref="0.004 1" solimp="0.95 0.99 0.001" contype="8" conaffinity="0" group="3" rgba="0.9 0.3 0.2 0.45" />
     </default>
   </default>
 
@@ -51,9 +51,10 @@
          beams' shadows, which the real ceiling panels do not). The fill comes in through the open front. -->
     <light name="ceiling" type="spot" pos="-0.05 -0.30 0.74" dir="0 0 -1" cutoff="80" exponent="1" bulbradius="0.12" castshadow="true" diffuse="0.30 0.30 0.30" specular="0.1 0.1 0.1" />
     <light name="room_fill" type="directional" pos="1 -0.35 1" dir="-0.6 0 -0.8" castshadow="false" diffuse="0.20 0.20 0.20" specular="0 0 0" />
-    <geom name="floor" type="plane" size="1 1 0.05" material="table" friction="1 0.005 0.0001" contype="2" conaffinity="2" />
+    <geom name="floor" type="plane" size="1 1 0.05" friction="1 0.005 0.0001" contype="2" conaffinity="2" group="3" rgba="0.80 0.69 0.53 0.45" />
+    <geom name="floor_visual" type="plane" size="1 1 0.05" material="table" contype="0" conaffinity="0" group="2" density="0" mass="0" />
     <!-- Cable grommet set into the real tabletop, in front of the bowls (visual only). -->
-    <geom name="table_grommet" type="cylinder" size="0.03 0.0005" pos="-0.261 -0.329 0.0005" material="table_grommet" contype="0" conaffinity="0" group="2" />
+    <geom name="table_grommet" type="cylinder" size="0.03 0.0005" pos="-0.261 -0.329 0.0005" material="table_grommet" contype="0" conaffinity="0" group="2" density="0" mass="0" />
     <!-- front and top are fitted to thanhkt/nexarm_stack_bowls_20fps: bowl centres located by the top camera and the
          jaw positions at grasp (probe run 1 joint mapping), then a perspective-n-point fit of those centres in the front frames. The front
          fit leaves fovy against distance unresolved, so the C270 fovy is kept. -->
@@ -63,7 +64,7 @@
     <!-- bowl_red -->
     <body name="bowl_red" pos="-0.1100 -0.2700 0.0200">
       <freejoint name="bowl_red_joint" />
-      <geom name="bowl_red_visual" type="mesh" mass="0" mesh="bowl" material="mat_bowl_red" contype="0" conaffinity="0" group="2" />
+      <geom name="bowl_red_visual" type="mesh" density="0" mass="0" mesh="bowl" material="mat_bowl_red" contype="0" conaffinity="0" group="2" />
       <geom name="bowl_red_base_col" type="cylinder" size="0.046 0.002" pos="0 0 -0.0168" class="bowl_col" />
       <geom name="bowl_red_wall_0" type="capsule" fromto="0.04800 0.00000 -0.01400 0.06100 0.00000 0.01600" size="0.00550" class="bowl_col" />
       <geom name="bowl_red_wall_1" type="capsule" fromto="0.04708 0.00936 -0.01400 0.05983 0.01190 0.01600" size="0.00550" class="bowl_col" />
@@ -295,7 +296,7 @@
     <!-- bowl_blue -->
     <body name="bowl_blue" pos="0.0000 -0.1800 0.0200">
       <freejoint name="bowl_blue_joint" />
-      <geom name="bowl_blue_visual" type="mesh" mass="0" mesh="bowl" material="mat_bowl_blue" contype="0" conaffinity="0" group="2" />
+      <geom name="bowl_blue_visual" type="mesh" density="0" mass="0" mesh="bowl" material="mat_bowl_blue" contype="0" conaffinity="0" group="2" />
       <geom name="bowl_blue_base_col" type="cylinder" size="0.046 0.002" pos="0 0 -0.0168" class="bowl_col" />
       <geom name="bowl_blue_wall_0" type="capsule" fromto="0.04800 0.00000 -0.01400 0.06100 0.00000 0.01600" size="0.00550" class="bowl_col" />
       <geom name="bowl_blue_wall_1" type="capsule" fromto="0.04708 0.00936 -0.01400 0.05983 0.01190 0.01600" size="0.00550" class="bowl_col" />
@@ -527,7 +528,7 @@
     <!-- bowl_black -->
     <body name="bowl_black" pos="0.1100 -0.2700 0.0200">
       <freejoint name="bowl_black_joint" />
-      <geom name="bowl_black_visual" type="mesh" mass="0" mesh="bowl" material="mat_bowl_black" contype="0" conaffinity="0" group="2" />
+      <geom name="bowl_black_visual" type="mesh" density="0" mass="0" mesh="bowl" material="mat_bowl_black" contype="0" conaffinity="0" group="2" />
       <geom name="bowl_black_base_col" type="cylinder" size="0.046 0.002" pos="0 0 -0.0168" class="bowl_col" />
       <geom name="bowl_black_wall_0" type="capsule" fromto="0.04800 0.00000 -0.01400 0.06100 0.00000 0.01600" size="0.00550" class="bowl_col" />
       <geom name="bowl_black_wall_1" type="capsule" fromto="0.04708 0.00936 -0.01400 0.05983 0.01190 0.01600" size="0.00550" class="bowl_col" />

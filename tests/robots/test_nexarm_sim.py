@@ -449,6 +449,13 @@ def test_domain_randomization_covers_every_task_object() -> None:
         assert model.body_mass[body] == pytest.approx(nominal_mass * objects["bowl_red"]["mass_scale"])
         # Bowl colors name the task (material colors), so they are not jittered.
         np.testing.assert_array_equal(model.geom_rgba[visual], nominal_visual_rgba)
+        # The table colour lands on a geom the cameras render (groups 0-2).
+        tinted = [
+            g
+            for g in range(model.ngeom)
+            if np.allclose(model.geom_rgba[g, :3], backend.last_domain_params["floor_rgb"])
+        ]
+        assert tinted and all(model.geom_group[g] < 3 for g in tinted)
 
         backend.reset_domain()
         assert model.geom_friction[wall, 0] == pytest.approx(nominal_friction)

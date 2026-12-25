@@ -396,7 +396,7 @@ What to measure and where it lives in the sim:
 
 | Measure on the real setup                              | Sim value                                                           | Where to change it                                                                |
 | ------------------------------------------------------ | ------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Height of the shoulder-lift axis above the table       | 0.139 m                                                             | `nexarm_mount` `pos` z in `sim/description/mjcf/nexarm.xml` (moves the whole arm) |
+| Height of the shoulder-lift axis above the table       | 0.136 m                                                             | `nexarm_mount` `pos` z in `sim/description/mjcf/nexarm.xml` (moves the whole arm) |
 | Anything behind or beside the arm (wall, panel, clamp) | Check in the viewer: `uv run python examples/nexarm/simulate.py`    | Add or move a box geom in the scene XML                                           |
 | Cube: edge length and mass                             | 20 mm, 20 g                                                         | `cube_collision` in `scene.xml`                                                   |
 | Target zone: centre and radius                         | (-0.09, -0.24), radius 0.05 m                                       | `target_zone` in `scene.xml`                                                      |

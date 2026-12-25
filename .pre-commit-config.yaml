@@ -34,11 +34,11 @@ repos:
       - id: check-yaml
       - id: check-toml
       - id: end-of-file-fixer
-        # Firmware contains vendor/binary artifacts; MUJOCO_LOG.TXT is generated
-        # at runtime. Neither belongs in automatic whitespace rewrites.
-        exclude: ^(firmware/|MUJOCO_LOG\.TXT$)
+        # Firmware contains vendor/binary artifacts, .sc files are SolidCraft designs and
+        # MUJOCO_LOG.TXT is generated at runtime. None belongs in automatic whitespace rewrites.
+        exclude: ^(firmware/|MUJOCO_LOG\.TXT$)|\.sc$
       - id: trailing-whitespace
-        exclude: ^(firmware/|MUJOCO_LOG\.TXT$)
+        exclude: ^(firmware/|MUJOCO_LOG\.TXT$)|\.sc$
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.16.8

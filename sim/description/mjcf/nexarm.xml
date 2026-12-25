@@ -53,7 +53,7 @@
       <position kp="9.6915e6" kv="4.8265e5" forcerange="-116.3 116.3" />
     </default>
     <default class="visual">
-      <geom type="mesh" contype="0" conaffinity="0" group="2" />
+      <geom type="mesh" contype="0" conaffinity="0" group="2" density="0" mass="0" />
     </default>
     <default class="collision">
       <geom contype="1" conaffinity="3" group="3" rgba="0.2 0.7 0.2 0.45" friction="1.1 0.01 0.001" />
@@ -92,7 +92,7 @@
   </asset>
 
   <worldbody>
-    <body name="nexarm_mount" pos="-0.539369023 -0.0639727628 0.0330033049" childclass="nexarm">
+    <body name="nexarm_mount" pos="-0.539369023 -0.0639727628 0.0300033049" childclass="nexarm">
       <body name="base_link" pos="0 0 0" quat="1 0 0 0">
         <geom name="base_link_visual" class="visual" mesh="base_link" material="black_metal" />
         <inertial mass="0.307643" pos="0.53937928 0.0645093434 0.0187781864" fullinertia="5.498090e-04 5.570952e-04 7.322669e-04 1.626228e-07 -6.868540e-09 7.496669e-06" />
@@ -149,8 +149,8 @@
                       <geom type="box" pos="0.54774 -0.240343 0.331388" size="0.0084 0.010 0.015" name="link_6_right_jaw_collision_0" class="finger_collision" quat="1 -0.000274 0 0" />
                       <geom type="box" pos="0.5358 -0.2130 0.3416" size="0.0280 0.0112 0.0051" name="link_6_right_jaw_collision_1" class="collision" />
                     </body>
-                    <site name="gripper_frame" pos="0.539 -0.273343 0.330966" size="0.005" rgba="0.1 0.8 0.1 1" class="site" />
-                    <site name="pinch_site" pos="0.53937 -0.240343 0.331388" size="0.003" rgba="1 0.2 0.2 1" class="site" />
+                    <site name="gripper_frame" pos="0.539 -0.273343 0.330966" size="0.005" rgba="0.1 0.8 0.1 0.4" class="site" />
+                    <site name="pinch_site" pos="0.53937 -0.240343 0.331388" size="0.003" rgba="1 0.2 0.2 0.4" class="site" />
                   </body>
                   <body name="cam_mount" pos="0 0 0" quat="1 0 0 0">
                     <geom name="cam_mount_visual" class="visual" mesh="cam_mount" material="accent_blue" />

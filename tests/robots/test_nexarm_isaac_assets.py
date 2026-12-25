@@ -213,9 +213,14 @@ def test_scene_cameras_robot_and_bowls_match_the_mjcf(scene):
     assert len(scene.bowls["colliders"]) == len(proxies)
     assert scene.bowls["mass"] == pytest.approx(0.06, abs=1e-4)
     workcell = [
-        g for g in range(model.ngeom) if (mujoco.mj_id2name(model, 5, g) or "").startswith("workcell_")
+        g
+        for g in range(model.ngeom)
+        if (mujoco.mj_id2name(model, 5, g) or "").startswith("workcell_") and model.geom_contype[g]
     ]
     assert len(scene.data["fixtures"]) == len(workcell)
+    # Isaac shows the fixtures and the table, so they take the visual geoms' colours, not the translucent
+    # colours of the hidden collision geoms.
+    assert all(entry["rgba"][3] == 1.0 for entry in [*scene.data["fixtures"], scene.data["table"]])
     assert scene.resolve(scene.robot["urdf"]) == URDF.resolve()
 
 

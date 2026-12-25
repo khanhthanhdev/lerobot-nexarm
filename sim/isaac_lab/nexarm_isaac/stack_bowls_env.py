@@ -3,7 +3,7 @@
 The scene, robot, cameras and task rules come from ``nexarm_scene.json``, which is derived from the MJCF, so this
 environment matches the MuJoCo one:
 
-- the same robot (masses, joint limits, collision boxes, servo gains) on the same 33 mm mounting plate;
+- the same robot (masses, joint limits, collision boxes, servo gains) on the same mounting plate, 30 mm above the table;
 - the same workcell fixtures, the three cameras at their MJCF poses and fields of view, and the 60 g bowls with
   the MJCF contact proxies;
 - the same action units: the follower's raw servo ticks, as ``raw`` or normalized to [-1, 1];

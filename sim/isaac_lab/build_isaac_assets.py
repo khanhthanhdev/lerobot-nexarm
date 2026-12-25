@@ -258,6 +258,12 @@ def _rgba(model: mujoco.MjModel, geom: int) -> list[float]:
     return _round(model.mat_rgba[mat] if mat >= 0 else model.geom_rgba[geom], 4)
 
 
+def _visual_rgba(model: mujoco.MjModel, name: str) -> list[float]:
+    """Colour of the rendered ``<name>_visual`` twin of a collision geom, or of the geom itself without one."""
+    geom = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, f"{name}_visual")
+    return _rgba(model, geom if geom >= 0 else mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, name))
+
+
 def _actions(model: mujoco.MjModel) -> list[dict]:
     """Per follower feature: the joints it drives and the affine raw-tick -> joint-target map the MuJoCo backend uses."""
     from lerobot_robot_nexarm.motors.mujoco_mapping import (
@@ -408,7 +414,7 @@ def build_scene(
     fixtures = []
     for geom in range(model.ngeom):
         name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, geom) or ""
-        if name.startswith("workcell_"):
+        if name.startswith("workcell_") and model.geom_contype[geom]:
             if model.geom_type[geom] != mujoco.mjtGeom.mjGEOM_BOX:
                 raise ValueError(f"Workcell geom {name!r} is not a box")
             fixtures.append(
@@ -417,7 +423,7 @@ def build_scene(
                     "pos": _round(data.geom_xpos[geom]),
                     "quat": _mat_to_quat(data.geom_xmat[geom]),
                     "size": _round(2 * model.geom_size[geom]),
-                    "rgba": _rgba(model, geom),
+                    "rgba": _visual_rgba(model, name),
                 }
             )
 
@@ -455,7 +461,7 @@ def build_scene(
         "table": {
             "top_z": 0.0,
             "friction": float(model.geom_friction[floor, 0]),
-            "rgba": _rgba(model, floor),
+            "rgba": _visual_rgba(model, "floor"),
         },
         "robot": {
             "urdf": "../description/urdf/nexarm.urdf",

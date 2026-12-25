@@ -196,6 +196,9 @@ sim/*
 !sim/curobo/**
 # Not a duplicate of __pycache__/ above: the !sim/<dir>/** re-includes un-ignore it.
 sim/**/__pycache__/
+# SolidCraft lock and backup files
+.~*.sc.lock
+*.sc.bak
 # Built by sim/isaac_lab/build_usd.py; rebuilt after each Fusion export.
 sim/isaac_lab/usd/
 

@@ -365,7 +365,10 @@ class NexArmMujocoBackend:
         params["light_scale"] = light_scale
 
         # 3. Floor & task-object visual / physical properties
-        floor_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, "floor")
+        # The committed scenes render `floor_visual`; `floor` is their hidden collision plane.
+        floor_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, "floor_visual")
+        if floor_id < 0:
+            floor_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, "floor")
         if floor_id >= 0:
             # Brighten or darken the nominal (material) colour with a slight tint, so a wood tabletop stays
             # wood-toned. Writing geom_rgba overrides the material colour but keeps its texture.

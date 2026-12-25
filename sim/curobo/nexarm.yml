@@ -3,7 +3,7 @@
 # load_robot_config, or make urdf_path and asset_root_path absolute, since cuRobo otherwise resolves them
 # inside its own assets folder.
 #
-# - base_link is the URDF base frame, which sits at (0, 0, 0.033) in the MuJoCo sim world.
+# - base_link is the URDF base frame, which sits at (0, 0, 0.030) in the MuJoCo sim world.
 # - pinch_frame is the jaw pad center (gripper_frame + JAW_CENTER_OFFSET of the bowl generator).
 # - The gripper is locked wide open (right_jaw_slide_joint 0.0255 m, which left_jaw_slide_joint mimics), the
 #   conservative shape for approaches.

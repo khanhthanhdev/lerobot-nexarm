@@ -142,7 +142,8 @@ Every model loads from one tree, with no symlinks, from any working directory:
   the RealSense colour cast from `calibration/camera_color.json`
   (`tools/nexarm/fit_camera_color.py`).
 - `description/mjcf/workcell.xml` holds the fixtures around the arm (mounting
-  plate, rails, frame, panels), generated from the Fusion workcell.
+  plate, rails, frame, panels, plate clamps), synced from the SolidCraft workcell
+  `../hardware/nexarm_ws/workspace.sc`. A Fusion merge (section 11) overwrites it.
 - `description/urdf/nexarm.urdf` and `nexarm.urdf.xacro` describe the same robot
   for Isaac Sim and ROS, with the MJCF collision boxes and joint dynamics.
 - `isaac_lab/nexarm_scene.json` describes the scene around the robot (workcell,
@@ -602,7 +603,10 @@ and `--env.enable_domain_randomization`.
 
 ## 11. Re-export from Fusion 360
 
-The Fusion design is the source of truth for geometry, mass and the workcell. The
+The Fusion design is the source of truth for the arm's geometry and mass. The
+committed `workcell.xml` is newer than the Fusion workcell: it comes from SolidCraft
+(`hardware/nexarm_ws/workspace.sc`), so restore `workcell.xml`, the `nexarm_mount`
+height and the `top` camera after a merge unless the Fusion workcell matches. The
 committed MJCF and URDF are the source of truth for everything tuned by hand
 (actuator gains and force limits, contacts, materials, sensors, keyframes), so the
 export does not regenerate them. It runs in two steps:
