@@ -32,12 +32,14 @@ The follower mixes three HX models. This table is the reference for the other do
 
 ### Recommended 3D-Printed Parts:
 
-| Component                               | Function                                                                                       | Recommended Material | Print Settings          |
-| :-------------------------------------- | :--------------------------------------------------------------------------------------------- | :------------------- | :---------------------- |
-| **Joint 1 Base Harness Clip**           | Anchors the bus harness to the base plate to prevent wire strain on Joint 1 yaw rotations.     | ABS / PETG           | 0.2mm layer, 35% infill |
-| **Link 2/3 Middle Cable Channel**       | Guides the serial bus cable along Link 2 without sagging into the elbow pinch point.           | PLA / PETG           | 0.2mm layer, 20% infill |
-| **Wrist Cable Restraint (Joint 4/5)**   | Secures the wiring loop entering the wrist roll servo (Joint 5) and gripper.                   | ABS                  | 0.2mm layer, 40% infill |
-| **Desktop G-Clamp Reinforcement Plate** | Flat mounting base with screw holes for 4-inch/6-inch desktop G-clamps to prevent base wobble. | PLA / PETG           | 0.2mm layer, 50% infill |
+| Component                                                        | Function                                                                                                        | Recommended Material | Print Settings                       |
+| :--------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------- | :------------------- | :----------------------------------- |
+| **Joint 1 Base Harness Clip**                                    | Anchors the bus harness to the base plate to prevent wire strain on Joint 1 yaw rotations.                      | ABS / PETG           | 0.2mm layer, 35% infill              |
+| **Link 2/3 Middle Cable Channel**                                | Guides the serial bus cable along Link 2 without sagging into the elbow pinch point.                            | PLA / PETG           | 0.2mm layer, 20% infill              |
+| **Wrist Cable Restraint (Joint 4/5)**                            | Secures the wiring loop entering the wrist roll servo (Joint 5) and gripper.                                    | ABS                  | 0.2mm layer, 40% infill              |
+| **Desktop G-Clamp Reinforcement Plate**                          | Flat mounting base with screw holes for 4-inch/6-inch desktop G-clamps to prevent base wobble.                  | PLA / PETG           | 0.2mm layer, 50% infill              |
+| **Base Plate Edge Clamp** ([files](robot_plate_clamp/README.md)) | Four clamps hold the robot base plate on the 2020 rails: M5 into the rail, M4 through the plate's corner holes. | PETG                 | 0.2mm layer, 50% infill, no supports |
+| **D435i Pan-Tilt Mount** ([files](d435i_mount/README.md))        | Holds the RealSense D435i on 2020 extrusion with knob-locked pan and tilt.                                      | PETG / PLA           | 0.2mm layer, 40% infill, no supports |
 
 ---
 
