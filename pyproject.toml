@@ -175,6 +175,7 @@ default.extend-ignore-identifiers-re = [
     "OT_VALUE",
     "VanderBilt",
     "seperated_timestep",
+    "q4w4b0iy",  # W&B run id in experiments/261118-dem-history-libero-plus-pro
 ]
 
 [tool.pytest.ini_options]
