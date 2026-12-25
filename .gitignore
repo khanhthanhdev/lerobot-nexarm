@@ -208,3 +208,6 @@ MUJOCO_LOG.TXT
 
 # Local agent skills and rules (Antigravity robotics plugins)
 /.agents/
+
+# Third-party UMI, Robotiq and Universal Robots CAD, kept local
+/hardware/UMI/
