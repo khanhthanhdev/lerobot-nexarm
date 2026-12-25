@@ -11,7 +11,6 @@ NexArm code is LeRobot plugins in `packages/` (uv workspace members, installed b
 - `lerobot_robot_nexarm/motors/`: CommProtocol UART framing, 6-servo sync read/write, torque, bridge mode (CMD 56/68/96/97/98)
 - `lerobot_robot_nexarm/nexarm_follower/`: `NexArmFollower` + config (`nexarm_follower`)
 - `lerobot_robot_nexarm/nexarm_sim/`: `NexArmSim` + config (`nexarm_sim`), single-arm MuJoCo sim
-- `lerobot_robot_nexarm/mobile_bi_nexarm_sim/`: `MobileBiNexArmSim` + config (`mobile_bi_nexarm_sim`), bimanual mobile sim
 - `lerobot_robot_nexarm/{collection_merge,recording_session}.py`: collection recording and manual-control keys (`examples/nexarm/record_collection.py`)
 - `lerobot_robot_nexarm/{local_dataset,rerun_recording}.py`: local-only dataset loading; `.rrd` recording, `lerobot-nexarm-rollout`
 - `lerobot_robot_nexarm/gravity_compensation.py`: `lerobot-nexarm-gravcomp`, PWM-mode gravity compensation of the follower (firmware 1.0.3+)
@@ -21,7 +20,6 @@ NexArm code is LeRobot plugins in `packages/` (uv workspace members, installed b
 - `nexarm_service/`: desktop-app engine (`lerobot-nexarm-service`, `--extra service`)
 - Research policies live in their own repos, pinned by commit in `[tool.uv.sources]`: DEM in <https://github.com/khanhthanhdev/clock-dem>, B-spline Policy in <https://github.com/khanhthanhdev/lerobot-policy-bspline>
 - `sim/`: MuJoCo MJCF, URDF description, Isaac Lab configs, meshes, exporters
-- `sim/mobile_nexarm/`: mobile bimanual assets, ManiSkill/Isaac configs, video2sim
 - `examples/nexarm/`: teleoperate, record, rollout, sim demos, sim dataset generators, ACT launcher
 - `tools/nexarm/`: calibration, joint-mapping and servo probes, dataset audits, merges, uploads, videos
 - `scripts/`: protocol vectors, GPU bootstrap; `scripts/nexarm/`: collection, multi-GPU, Slurm launchers

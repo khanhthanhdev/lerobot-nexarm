@@ -27,8 +27,7 @@ packages/                            # LeRobot plugins, each under <package>/src
 ├── lerobot_robot_nexarm/
 │   ├── motors/                      # NexArmMotorsBus (UART framing, torque, bridge mode), kinematics_dynamics.py
 │   ├── nexarm_follower/             # Follower robot driver (connect, observe, send_action)
-│   ├── nexarm_sim/                  # MuJoCo single-arm simulation, pick-and-place and stack-bowls tasks
-│   └── mobile_bi_nexarm_sim/        # Bimanual mobile robot simulation
+│   └── nexarm_sim/                  # MuJoCo single-arm simulation, pick-and-place and stack-bowls tasks
 ├── lerobot_teleoperator_nexarm/     # Leader arm driver (torque disable, joint mirroring)
 ├── lerobot_env_nexarm/              # Gymnasium environments (NexArmPickPlace-v0, NexArmStackBowls-v0), sim benchmark
 └── nexarm_service/                  # Desktop-app engine (lerobot-nexarm-service)

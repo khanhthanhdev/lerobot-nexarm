@@ -4,10 +4,10 @@ One folder per plan, named `YYMMDD-HHMM-<slug>`, with a `plan.md` (outcome, deci
 
 ## Open work
 
-| Plan                                                                              | Status      | What is left                                                                                                                                                                               | Needs         |
-| --------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
-| [NexArm CAD zero pose = real Home pose](261019-1440-nexarm-cad-home-pose/plan.md) | backlog     | Measure the joint signs on the real follower (open problem 6), a follower-only recorder for sim fitting (7), regenerate sim datasets and calibrations (8), the Isaac USD and mobile assets | Robot session |
-| [NexArm single-arm sim fidelity](261014-1423-nexarm-sim-fidelity/plan.md)         | in-progress | Phase 0 on the robot (shoulder-pan sign, mount height), the D435i fy read and `top` pose check, a viewer review of the collisions. Phases 1–4 and the kp choice are done                   | Robot session |
+| Plan                                                                              | Status      | What is left                                                                                                                                                             | Needs         |
+| --------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
+| [NexArm CAD zero pose = real Home pose](261019-1440-nexarm-cad-home-pose/plan.md) | backlog     | Measure the joint signs on the real follower (open problem 6), a follower-only recorder for sim fitting (7), regenerate sim datasets and calibrations (8), the Isaac USD | Robot session |
+| [NexArm single-arm sim fidelity](261014-1423-nexarm-sim-fidelity/plan.md)         | in-progress | Phase 0 on the robot (shoulder-pan sign, mount height), the D435i fy read and `top` pose check, a viewer review of the collisions. Phases 1–4 and the kp choice are done | Robot session |
 
 Research runs that the reorganization made possible, tracked in their experiment folders rather than in a plan:
 

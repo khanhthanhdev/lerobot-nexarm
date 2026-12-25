@@ -81,7 +81,7 @@ Before suggesting any command, ask the user at least these questions and wait fo
 
 1. **What's your goal?** (e.g. "teach my NexArm to pick and place a block", "train a policy on simulation/real dataset", "contribute a PR", "understand the codebase")
 2. **What hardware do you have?**
-   - Robot: NexArm follower / NexArm simulation (`nexarm_sim`, `mobile_bi_nexarm_sim`)
+   - Robot: NexArm follower / NexArm simulation (`nexarm_sim`)
    - Teleop: NexArm leader arm / keyboard / gamepad / simulation
    - Cameras: how many, resolution, USB index (default `front` and `wrist` USB webcams plus a RealSense D435i `top`, all 640x480; without a RealSense every script needs `--no-top-cam`)
 3. **What machine will you train on?**
