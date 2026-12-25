@@ -32,7 +32,7 @@ NexArm code is LeRobot plugins in `packages/` (uv workspace members, installed b
 - `firmware/`, `hardware/`: vendor firmware and protocol docs; mechanical, 3D-printing, reliability
 - Other: `media/readme/` (README images), `docker/Dockerfile.user` (CPU image), `Makefile` (E2E)
 
-CI (`.github/workflows/`): `quality.yml` (pre-commit), `tests.yml` (NexArm and policy tests; `make test-nexarm-ete` runs locally only), `security.yml` (TruffleHog).
+CI (`.github/workflows/`): `quality.yml` (pre-commit), `security.yml` (TruffleHog). Tests run locally only: run `uv run pytest tests` before pushing to `main`.
 
 ## Commands
 

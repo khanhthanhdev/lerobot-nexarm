@@ -26,7 +26,7 @@ def opengl_error() -> str | None:
 def require_opengl() -> None:
     """Skip the calling test when MuJoCo cannot render offscreen (set MUJOCO_GL=egl or osmesa).
 
-    With ``NEXARM_REQUIRE_OPENGL=1`` (set in CI) the test fails instead, so a broken GL setup is not hidden.
+    With ``NEXARM_REQUIRE_OPENGL=1`` the test fails instead, so a broken GL setup is not hidden.
     """
     error = opengl_error()
     if error is None:
