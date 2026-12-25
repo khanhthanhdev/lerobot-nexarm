@@ -8,7 +8,7 @@
 # usage:
 #   scripts/nexarm-gpu-bootstrap.sh                      # install from the checkout this script is in
 #   scripts/nexarm-gpu-bootstrap.sh --repo URL [--ref BRANCH_OR_TAG]
-#   NEXARM_EXTRAS="service training dem" scripts/nexarm-gpu-bootstrap.sh
+#   NEXARM_EXTRAS="service training dem bspline" scripts/nexarm-gpu-bootstrap.sh
 set -euo pipefail
 
 HOME_DIR="${NEXARM_HOME_DIR:-$HOME/.nexarm}"

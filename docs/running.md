@@ -13,7 +13,7 @@ uv run hf auth login
 sudo usermod -a -G dialout $USER   # Linux only; log out and back in
 ```
 
-Add `--extra dem` for DEM and `--extra service` for the desktop engine and `calibrate_arms.py`; `uv sync` removes every extra you do not list, so repeat the whole line. Check the install:
+Add `--extra dem` for DEM, `--extra bspline` for B-spline Policy and `--extra service` for the desktop engine and `calibrate_arms.py`; `uv sync` removes every extra you do not list, so repeat the whole line. Check the install:
 
 ```bash
 uv run python -c "from lerobot_robot_nexarm.nexarm_follower import NexArmFollower; print('NexArm installation OK!')"

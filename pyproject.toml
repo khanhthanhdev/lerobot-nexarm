@@ -42,6 +42,8 @@ service = ["nexarm_service"]
 # DEM and Clock-DEM (`--policy.type=dem`): the plugin from its own repo, pinned by commit in [tool.uv.sources].
 # It brings the paper's `dem` package.
 dem = ["lerobot_policy_dem"]
+# B-spline Policy (`--policy.type=bspline`), pinned the same way.
+bspline = ["lerobot_policy_bspline"]
 # cuRobo (GPU IK and motion planning, sim/curobo/): NVlabs/curobo pinned by commit in [tool.uv.sources].
 # Its kernels need Linux and an NVIDIA GPU, so the extra installs nothing elsewhere.
 curobo = ["nvidia-curobo[cu12] ; sys_platform == 'linux'"]
@@ -64,14 +66,14 @@ explicit = true
 [tool.uv.workspace]
 members = ["packages/*"]
 
-# Plain `uv sync` installs the B-spline policy and the NexArm plugins through these default groups.
+# Plain `uv sync` installs the NexArm plugins through this default group. The research policies stay extras: their
+# repos can be private, and a default install must work without access to them.
 [dependency-groups]
-policies = ["lerobot_policy_bspline"]
 nexarm = ["lerobot_robot_nexarm", "lerobot_teleoperator_nexarm", "lerobot_env_nexarm"]
 
 [tool.uv]
 package = false
-default-groups = ["policies", "nexarm"]
+default-groups = ["nexarm"]
 # `gym-aloha` and `gym-hil` (pulled in by `lerobot[all]`) cap `mujoco<3.9.0`; override to allow MuJoCo 4.
 override-dependencies = ["mujoco>=4.0.0"]
 

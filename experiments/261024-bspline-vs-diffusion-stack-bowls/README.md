@@ -16,6 +16,8 @@ B-spline Policy (`--policy.type=bspline`, [plugin](https://github.com/khanhthanh
 
 ## Command
 
+Install the full NexArm profile plus `--extra bspline` ([Install](../../docs/getting-started/install.md#dependency-profiles)).
+
 Generate the sim dataset (Linux, EGL):
 
 ```bash

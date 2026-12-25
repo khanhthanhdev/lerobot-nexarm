@@ -89,7 +89,7 @@ export MUJOCO_GL=egl
 ```
 
 This is the full NexArm profile from [Install](../getting-started/install.md#dependency-profiles).
-`uv sync` removes extras you do not list, so keep the whole line.
+`uv sync` removes extras you do not list, so keep the whole line, and add `--extra bspline` to it for B-spline Policy (section 3).
 
 Check the setup before spending GPU hours:
 

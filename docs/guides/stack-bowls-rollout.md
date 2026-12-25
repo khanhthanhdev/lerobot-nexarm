@@ -13,10 +13,10 @@ Both use the front, wrist and top cameras. They were trained only on simulated d
 
 ```bash
 git pull
-uv sync --locked --extra test --extra dev --extra core_scripts --extra training --extra nexarm --extra intelrealsense --extra dem
+uv sync --locked --extra test --extra dev --extra core_scripts --extra training --extra nexarm --extra intelrealsense --extra dem --extra bspline
 ```
 
-`uv sync` uninstalls every extra it is not given, so always sync with this full line; a shorter one removes the DEM packages and a DEM rollout then fails with a missing module.
+`uv sync` uninstalls every extra it is not given, so always sync with this full line; a shorter one removes the policy packages and the rollout then fails because the policy type is unknown.
 
 ## 2. Download the weights (once)
 

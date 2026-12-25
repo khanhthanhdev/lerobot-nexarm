@@ -18,7 +18,7 @@ NexArm code is LeRobot plugins in `packages/` (uv workspace members, installed b
 - `lerobot_teleoperator_nexarm/`: `NexArmLeader` + config (`nexarm_leader`), leader→follower mapping
 - `lerobot_env_nexarm/`: `NexArmEnv` (`--env.type=nexarm`), gym envs, `lerobot-nexarm-eval`, `lerobot-nexarm-sim-benchmark`
 - `nexarm_service/`: desktop-app engine (`lerobot-nexarm-service`, `--extra service`)
-- Research policies live in their own repos, pinned by commit in `[tool.uv.sources]`: DEM in <https://github.com/khanhthanhdev/clock-dem>, B-spline Policy in <https://github.com/khanhthanhdev/lerobot-policy-bspline>
+- Research policies live in their own repos, pinned by commit in `[tool.uv.sources]` and installed by extras: DEM in <https://github.com/khanhthanhdev/clock-dem> (`--extra dem`), B-spline Policy in <https://github.com/khanhthanhdev/lerobot-policy-bspline> (`--extra bspline`)
 - `sim/`: MuJoCo MJCF, URDF description, Isaac Lab configs, meshes, exporters
 - `examples/nexarm/`: teleoperate, record, rollout, sim demos, sim dataset generators, ACT launcher
 - `tools/nexarm/`: calibration, joint-mapping and servo probes, dataset audits, merges, uploads, videos
@@ -35,7 +35,7 @@ CI (`.github/workflows/`): `quality.yml` (pre-commit), `security.yml` (TruffleHo
 ## Commands
 
 ```bash
-uv sync --locked                            # Pinned lerobot + NexArm plugins + B-spline policy
+uv sync --locked                            # Pinned lerobot + NexArm plugins
 uv sync --locked --extra test --extra dev   # Test + dev tools
 uv sync --locked --extra all                # Everything (lerobot[all])
 git lfs install && git lfs pull             # Sim meshes (STL) and firmware binaries

@@ -79,7 +79,7 @@ A policy must run at the fps of its training dataset (`fps` in the dataset's `me
 
 ### Models already on the Hub: B-spline Policy, Plan-Bind
 
-[`examples/nexarm/infer_hub_policy.py`](../../examples/nexarm/infer_hub_policy.py) runs the published stack-bowls models by name. The first time, it downloads only the chosen checkpoint into a plain folder, `outputs/models/stack_bowls/<preset>` (`--models-dir` moves it, `--download-only` stops there); then it runs the model from that folder in the MuJoCo stack-bowls env (default) or on the arm. On the collection rig, follow [Rolling out the stack-bowls models](stack-bowls-rollout.md) step by step:
+[`examples/nexarm/infer_hub_policy.py`](../../examples/nexarm/infer_hub_policy.py) runs the published stack-bowls models by name. Both presets need the `bspline` extra ([Install](../getting-started/install.md#dependency-profiles)). The first time, it downloads only the chosen checkpoint into a plain folder, `outputs/models/stack_bowls/<preset>` (`--models-dir` moves it, `--download-only` stops there); then it runs the model from that folder in the MuJoCo stack-bowls env (default) or on the arm. On the collection rig, follow [Rolling out the stack-bowls models](stack-bowls-rollout.md) step by step:
 
 | Preset     | Hub repo                                          | Model                                                   | Trained on                          |
 | ---------- | ------------------------------------------------- | ------------------------------------------------------- | ----------------------------------- |

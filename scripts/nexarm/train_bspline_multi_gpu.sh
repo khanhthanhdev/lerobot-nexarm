@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Multi-GPU training launcher for B-spline Policy on NexArm (accelerate launch lerobot-train --policy.type=bspline)
+# Needs the `bspline` extra (docs/getting-started/install.md).
 # Usage: train_bspline_multi_gpu.sh [DATASET_ROOT] [OUTPUT_DIR] [BATCH_SIZE] [MAX_STEPS] [SAVE_STEPS] [extra lerobot-train flags...]
 
 set -euo pipefail
