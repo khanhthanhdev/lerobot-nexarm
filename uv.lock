@@ -3593,12 +3593,14 @@ source = { editable = "packages/lerobot_robot_nexarm" }
 dependencies = [
     { name = "lerobot", extra = ["deepdiff-dep", "pyserial-dep"] },
     { name = "mujoco" },
+    { name = "scipy" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "lerobot", extras = ["pyserial-dep", "deepdiff-dep"], git = "https://github.com/huggingface/lerobot?rev=410c095eacc0011d998a73383eb94abed2715af0" },
     { name = "mujoco", specifier = ">=4.0.0" },
+    { name = "scipy", specifier = ">=1.14.0,<2.0.0" },
 ]
 
 [[package]]

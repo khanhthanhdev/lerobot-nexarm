@@ -13,6 +13,8 @@ dependencies = [
     "lerobot[pyserial-dep,deepdiff-dep]",
     # The nexarm_sim robot.
     "mujoco>=4.0.0",
+    # The camera and joint fit in nexarm_sim/workspace_calibration.py.
+    "scipy>=1.14.0,<2.0.0",
 ]
 
 [project.scripts]
