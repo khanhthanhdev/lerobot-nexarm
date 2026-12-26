@@ -17,9 +17,11 @@ pytest.importorskip("fastapi", reason="install lerobot[service]")
 pytest.importorskip("serial", reason="pyserial is required (install lerobot[hardware])")
 
 from fastapi.testclient import TestClient  # noqa: E402
+from websockets.sync.client import connect  # noqa: E402
 
 from nexarm_service import API_VERSION  # noqa: E402
 from nexarm_service.app import API_PREFIX, create_app, openapi_schema  # noqa: E402
+from tests.nexarm_service.live import LiveEngine, wait_for  # noqa: E402
 
 OPENAPI_SNAPSHOT = Path(__file__).parents[2] / "docs" / "service" / "openapi.json"
 
@@ -74,6 +76,34 @@ def test_events_ws_greets_and_forwards_published_events(tmp_path):
         assert ws.receive_json() == {"type": "hello", "data": {"api_version": API_VERSION}}
         app.state.events.publish("session_changed", {"state": "idle"})
         assert ws.receive_json() == {"type": "session_changed", "data": {"state": "idle"}}
+
+
+def test_closed_event_clients_are_released_without_waiting_for_an_event(tmp_path):
+    app = create_app(tmp_path, calibration_root=tmp_path / "cal")
+    with LiveEngine(app) as live:
+        with connect(live.url.replace("http", "ws") + f"{API_PREFIX}/ws/events") as ws:
+            ws.recv(timeout=10)
+            assert len(app.state.events._subscribers) == 1
+        assert wait_for(lambda: not app.state.events._subscribers, 5)
+
+
+def test_engine_quits_while_an_idle_event_client_is_connected(tmp_path):
+    app = create_app(tmp_path, calibration_root=tmp_path / "cal")
+    with (
+        LiveEngine(app) as live,
+        connect(live.url.replace("http", "ws") + f"{API_PREFIX}/ws/events") as ws,
+    ):
+        ws.recv(timeout=10)
+        # A client that talks is ignored, not dropped.
+        ws.send("hi")
+        ws.send("again")
+        for i in range(100):
+            app.state.events.publish("job_progress", {"step": i})
+        assert [json.loads(ws.recv(timeout=10))["data"]["step"] for _ in range(100)] == list(range(100))
+
+        live.server.should_exit = True  # what POST /shutdown and SIGTERM do
+        live.thread.join(10)
+        assert not live.thread.is_alive(), "the event handler kept the engine from quitting"
 
 
 def test_publish_rejects_unknown_event_type(tmp_path):
