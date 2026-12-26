@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import mujoco
@@ -180,47 +181,46 @@ def test_apply_workspace_calibration_and_saep_randomize_domain():
         backend.close()
 
 
-def test_apply_workspace_to_mjcf_preserves_comments_and_respects_dry_run():
-    src_scene = resolve_model_path("sim/description/mjcf/scene.xml")
-    target_scene = src_scene.parent / "scene_roboras_test_tmp.xml"
-    try:
-        original_text = src_scene.read_text(encoding="utf-8")
-        target_scene.write_text(original_text, encoding="utf-8")
-        assert "<!-- Environment as in bowl_stack_scene.xml:" in original_text
+def test_apply_workspace_to_mjcf_preserves_comments_and_respects_dry_run(tmp_path):
+    # A copy, since both writes land next to the scene and other tests read the checkout's sim/ in parallel.
+    sim_dir = resolve_model_path("sim/description/mjcf/scene.xml").parents[2]
+    for part in ("description", "assets/meshes/visual", "assets/textures"):
+        shutil.copytree(sim_dir / part, tmp_path / part)
+    target_scene = tmp_path / "description" / "mjcf" / "scene.xml"
+    original_text = target_scene.read_text(encoding="utf-8")
+    assert "<!-- Environment as in bowl_stack_scene.xml:" in original_text
 
-        t_rot = Rotation.from_euler("x", 45.0, degrees=True).as_matrix()
-        t_cv = np.eye(4)
-        t_cv[:3, :3] = t_rot
-        t_cv[:3, 3] = [0.01, -0.70, 0.60]
-        pos, xyaxes = cv_pose_to_mjcf_pos_xyaxes(t_cv)
-        ws = WorkspaceCalibration(
-            cameras={
-                "front": CameraPoseCalibration(
-                    name="front",
-                    mount="world",
-                    pos_m=pos.tolist(),
-                    xyaxes=xyaxes.tolist(),
-                    fovy_deg=39.5,
-                )
-            }
-        )
+    t_rot = Rotation.from_euler("x", 45.0, degrees=True).as_matrix()
+    t_cv = np.eye(4)
+    t_cv[:3, :3] = t_rot
+    t_cv[:3, 3] = [0.01, -0.70, 0.60]
+    pos, xyaxes = cv_pose_to_mjcf_pos_xyaxes(t_cv)
+    ws = WorkspaceCalibration(
+        cameras={
+            "front": CameraPoseCalibration(
+                name="front",
+                mount="world",
+                pos_m=pos.tolist(),
+                xyaxes=xyaxes.tolist(),
+                fovy_deg=39.5,
+            )
+        }
+    )
 
-        # Dry run must not modify the file.
-        dry_lines = apply_workspace_to_mjcf(ws, [target_scene], dry_run=True)
-        assert any("DRY-RUN" in line for line in dry_lines)
-        assert target_scene.read_text(encoding="utf-8") == original_text
+    # Dry run must not modify the file.
+    dry_lines = apply_workspace_to_mjcf(ws, [target_scene], dry_run=True)
+    assert any("DRY-RUN" in line for line in dry_lines)
+    assert target_scene.read_text(encoding="utf-8") == original_text
 
-        # Real write updates attributes, keeps comments, and validates cleanly in MuJoCo.
-        lines = apply_workspace_to_mjcf(ws, [target_scene], dry_run=False)
-        assert any("UPDATED" in line for line in lines)
-        new_text = target_scene.read_text(encoding="utf-8")
-        assert "<!-- Environment as in bowl_stack_scene.xml:" in new_text
-        assert 'fovy="39.500"' in new_text
-        model = mujoco.MjModel.from_xml_path(str(target_scene))
-        cid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "front")
-        np.testing.assert_allclose(model.cam_pos[cid], pos, atol=1e-5)
-    finally:
-        target_scene.unlink(missing_ok=True)
+    # Real write updates attributes, keeps comments, and validates cleanly in MuJoCo.
+    lines = apply_workspace_to_mjcf(ws, [target_scene], dry_run=False)
+    assert any("UPDATED" in line for line in lines)
+    new_text = target_scene.read_text(encoding="utf-8")
+    assert "<!-- Environment as in bowl_stack_scene.xml:" in new_text
+    assert 'fovy="39.500"' in new_text
+    model = mujoco.MjModel.from_xml_path(str(target_scene))
+    cid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "front")
+    np.testing.assert_allclose(model.cam_pos[cid], pos, atol=1e-5)
 
 
 def test_roboras_smoke_test_end_to_end():
