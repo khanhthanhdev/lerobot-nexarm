@@ -121,10 +121,7 @@ def _check_mergeable(cfg: CollectionRecordConfig, robot: Robot, features: dict) 
 
 @contextmanager
 def _rerun_saved_to(path: str | None):
-    """Make ``lerobot-record`` pass ``rerun_save_path`` when it starts the visualization."""
-    if path is None:
-        yield
-        return
+    """Make ``lerobot-record`` start the visualization with the NexArm helper and ``rerun_save_path``."""
     original = lerobot_record.init_visualization
     lerobot_record.init_visualization = functools.partial(init_visualization, rerun_save_path=path)
     try:
