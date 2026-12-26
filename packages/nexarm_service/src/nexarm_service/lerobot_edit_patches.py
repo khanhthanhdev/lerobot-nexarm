@@ -8,6 +8,9 @@ LeRobot copies the kept part of a video only when every kept episode starts on a
 not makes it re-encode the whole file. ``tools/nexarm/trim_idle_start.py`` used to leave such starts. Here
 the copy begins at the keyframe before the episode, and ``from_timestamp`` skips the extra frames.
 
+LeRobot also reads a whole episodes parquet file again for each episode kept from it. Here each file is
+read once while the episode metadata of one output is written.
+
 The wrappers are installed once and stay. What one edit records is in a context variable, so edits in
 other threads never see it, and outside an edit they only call LeRobot's functions. If a LeRobot upgrade
 removes a wrapped function or changes its parameters, that speed-up is left out and LeRobot's own code runs.
@@ -39,6 +42,7 @@ def install() -> None:
     with _install_lock:
         if not _installed:
             _copy_from_keyframes(dataset_tools)
+            _read_episodes_files_once(dataset_tools)
             _installed = True
 
 
@@ -177,3 +181,62 @@ def _copy_from_keyframes(dataset_tools: Any) -> None:
 
     dataset_tools._copy_and_reindex_videos = copy_and_reindex_videos
     dataset_tools._try_keep_episodes_from_video_by_stream_copy = stream_copy_from_keyframes
+
+
+# -- episode metadata -------------------------------------------------------------------------
+# The last episodes file read, while the metadata of an edit is written. Kept episodes come in order, so one
+# file is enough and a dataset with many files does not stay in memory.
+_episodes_file: ContextVar[dict[Path, Any] | None] = ContextVar("nexarm_episodes_file", default=None)
+
+
+def _read_episodes_files_once(dataset_tools: Any) -> None:
+    if not _have_parameters(
+        dataset_tools,
+        {
+            "_copy_and_reindex_episodes_metadata": [
+                "src_dataset",
+                "dst_meta",
+                "episode_mapping",
+                "data_metadata",
+                "video_metadata",
+            ],
+            "_load_episode_with_stats": ["src_dataset", "episode_idx"],
+        },
+    ):
+        return
+    import pandas as pd
+
+    from lerobot.datasets.utils import DEFAULT_EPISODES_PATH
+
+    copy_metadata: Callable[..., None] = dataset_tools._copy_and_reindex_episodes_metadata
+    load_episode: Callable[..., dict] = dataset_tools._load_episode_with_stats
+
+    def load_episode_with_stats(src_dataset: Any, episode_idx: int) -> dict:
+        cached = _episodes_file.get()
+        if cached is None:
+            return load_episode(src_dataset, episode_idx)
+        episode = src_dataset.meta.episodes[episode_idx]
+        path = src_dataset.root / DEFAULT_EPISODES_PATH.format(
+            chunk_index=episode["meta/episodes/chunk_index"], file_index=episode["meta/episodes/file_index"]
+        )
+        if path not in cached:
+            cached.clear()
+            cached[path] = pd.read_parquet(path)
+        episodes = cached[path]
+        return episodes[episodes["episode_index"] == episode_idx].iloc[0].to_dict()
+
+    def copy_and_reindex_episodes_metadata(
+        src_dataset: Any,
+        dst_meta: Any,
+        episode_mapping: dict[int, int],
+        data_metadata: dict[int, dict],
+        video_metadata: dict[int, dict] | None = None,
+    ) -> None:
+        token = _episodes_file.set({})
+        try:
+            copy_metadata(src_dataset, dst_meta, episode_mapping, data_metadata, video_metadata)
+        finally:
+            _episodes_file.reset(token)
+
+    dataset_tools._copy_and_reindex_episodes_metadata = copy_and_reindex_episodes_metadata
+    dataset_tools._load_episode_with_stats = load_episode_with_stats

@@ -10,6 +10,7 @@ import shutil
 import time
 
 import numpy as np
+import pandas as pd
 import pytest
 
 pytest.importorskip("fastapi", reason="install lerobot[service]")
@@ -199,6 +200,19 @@ def test_deleting_from_a_dataset_trimmed_between_keyframes_keeps_every_frame(env
         for new, old in enumerate(rows):
             for key in ("action", "timestamp", "observation.images.front"):  # a re-encoded image would differ
                 assert np.array_equal(edited[new][key], source[old][key]), (name, new, key)
+
+
+def test_an_edit_reads_the_episodes_file_once_not_per_episode(env, monkeypatch):
+    app, client, hw, root = env
+    reads = []
+    read_parquet = pd.read_parquet
+    monkeypatch.setattr(
+        pd, "read_parquet", lambda f, *a, **k: reads.append(str(f)) or read_parquet(f, *a, **k)
+    )
+    for output in ("me/a", "me/b"):  # read again by the next edit: the file may have changed
+        reads.clear()
+        app.state.dataset_ops.delete_episodes(REPO, [0], output)
+        assert len([f for f in reads if f"{REPO}/meta/episodes" in f]) == 1
 
 
 def test_split_by_fraction_merge_and_rename(env):
