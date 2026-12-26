@@ -14,6 +14,8 @@ uv run lerobot-nexarm-service --home D:/nexarm-state   # profiles, jobs and cura
 
 State lives under `~/.cache/lerobot/nexarm_service` by default (override with `--home` or `LEROBOT_NEXARM_HOME`). Datasets are read from and written to `$HF_LEROBOT_HOME`, like `lerobot-record`.
 
+`/health` and the dataset pages answer within about a second of the launch. PyTorch, LeRobot and the policy plugins load in the background after that; a session, dataset edit or camera search requested in those first seconds waits for them. If they cannot be imported, the engine keeps running, logs the error and returns it to those requests.
+
 ## The contract
 
 | File                                      | What it is                                                                            |
