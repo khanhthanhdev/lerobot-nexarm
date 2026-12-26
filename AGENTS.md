@@ -53,6 +53,12 @@ uv run ruff check . --no-fix && uv run ruff format . --check   # Python lint and
 
 Run the full pre-commit suite before submitting. `pyproject.toml` owns the Ruff, Bandit, Typos and Mypy settings; `.pre-commit-config.yaml` wires them into local hooks and CI.
 
+## Waiting for long jobs
+
+Training, Slurm jobs, sim dataset generation, eval grids and Hub uploads often run for more than five minutes. Start such a job detached, writing to a log whose last line is `exit <code>`. Read the log once after about a minute to catch a startup failure, then schedule one check for the estimated finish time instead of polling: every poll is a model turn that rereads the whole conversation. If you cannot schedule, tell the user when to ask again.
+
+For a shorter wait, run one command that returns when the job does, such as `until grep -q '^exit' run.log; do sleep 5; done`, instead of a fixed `sleep` followed by a check.
+
 ## LeRobot (upstream, pinned)
 
 LeRobot's code lives in `.venv` (`uv run python -c "import lerobot; print(lerobot.__file__)"`); read it there or in the upstream repo at the pinned commit. The parts NexArm code builds on:
