@@ -342,6 +342,66 @@ def test_checkpoint_guard_refuses_other_robot_types_and_unknown_provenance(datas
         models.check_robot_type(str(other), allow_unverified=True)
 
 
+def cache_hub_dataset(cache: Path, repo_id: str, robot_type: str) -> None:
+    """The files that an earlier ``hf_hub_download`` of the dataset's info.json left in the Hub cache."""
+    repo = cache / f"datasets--{repo_id.replace('/', '--')}"
+    info = repo / "snapshots" / ("a" * 40) / "meta" / "info.json"
+    info.parent.mkdir(parents=True)
+    info.write_text(json.dumps({"robot_type": robot_type}))
+    (repo / "refs").mkdir()
+    (repo / "refs" / "main").write_text("a" * 40)
+
+
+@pytest.mark.parametrize(
+    ("cached", "hub", "verdict", "asks_hub"),
+    [
+        ("nexarm_follower", "nexarm_follower", "nexarm_follower", False),
+        ("nexarm_follower", None, "nexarm_follower", False),
+        ("so100_follower", None, "so100_follower", True),  # offline, a known foreign type still refuses
+        ("so100_follower", "nexarm_follower", "nexarm_follower", True),  # corrected on the Hub
+        (None, "nexarm_follower", "nexarm_follower", True),
+        (None, "so100_follower", "so100_follower", True),
+        (None, None, None, True),
+    ],
+)
+def test_checkpoint_guard_verdicts_for_hub_datasets(
+    datasets_root, tmp_path, monkeypatch, cached, hub, verdict, asks_hub
+):
+    import huggingface_hub
+
+    monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_CACHE", str(tmp_path / "hub"))
+    if cached:
+        cache_hub_dataset(tmp_path / "hub", "them/remote", cached)
+    requests = []
+
+    def head(url, **kwargs):
+        requests.append(url)
+        if hub is None:
+            raise TimeoutError("the network hangs")
+
+    def download(repo_id, filename, repo_type):
+        path = tmp_path / "downloaded.json"
+        path.write_text(json.dumps({"robot_type": hub}))
+        return str(path)
+
+    monkeypatch.setattr(huggingface_hub, "get_hf_file_metadata", head)
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
+    models = create_app(tmp_path / "home", datasets_root=datasets_root).state.models
+    checkpoint = str(write_checkpoint(tmp_path / "a", "000100", "them/remote"))
+
+    if verdict == "nexarm_follower":
+        assert models.check_robot_type(checkpoint) == verdict
+    elif verdict is None:
+        with pytest.raises(ValueError, match="cannot verify"):
+            models.check_robot_type(checkpoint)
+        assert models.check_robot_type(checkpoint, allow_unverified=True) == "unverified"
+    else:
+        for allow_unverified in (False, True):
+            with pytest.raises(ValueError, match=verdict):
+                models.check_robot_type(checkpoint, allow_unverified)
+    assert bool(requests) == asks_hub
+
+
 # -- rollout and eval sessions --------------------------------------------------------------
 class FakeStrategy:
     def __init__(self, api):
