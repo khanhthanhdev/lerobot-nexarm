@@ -39,13 +39,19 @@ def _logged_file_size(path, n_scalars: int) -> int:
 
 def test_save_path_keeps_data_while_streaming_to_a_viewer(tmp_path):
     """The .rrd must receive the logged data, not only a header, when a viewer connection is also open."""
+    # Stands in for the viewer. With nothing listening, each disconnect waits for a connection timeout.
+    port = _free_port()
+    viewer = rr.RecordingStream("rerun_save_test_viewer")
+    viewer.serve_grpc(grpc_port=port)
+
     header_only = tmp_path / "header.rrd"
-    init_rerun("rerun_save_test", ip="127.0.0.1", port=_free_port(), save_path=header_only)
+    init_rerun("rerun_save_test", ip="127.0.0.1", port=port, save_path=header_only)
     header_size = _logged_file_size(header_only, 0)
 
     recording = tmp_path / "nested" / "session.rrd"
-    init_rerun("rerun_save_test", ip="127.0.0.1", port=_free_port(), save_path=recording)
+    init_rerun("rerun_save_test", ip="127.0.0.1", port=port, save_path=recording)
     recorded_size = _logged_file_size(recording, 200)
+    viewer.disconnect()
 
     assert recorded_size > header_size + 2000
 
