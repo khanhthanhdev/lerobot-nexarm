@@ -30,7 +30,7 @@ NexArm code is LeRobot plugins in `packages/` (uv workspace members, installed b
 - `firmware/`, `hardware/`: vendor firmware and protocol docs; mechanical, 3D-printing, reliability
 - Other: `media/readme/` (README images), `docker/Dockerfile.user` (CPU image), `Makefile` (E2E)
 
-CI (`.github/workflows/`): `quality.yml` (pre-commit), `security.yml` (TruffleHog). Tests run locally only: run `uv run pytest tests` before pushing to `main`.
+CI (`.github/workflows/`): `quality.yml` (pre-commit), `security.yml` (TruffleHog). Tests run locally only: run `uv run pytest tests -n 8 --dist worksteal` before pushing to `main`.
 
 ## Commands
 
@@ -40,7 +40,8 @@ uv sync --locked --extra test --extra dev   # Test + dev tools
 uv sync --locked --extra all                # Everything (lerobot[all])
 git lfs install && git lfs pull             # Sim meshes (STL) and firmware binaries
 
-uv run pytest tests -svv --maxfail=10                # All tests
+uv run pytest tests -n 8 --dist worksteal            # All tests, 8 workers (lower -n when short of RAM)
+uv run pytest tests -svv --maxfail=10                # All tests in one process, with live output
 uv run pytest tests/robots/test_nexarm_follower.py::test_config_defaults -svv  # Single test
 uv run pytest tests -k nexarm -svv                   # All NexArm-related tests (hardware is mocked)
 make test-nexarm-ete                                 # NexArm sim gym integration test
