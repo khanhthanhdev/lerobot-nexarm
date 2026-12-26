@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -287,11 +288,13 @@ class NexArmMujocoBackend:
         )
         self._servo_actuators = np.array([self._actuator_ids[name] for name in JOINT_NAMES])
         self._servo_max_velocity = speeds * control_per_tick
-        self._servo_accel_capped = np.array([accel is not None for accel in self.max_accel_ticks_s2])
-        self._servo_max_accel = (
-            np.array([0.0 if accel is None else accel for accel in self.max_accel_ticks_s2])
-            * control_per_tick
-        )
+        # Speed cap and acceleration cap (None: uncapped) per joint, in control units.
+        self._servo_caps = [
+            (float(velocity), None if accel is None else float(accel * per_tick))
+            for velocity, accel, per_tick in zip(
+                self._servo_max_velocity, self.max_accel_ticks_s2, control_per_tick, strict=True
+            )
+        ]
         self._servo_target = np.zeros(len(JOINT_NAMES))
         self._servo_setpoint = np.zeros(len(JOINT_NAMES))
         self._servo_velocity = np.zeros(len(JOINT_NAMES))
@@ -653,26 +656,31 @@ class NexArmMujocoBackend:
         return self.control_to_raw(feature_name, float(self._servo_target[JOINT_NAMES.index(feature_name)]))
 
     def _advance_servo_setpoint(self, dt: float) -> None:
-        error = self._servo_target - self._servo_setpoint
-        # Uncapped joints: a speed clip.
-        step = np.clip(error, -self._servo_max_velocity * dt, self._servo_max_velocity * dt)
-        capped = self._servo_accel_capped
-        if capped.any():
-            # Accel-capped joints: a trapezoidal profile, the fastest speed that can still stop at the target,
-            # ramped by the cap.
-            distance = np.abs(error[capped])
-            accel = self._servo_max_accel[capped]
-            desired = np.sign(error[capped]) * np.minimum(
-                np.minimum(self._servo_max_velocity[capped], distance / dt), np.sqrt(2.0 * accel * distance)
-            )
-            velocity = self._servo_velocity[capped]
-            velocity = np.clip(desired, velocity - accel * dt, velocity + accel * dt)
-            capped_step = velocity * dt
-            overshoot = np.abs(capped_step) > distance
-            capped_step[overshoot] = error[capped][overshoot]
-            step[capped] = capped_step
-        self._servo_velocity[:] = step / dt
-        self._servo_setpoint += step
+        # Runs every physics substep. Plain floats: NumPy calls on six elements cost more than mj_step itself.
+        targets, setpoints, velocities = (
+            self._servo_target.tolist(),
+            self._servo_setpoint.tolist(),
+            self._servo_velocity.tolist(),
+        )
+        for i, (max_velocity, max_accel) in enumerate(self._servo_caps):
+            error = targets[i] - setpoints[i]
+            if max_accel is None:
+                step = min(max(error, -max_velocity * dt), max_velocity * dt)
+            else:
+                # A trapezoidal profile: the fastest speed that can still stop at the target, ramped by the cap.
+                distance = abs(error)
+                # min() keeps a NaN only in first place, and an invalid target must not become a speed command.
+                desired = min(distance / dt, max_velocity, math.sqrt(2.0 * max_accel * distance))
+                if error < 0:
+                    desired = -desired
+                velocity = velocities[i]
+                step = min(max(desired, velocity - max_accel * dt), velocity + max_accel * dt) * dt
+                if abs(step) > distance:
+                    step = error
+            velocities[i] = step / dt
+            setpoints[i] += step
+        self._servo_velocity[:] = velocities
+        self._servo_setpoint[:] = setpoints
         self.data.ctrl[self._servo_actuators] = self._servo_setpoint + self._servo_offset
 
     def step(self, action: Mapping[str, float] | None = None) -> dict[str, float] | None:
