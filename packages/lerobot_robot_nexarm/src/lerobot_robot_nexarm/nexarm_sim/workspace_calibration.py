@@ -509,7 +509,7 @@ def fit_joint_workspace_and_saep(
     def _fk_ee_and_mount(q_arm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         data.qpos[:] = 0.0
         data.qpos[qpos_adr] = q_arm
-        mujoco.mj_fwdPosition(model, data)
+        mujoco.mj_kinematics(model, data)  # only poses are read; the full position stage runs collisions
         t_ee = np.eye(4, dtype=np.float64)
         t_ee[:3, :3] = data.site_xmat[ee_site_id].reshape(3, 3)
         t_ee[:3, 3] = data.site_xpos[ee_site_id]
