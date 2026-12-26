@@ -315,7 +315,8 @@ class JobManager:
                 self._on_exit(job.id, f"could not start: {exc}")
 
     def _on_line(self, job_id: str, text: str, parse: bool = True) -> None:
-        with open(self._job_dir(job_id) / "train.log", "a", encoding="utf-8") as f:
+        # The remote runner reports from two threads; appends are not atomic on Windows.
+        with self._lock, open(self._job_dir(job_id) / "train.log", "a", encoding="utf-8") as f:
             f.write(text + "\n")
         values = parse_metric_line(text) if parse else None
         if values is not None:
