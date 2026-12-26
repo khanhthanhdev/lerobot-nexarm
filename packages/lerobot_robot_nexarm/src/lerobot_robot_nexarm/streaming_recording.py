@@ -6,12 +6,14 @@
 
 LeRobot's streaming encoder drops a frame when its queue stays full for 0.1 s. It only logs that, and
 ``save_episode()`` then stores a video whose later frames belong to earlier rows. LeRobot has no public way
-to ask whether frames were dropped, so this module reads two private names of the pinned version:
-``DatasetWriter._streaming_encoder`` and ``StreamingVideoEncoder._dropped_frames``. The second only ends a
-bad take early; what decides whether a take is saved is the number of frames in the finished video files.
+to ask whether frames were dropped, so this module reads private names of the pinned version:
+``DatasetWriter._streaming_encoder``, and ``_dropped_frames``, ``_frame_queues`` and ``_threads`` of
+``StreamingVideoEncoder``. ``_dropped_frames`` only ends a bad take early; what decides whether a take is
+saved is the number of frames in the finished video files.
 """
 
 import shutil
+import time
 from typing import Any
 
 import av
@@ -20,6 +22,7 @@ import numpy as np
 ENCODER_THREADS = 2  # per camera; the codec's own choice takes three times the memory for no gain here
 # Raw frames waiting for all encoders together. The queues stay almost empty unless the encoder stalls.
 MAX_QUEUED_BYTES = 1_500_000_000
+ENCODER_STALL_S = 120.0  # as long as LeRobot waits for an encoder to finish
 
 
 class IncompleteTakeError(RuntimeError):
@@ -58,6 +61,7 @@ def save_complete_episode(dataset: Any, frames: int) -> None:
     if encoder is None:
         dataset.save_episode()
         return
+    _wait_for_queue_room(encoder)
     videos = encoder.finish_episode()
     try:
         if any(_video_frames(path) != frames for path, _ in videos.values()):
@@ -75,6 +79,25 @@ def save_complete_episode(dataset: Any, frames: int) -> None:
     finally:
         for path, _ in videos.values():  # already gone if the episode was saved
             shutil.rmtree(path.parent, ignore_errors=True)
+
+
+def _wait_for_queue_room(encoder: Any) -> None:
+    """``finish_episode()`` adds an end marker to every queue, and blocks forever if one stays full.
+
+    A full queue alone does not mean a bad take: a slow encoder may still have every frame.
+    """
+    deadline = time.monotonic() + ENCODER_STALL_S
+    for camera, frames in encoder._frame_queues.items():
+        while True:
+            alive = encoder._threads[camera].is_alive()  # read first: a dead encoder's queue cannot change
+            if not frames.full():
+                break
+            if not alive:
+                frames.get_nowait()  # the take is lost; finish_episode() now raises what the encoder died of
+            elif time.monotonic() > deadline:
+                raise IncompleteTakeError
+            else:
+                time.sleep(0.01)
 
 
 def _video_frames(path: Any) -> int:

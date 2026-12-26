@@ -412,6 +412,26 @@ def test_recording_stop_mid_episode_keeps_saved_episodes_only(env):
     assert hw.follower_bus.positions == REST
 
 
+def test_stop_releases_the_arm_before_waiting_for_the_video_encoders(env, monkeypatch):
+    app, client, hw, root = env
+    sid = start_recording(client, num_episodes=1, episode_time_s=30).json()["id"]
+    worker = app.state.sessions.current_worker()
+    assert wait_for(lambda: worker.status()["frames"] >= 2)
+    dataset = worker._dataset
+    set_torque = hw.follower_bus.set_torque
+    take_still_open = []
+
+    def record_order(enable):
+        take_still_open.append((enable, dataset.has_pending_frames()))
+        set_torque(enable)
+
+    monkeypatch.setattr(hw.follower_bus, "set_torque", record_order)
+    assert client.delete(f"{API_PREFIX}/sessions/{sid}").json()["state"] == "stopped"
+    assert (False, True) in take_still_open
+    assert not dataset.has_pending_frames()
+    assert dataset.num_episodes == 0
+
+
 def test_a_take_that_loses_camera_frames_is_discarded_and_reported(env, monkeypatch):
     app, client, hw, root = env
     monkeypatch.setattr(record, "max_queued_frames", lambda bytes_per_tick: 2)

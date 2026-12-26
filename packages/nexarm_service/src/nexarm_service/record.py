@@ -205,12 +205,12 @@ class RecordingWorker(ArmWorker):
         while self._episodes_recorded < self._cfg.num_episodes and not self._stop.is_set():
             self._phase = "recording"
             outcome = self._episode(record=True, duration=self._cfg.episode_time_s)
-            if self._stop.is_set() or outcome == "rerecord":
+            if self._stop.is_set():
+                return  # clearing can wait seconds for the encoders; _finalize() does it once the arm is released
+            if outcome == "rerecord":
                 dataset.clear_episode_buffer()
-                if outcome == "rerecord":
-                    self._flags["rerecord"] = False
-                    continue
-                return
+                self._flags["rerecord"] = False
+                continue
             if self._frames < 2:
                 # Ended right away (Finish or Exit early): save_episode() refuses an empty episode, and with a
                 # single frame the encoder returns no image statistics, which makes the dataset unwritable.
