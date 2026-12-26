@@ -16,7 +16,9 @@ FPS = 10
 HEIGHT, WIDTH = 48, 64
 
 
-def make_dataset(root: Path, repo_id: str, episodes: int = 3, frames: int = 12) -> Path:
+def make_dataset(root: Path, repo_id: str, episodes: int = 3, frames: int = 12, noisy: bool = False) -> Path:
+    """``noisy`` images change when they are encoded again; the default plain ones can survive it."""
+    rng = np.random.default_rng(0)
     features = {
         "action": {"dtype": "float32", "shape": (6,), "names": JOINT_FEATURE_NAMES},
         "observation.state": {"dtype": "float32", "shape": (6,), "names": JOINT_FEATURE_NAMES},
@@ -34,6 +36,8 @@ def make_dataset(root: Path, repo_id: str, episodes: int = 3, frames: int = 12) 
         for i in range(frames):
             pos = np.full(6, 2048.0 + 10 * ep + i, dtype=np.float32)
             image = np.full((HEIGHT, WIDTH, 3), (ep * 60 + i * 5) % 255, dtype=np.uint8)
+            if noisy:
+                image = rng.integers(0, 255, image.shape, dtype=np.uint8)
             dataset.add_frame(
                 {
                     "action": pos,
