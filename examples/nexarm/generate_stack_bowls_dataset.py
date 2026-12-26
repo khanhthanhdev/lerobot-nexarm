@@ -240,6 +240,17 @@ def solve_ik_jaw(
     target_pos = np.asarray(target_pos, dtype=np.float64)
     u_rad = np.asarray(u_rad, dtype=np.float64) / np.linalg.norm(u_rad)
 
+    # An unreachable target runs every pitch and restart to the iteration limit, so the loop below reuses its
+    # arrays and does the 3-vector and scalar arithmetic without NumPy calls.
+    working = mujoco.MjData(model)
+    jac_p = np.zeros((3, model.nv), dtype=np.float64)
+    jac_r = np.zeros((3, model.nv), dtype=np.float64)
+    jac = np.empty((6, len(arm4)), dtype=np.float64, order="F")
+    err = np.empty(6, dtype=np.float64)
+    damping = 1e-3 * np.eye(6)
+    site_body = int(model.site_bodyid[site_id])
+    limits = [tuple(model.jnt_range[joint_ids[k]].tolist()) for k in arm4]
+
     # Steeper is a squarer grip on the rim; far targets fall back to shallower pitches, down to 60 degrees.
     candidate_pitches = [pitch_deg - step for step in np.arange(0.0, max(pitch_deg - 60.0, 15.0) + 1e-6, 5.0)]
     for p in candidate_pitches:
@@ -248,7 +259,6 @@ def solve_ik_jaw(
         rng = np.random.default_rng(seed)
 
         for restart in range(restarts + 1):
-            working = mujoco.MjData(model)
             working.qpos[:] = data.qpos if init_qpos is None else init_qpos
             working.qpos[roll_qpos] = roll_val_rad
             if restart:
@@ -257,13 +267,17 @@ def solve_ik_jaw(
                     working.qpos[model.jnt_qposadr[joint_ids[k]]] = rng.uniform(low * 0.8, high * 0.8)
 
             for _ in range(max_iterations):
-                mujoco.mj_forward(model, working)
+                # Poses and Jacobians only: collisions and dynamics would dominate the iteration.
+                mujoco.mj_kinematics(model, working)
+                mujoco.mj_comPos(model, working)
                 site_pos = working.site_xpos[site_id]
                 site_mat = working.site_xmat[site_id].reshape(3, 3)
                 current_jaw = site_pos + site_mat @ point_offset
                 approach_dir = -site_mat[:, 1]
                 pos_err = target_pos - current_jaw
-                dir_err = np.cross(approach_dir, target_dir)
+                ax, ay, az = approach_dir.tolist()
+                tx, ty, tz = target_dir.tolist()
+                dir_err = np.array([ay * tz - az * ty, az * tx - ax * tz, ax * ty - ay * tx])
 
                 if (
                     np.linalg.norm(pos_err) < tolerance_pos
@@ -276,18 +290,16 @@ def solve_ik_jaw(
                     sol["wrist_roll"] = backend.control_to_raw("wrist_roll", roll_val_rad)
                     return sol
 
-                jac_p = np.zeros((3, model.nv), dtype=np.float64)
-                jac_r = np.zeros((3, model.nv), dtype=np.float64)
                 # Differentiate the jaw target, which is offset from the frame site.
-                mujoco.mj_jac(model, working, jac_p, jac_r, current_jaw, int(model.site_bodyid[site_id]))
-                jac = np.vstack([jac_p[:, dof_addrs], 0.2 * jac_r[:, dof_addrs]])
-                damping = 1e-3
-                err = np.concatenate([pos_err, 0.2 * dir_err])
-                delta = jac.T @ np.linalg.solve(jac @ jac.T + damping * np.eye(6), err)
-                delta = np.clip(delta, -0.15, 0.15)
-                for i, qaddr in enumerate(qpos_addrs):
-                    low, high = model.jnt_range[joint_ids[arm4[i]]]
-                    working.qpos[qaddr] = np.clip(working.qpos[qaddr] + delta[i], low, high)
+                mujoco.mj_jac(model, working, jac_p, jac_r, current_jaw, site_body)
+                jac[:3] = jac_p[:, dof_addrs]
+                jac[3:] = 0.2 * jac_r[:, dof_addrs]
+                err[:3] = pos_err
+                err[3:] = 0.2 * dir_err
+                delta = (jac.T @ np.linalg.solve(jac @ jac.T + damping, err)).tolist()
+                for qaddr, step, (low, high) in zip(qpos_addrs, delta, limits, strict=True):
+                    moved = float(working.qpos[qaddr]) + min(max(step, -0.15), 0.15)
+                    working.qpos[qaddr] = min(max(moved, low), high)
 
     return None
 

@@ -741,7 +741,9 @@ class NexArmMujocoBackend:
                     working.qpos[qpos_address] = rng.uniform(low * 0.8, high * 0.8)
 
             for _ in range(max_iterations):
-                mujoco.mj_forward(self.model, working)
+                # Poses and Jacobians only: collisions and dynamics would dominate the iteration.
+                mujoco.mj_kinematics(self.model, working)
+                mujoco.mj_comPos(self.model, working)
                 error = target - working.site_xpos[site_id]
                 if np.linalg.norm(error) <= tolerance_m:
                     return {
