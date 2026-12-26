@@ -6,11 +6,15 @@
 
 Flow: open an SSH tunnel to the server's loopback engine, start that engine if it is not running, upload
 the dataset through the engine's archive endpoint, submit the same training request to the remote jobs
-API, mirror its log and metrics into the local job, then download the checkpoints.
+API, mirror its log and metrics into the local job, and download each checkpoint once it is complete.
 """
 
+import contextlib
+import json
 import logging
 import re
+import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -32,6 +36,9 @@ logger = logging.getLogger(__name__)
 
 TERMINAL = ("done", "failed", "cancelled")
 MAX_POLL_FAILURES = 5
+# How long a cancelled job stays open to bring back checkpoints that are not here yet: enough for the newest
+# one (about 200 MB for ACT) at 100 Mbit/s. The next queued job waits for it.
+CANCEL_FETCH_S = 30.0
 _CHECKPOINT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
@@ -43,10 +50,29 @@ class RemoteClient:
     """The slice of the engine API a remote runner needs, over the tunnel."""
 
     def __init__(self, base_url: str) -> None:
-        self._http = httpx.Client(base_url=f"{base_url}/api/v1", timeout=httpx.Timeout(30.0, read=900.0))
+        self._http = httpx.Client(
+            base_url=f"{base_url}/api/v1",
+            timeout=httpx.Timeout(30.0, read=900.0),
+            event_hooks={"request": [lambda request: request.extensions.update(trace=self._trace)]},
+        )
+        self._socket: socket.socket | None = None
+        self._aborted = False
 
     def close(self) -> None:
         self._http.close()
+
+    def _trace(self, event: str, info: dict[str, Any]) -> None:
+        if event == "connection.connect_tcp.complete":
+            self._socket = info["return_value"].get_extra_info("socket")
+            if self._aborted:
+                self.abort()
+
+    def abort(self) -> None:
+        """Make the request running on another thread fail now, even while it waits for the server."""
+        self._aborted = True
+        if self._socket is not None:
+            with contextlib.suppress(OSError):  # already closed
+                self._socket.shutdown(socket.SHUT_RDWR)
 
     def _ok(self, response: httpx.Response) -> Any:
         if response.status_code >= 400:
@@ -141,6 +167,133 @@ def open_remote(server: RemoteServer) -> Any:
         yield url
 
 
+class CheckpointFetcher:
+    """Downloads a remote job's checkpoints on its own thread and connection, while it trains and after."""
+
+    def __init__(
+        self, base_url: str, remote_id: str, output_dir: Path, scratch: Path, sink: JobSink, poll_s: float
+    ) -> None:
+        self._client = RemoteClient(base_url)  # not shared: stopping a download cuts its connection
+        self._remote_id = remote_id
+        self._root = (output_dir / "checkpoints").resolve()
+        self._scratch = scratch
+        self._sink = sink
+        self._poll_s = poll_s
+        self._fetched: set[str] = set()
+        self._succeeded = False
+        self._error: Exception | None = None
+        self._ended = threading.Event()  # the remote job reached a final state
+        self._stopped = threading.Event()
+        self._thread = threading.Thread(target=self._run, name=f"nexarm-fetch-{remote_id}", daemon=True)
+        self._thread.start()
+
+    def finish(self, error: str | None, cancel: threading.Event) -> str | None:
+        """Fetch what is missing now that the job ended with ``error``; returns the job's final error.
+
+        A cancelled job gets ``CANCEL_FETCH_S`` for this. A cancel that arrives during it stops it at once.
+        """
+        self._succeeded = error is None
+        self._ended.set()
+        already_cancelled = cancel.is_set()
+        deadline = time.monotonic() + CANCEL_FETCH_S
+        while self._thread.is_alive():
+            if cancel.is_set() and (not already_cancelled or time.monotonic() > deadline):
+                self.close()
+                break
+            self._thread.join(0.1)
+        if error is not None:
+            return error
+        if self._stopped.is_set():
+            return "cancelled"
+        if self._error is not None:
+            raise self._error
+        return None
+
+    def stop(self) -> None:
+        """End the running download; its partial files are removed by the fetching thread."""
+        self._stopped.set()
+        self._ended.set()
+        self._client.abort()
+
+    def close(self) -> None:
+        self.stop()
+        self._thread.join(timeout=10)
+
+    def _run(self) -> None:
+        tried: set[str] = set()  # a download that fails during training is tried again at the end
+        try:
+            while not self._ended.wait(self._poll_s):
+                try:
+                    # lerobot-train writes one checkpoint after another, so all but the newest are complete.
+                    for checkpoint in reversed(self._client.checkpoints(self._remote_id)[:-1]):
+                        if self._ended.is_set():
+                            break
+                        if checkpoint["path"] not in tried:
+                            tried.add(checkpoint["path"])
+                            self._fetch(checkpoint)
+                except Exception as exc:
+                    logger.warning("remote job %s: checkpoint not fetched yet: %s", self._remote_id, exc)
+            if not self._stopped.is_set():
+                self._fetch_missing()
+        except Exception as exc:
+            logger.warning("remote job %s: could not list its checkpoints: %s", self._remote_id, exc)
+            self._error = exc
+        finally:
+            self._client.close()
+
+    def _fetch_missing(self) -> None:
+        checkpoints = self._client.checkpoints(self._remote_id)
+        for checkpoint in reversed(checkpoints):
+            if checkpoint["path"] in self._fetched:
+                continue
+            try:
+                # The newest checkpoint of a job that was killed may be half written.
+                self._fetch(checkpoint, verify=not self._succeeded and checkpoint is checkpoints[-1])
+            except Exception as exc:  # one bad checkpoint must not cost the user the others
+                self._error = self._error or exc
+                reason = "stopped" if self._stopped.is_set() else exc
+                self._sink.line(
+                    f"[remote] checkpoint {checkpoint['path']} was not downloaded: {reason}", parse=False
+                )
+                if self._stopped.is_set() or isinstance(exc, httpx.TimeoutException):
+                    return
+
+    def _fetch(self, checkpoint: dict[str, Any], verify: bool = False) -> None:
+        name = PurePath(checkpoint["path"].replace("\\", "/")).parent.name
+        if not _CHECKPOINT_NAME_RE.match(name) or name in (".", ".."):
+            raise RemoteError(f"invalid remote checkpoint name {name!r}")
+        destination = (self._root / name / "pretrained_model").resolve()
+        if self._root not in destination.parents:
+            raise RemoteError(f"invalid remote checkpoint path {checkpoint['path']!r}")
+        self._scratch.mkdir(parents=True, exist_ok=True)
+        archive = self._scratch / f"checkpoint-{self._remote_id}-{name}.tar.gz"
+        incoming = destination.with_name("incoming")  # not listed as a checkpoint until it is renamed
+        try:
+            self._client.download_checkpoint(self._remote_id, name, archive)
+            if self._stopped.is_set():
+                raise RemoteError("stopped")
+            extract(archive, incoming)
+            if verify and not _is_complete(incoming):
+                raise RemoteError("the job ended while it was being written")
+            incoming.rename(destination)
+        finally:
+            archive.unlink(missing_ok=True)
+            shutil.rmtree(incoming, ignore_errors=True)
+            with contextlib.suppress(OSError):  # not empty: the checkpoint is in place
+                destination.parent.rmdir()
+        self._fetched.add(checkpoint["path"])
+        self._sink.line(f"[remote] downloaded checkpoint {name}", parse=False)
+
+
+def _is_complete(pretrained_model: Path) -> bool:
+    """Whether lerobot-train finished writing this directory: the postprocessor config is its last file."""
+    try:
+        json.loads((pretrained_model / "policy_postprocessor.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 Connect = Callable[[RemoteServer], AbstractContextManager[str]]
 
 
@@ -156,6 +309,8 @@ class RemoteRunner(JobRunner):
         self._poll_s = poll_s
         self._cancel: dict[str, threading.Event] = {}
         self._threads: dict[str, threading.Thread] = {}
+        self._fetchers: dict[str, CheckpointFetcher] = {}
+        self._closing = False
         self._lock = threading.Lock()
 
     def start(self, job: Job, sink: JobSink, output_dir: Path) -> None:
@@ -178,9 +333,13 @@ class RemoteRunner(JobRunner):
 
     def shutdown(self) -> None:
         with self._lock:
+            self._closing = True
             events, threads = list(self._cancel.values()), list(self._threads.values())
+            fetchers = list(self._fetchers.values())
         for event in events:
             event.set()
+        for fetcher in fetchers:
+            fetcher.stop()
         for thread in threads:
             thread.join(timeout=20)
 
@@ -222,7 +381,19 @@ class RemoteRunner(JobRunner):
                 )
                 remote = client.submit(remote_request.model_dump(mode="json"))
                 sink.line(f"[remote] job {remote['id']} queued on {server.name}", parse=False)
-                return self._follow(client, remote["id"], sink, output_dir, cancel)
+                fetcher = CheckpointFetcher(
+                    base_url, remote["id"], output_dir, self._scratch, sink, self._poll_s
+                )
+                with self._lock:
+                    self._fetchers[job.id] = fetcher
+                    if self._closing:
+                        fetcher.stop()
+                try:
+                    return fetcher.finish(self._follow(client, remote["id"], sink, cancel), cancel)
+                finally:
+                    fetcher.close()
+                    with self._lock:
+                        self._fetchers.pop(job.id, None)
             finally:
                 client.close()
 
@@ -252,7 +423,7 @@ class RemoteRunner(JobRunner):
         sink.line(f"[remote] uploaded {repo_id}", parse=False)
 
     def _follow(
-        self, client: RemoteClient, remote_id: str, sink: JobSink, output_dir: Path, cancel: threading.Event
+        self, client: RemoteClient, remote_id: str, sink: JobSink, cancel: threading.Event
     ) -> str | None:
         seen_lines = seen_points = failures = 0
         cancel_sent = False
@@ -285,25 +456,4 @@ class RemoteRunner(JobRunner):
             return "cancelled"
         if job["state"] == "failed":
             return f"the remote job failed: {job.get('error') or 'see the log'}"
-        self._fetch_checkpoints(client, remote_id, output_dir, sink)
         return None
-
-    def _fetch_checkpoints(
-        self, client: RemoteClient, remote_id: str, output_dir: Path, sink: JobSink
-    ) -> None:
-        self._scratch.mkdir(parents=True, exist_ok=True)
-        checkpoints_root = (output_dir / "checkpoints").resolve()
-        for checkpoint in client.checkpoints(remote_id):
-            name = PurePath(checkpoint["path"].replace("\\", "/")).parent.name
-            if not _CHECKPOINT_NAME_RE.match(name) or name in (".", ".."):
-                raise RemoteError(f"invalid remote checkpoint name {name!r}")
-            destination = (checkpoints_root / name / "pretrained_model").resolve()
-            if checkpoints_root not in destination.parents:
-                raise RemoteError(f"invalid remote checkpoint path {checkpoint['path']!r}")
-            archive = self._scratch / f"checkpoint-{remote_id}-{name}.tar.gz"
-            try:
-                client.download_checkpoint(remote_id, name, archive)
-                extract(archive, destination)
-            finally:
-                archive.unlink(missing_ok=True)
-            sink.line(f"[remote] downloaded checkpoint {name}", parse=False)

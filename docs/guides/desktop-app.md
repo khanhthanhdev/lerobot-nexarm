@@ -45,7 +45,7 @@ uv run lerobot-nexarm-service --dump-events > docs/service/events.json
 
 ## Remote training
 
-A GPU server you own or rent runs its own engine. The app opens an SSH tunnel to it, so the server's engine stays on `127.0.0.1`; it uploads the dataset, runs the job there and downloads the checkpoints. Prepare a fresh Linux server once:
+A GPU server you own or rent runs its own engine. The app opens an SSH tunnel to it, so the server's engine stays on `127.0.0.1`; it uploads the dataset, runs the job there and downloads each checkpoint once the next one is saved; the newest one follows when the job ends. A failed or cancelled job keeps its complete checkpoints. After you cancel, the app takes up to 30 s to fetch what is missing before the next queued job starts. Prepare a fresh Linux server once:
 
 ```bash
 scripts/nexarm-gpu-bootstrap.sh            # from a lerobot-nexarm checkout on the server

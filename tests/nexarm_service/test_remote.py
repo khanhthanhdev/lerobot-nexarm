@@ -9,7 +9,9 @@ import io
 import json
 import shutil
 import socket
+import sys
 import tarfile
+import threading
 import time
 from pathlib import Path
 
@@ -22,7 +24,7 @@ pytest.importorskip("serial", reason="pyserial is required (install lerobot[hard
 from fastapi.testclient import TestClient  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
-from nexarm_service import archive, servers  # noqa: E402
+from nexarm_service import archive, local_runner, servers  # noqa: E402
 from nexarm_service.app import API_PREFIX, create_app  # noqa: E402
 from nexarm_service.jobs import JobState, TrainRequest  # noqa: E402
 from nexarm_service.models import describe_checkpoint  # noqa: E402
@@ -465,17 +467,150 @@ def test_remote_client_surfaces_engine_errors(remote_engine):
     client.close()
 
 
-def test_fetch_checkpoints_rejects_unsafe_parent_names(tmp_path, template_root):
-    app = create_app(tmp_path / "home", datasets_root=template_root)
-    runner = RemoteRunner(app.state.dataset_store, app.state.scratch)
+def test_an_unsafe_checkpoint_name_from_the_server_is_refused(
+    tmp_path, template_root, remote_engine, monkeypatch
+):
+    app, runner = make_local(tmp_path, template_root, remote_engine.url)
+    jobs = app.state.jobs
+    evil = [{"step": 1, "path": "/tmp/evil/../pretrained_model"}]
+    monkeypatch.setattr(RemoteClient, "checkpoints", lambda self, job_id: evil)
+    job = jobs.submit(remote_request())
+    assert wait_for(lambda: jobs.get(job.id).state == "failed", 30)
+    assert "invalid remote checkpoint" in jobs.get(job.id).error
 
-    class FakeCkptClient:
-        def checkpoints(self, _remote_id):
-            return [{"step": 1, "path": "/tmp/evil/../pretrained_model"}]
 
-    class FakeSink:
-        def line(self, *a, **k):
-            pass
+# -- checkpoints while the job trains and after it ends ---------------------------------------
+STEPWISE_TRAINER = """
+import json, pathlib, sys, time
+out, control = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+print("step:1 loss:0.9", flush=True)
+for name in sys.argv[3:]:
+    ckpt = out / "checkpoints" / name.removesuffix("-partial") / "pretrained_model"
+    ckpt.mkdir(parents=True)
+    (ckpt / "model.safetensors").write_bytes(name.encode())
+    if not name.endswith("-partial"):
+        (ckpt / "policy_postprocessor.json").write_text("{}")
+while not control.exists():
+    time.sleep(0.02)
+sys.exit(int(control.read_text()))
+"""
 
-    with pytest.raises(RemoteError, match="invalid remote checkpoint"):
-        runner._fetch_checkpoints(FakeCkptClient(), "job1", tmp_path / "out", FakeSink())
+
+@pytest.fixture
+def stepwise(tmp_path, template_root, remote_engine, monkeypatch):
+    """Start a remote job that saves the named checkpoints at once and then trains until ``end(code)``."""
+    control = tmp_path / "control"
+
+    def end(code):
+        control.with_suffix(".tmp").write_text(str(code))
+        control.with_suffix(".tmp").rename(control)
+
+    def start(*names):
+        monkeypatch.setattr(
+            local_runner,
+            "build_train_command",
+            lambda job, store, out: [sys.executable, "-c", STEPWISE_TRAINER, str(out), str(control), *names],
+        )
+        app, runner = make_local(tmp_path, template_root, remote_engine.url)
+        return app.state.jobs, runner, app.state.jobs.submit(remote_request()).id
+
+    yield start, end
+    end(0)
+    remote_engine.app.state.jobs.shutdown()
+
+
+def steps(jobs, job_id):
+    return [c["step"] for c in jobs.checkpoints(job_id)]
+
+
+def leftovers(tmp_path):
+    """Files of the local engine that belong to an unfinished checkpoint download."""
+    home = tmp_path / "local-home"
+    saved = [p for p in home.glob("jobs/*/output/checkpoints/*") if not (p / "pretrained_model").is_dir()]
+    return [*(home / "transfer").glob("*"), *saved, *home.glob("jobs/*/output/checkpoints/*/[!p]*")]
+
+
+def test_finished_checkpoints_arrive_while_the_job_trains_and_only_once(stepwise, tmp_path, monkeypatch):
+    start, end = stepwise
+    download, downloaded = RemoteClient.download_checkpoint, []
+
+    def record(self, job_id, step, destination):
+        downloaded.append(step)
+        download(self, job_id, step, destination)
+
+    monkeypatch.setattr(RemoteClient, "download_checkpoint", record)
+    jobs, _, job_id = start("001000", "002000", "003000")
+    assert wait_for(lambda: steps(jobs, job_id) == [1000, 2000], 30)
+    assert jobs.get(job_id).state == "running"
+    end(0)
+    assert wait_for(lambda: jobs.get(job_id).state == "done", 30), jobs.get(job_id)
+    assert steps(jobs, job_id) == [1000, 2000, 3000]
+    # the newest one may still be written during training, so it came last
+    assert sorted(downloaded) == ["001000", "002000", "003000"] and downloaded[-1] == "003000"
+    assert leftovers(tmp_path) == []
+
+
+@pytest.mark.parametrize("how", ["failed", "cancelled"])
+@pytest.mark.parametrize("newest, expected", [("002000", [1000, 2000]), ("002000-partial", [1000])])
+def test_a_job_that_did_not_finish_keeps_its_complete_checkpoints(stepwise, tmp_path, how, newest, expected):
+    start, end = stepwise
+    jobs, _, job_id = start("001000", newest)
+    assert wait_for(lambda: steps(jobs, job_id) == [1000], 30)
+    if how == "failed":
+        end(1)
+    else:
+        jobs.cancel(job_id)
+    assert wait_for(lambda: jobs.get(job_id).state not in ("queued", "running"), 40)
+    final = jobs.get(job_id)
+    assert final.state == how
+    assert final.error == (
+        "the remote job failed: lerobot-train exited with code 1" if how == "failed" else None
+    )
+    assert steps(jobs, job_id) == expected
+    assert leftovers(tmp_path) == []
+
+
+def test_a_download_cut_during_training_is_repeated_at_the_end(stepwise, tmp_path, monkeypatch):
+    start, end = stepwise
+    download, cut = RemoteClient.download_checkpoint, []
+
+    def cut_once(self, job_id, step, destination):
+        if not cut:
+            destination.write_bytes(b"half")
+            cut.append(step)
+            raise httpx.ReadError("connection reset")
+        download(self, job_id, step, destination)
+
+    monkeypatch.setattr(RemoteClient, "download_checkpoint", cut_once)
+    jobs, _, job_id = start("001000", "002000")
+    assert wait_for(lambda: cut == ["001000"], 30)
+    assert wait_for(lambda: leftovers(tmp_path) == [], 10)
+    assert steps(jobs, job_id) == []
+    end(0)
+    assert wait_for(lambda: jobs.get(job_id).state == "done", 30), jobs.get(job_id)
+    assert steps(jobs, job_id) == [1000, 2000]
+
+
+@pytest.mark.parametrize("training", [True, False])
+def test_shutdown_ends_a_download_that_waits_for_the_server(stepwise, tmp_path, monkeypatch, training):
+    start, end = stepwise
+    requested, release = threading.Event(), threading.Event()
+
+    def stuck_pack(directory, scratch):
+        requested.set()
+        release.wait(60)
+        raise OSError("released")
+
+    monkeypatch.setattr(archive, "pack", stuck_pack)  # the server's; the upload uses remote.pack
+    try:
+        jobs, runner, job_id = start(*(("001000", "002000") if training else ("001000",)))
+        if not training:
+            end(0)
+        assert requested.wait(30)
+        jobs.shutdown()
+        assert not runner._threads[job_id].is_alive()
+        assert not any(t.name.startswith("nexarm-fetch-") for t in threading.enumerate())
+        assert jobs.get(job_id).state == "cancelled"
+        assert steps(jobs, job_id) == [] and leftovers(tmp_path) == []
+    finally:
+        release.set()
