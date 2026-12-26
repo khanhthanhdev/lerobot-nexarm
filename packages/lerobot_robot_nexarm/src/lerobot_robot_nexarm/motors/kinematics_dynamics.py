@@ -269,7 +269,9 @@ class NexArmKinematicsDynamics:
         jacr = np.zeros((3, self.model.nv), dtype=np.float64)
 
         for _ in range(max_iterations):
-            mujoco.mj_forward(self.model, working)
+            # Poses and Jacobians only: collisions and dynamics would dominate the iteration.
+            mujoco.mj_kinematics(self.model, working)
+            mujoco.mj_comPos(self.model, working)
             cur_pos = working.site_xpos[self.site_id]
             pos_err = target_pos - cur_pos
 
