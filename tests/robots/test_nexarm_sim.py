@@ -130,30 +130,31 @@ def test_camera_color_transform_applies_to_its_camera_only() -> None:
     color_path = MODEL_PATH.parents[2] / "calibration" / "camera_color.json"
     entry = json.loads(color_path.read_text(encoding="utf-8"))["cameras"]["top"]
     matrix, offset = np.asarray(entry["matrix"]), np.asarray(entry["offset"])
-    frames = {}
-    for label, path in (("raw", None), ("colored", color_path)):
-        sim = NexArmMujocoBackend(
-            model_path=MODEL_PATH,
-            fps=20,
-            camera_width=64,
-            camera_height=48,
-            camera_names=("front", "top"),
-            camera_color_path=path,
-        )
-        try:
-            sim.reset()
-            frames[label] = {name: sim.render(name) for name in ("front", "top")}
-        finally:
-            sim.close()
-
-    # GPU contexts may round a few pixels one level apart, more often while other tests render.
-    np.testing.assert_allclose(
-        frames["colored"]["front"].astype(int), frames["raw"]["front"].astype(int), atol=1
+    sim = NexArmMujocoBackend(
+        model_path=MODEL_PATH,
+        fps=20,
+        camera_width=64,
+        camera_height=48,
+        camera_names=("front", "top"),
+        camera_color_path=color_path,
     )
-    expected = np.clip(frames["raw"]["top"] / 255.0 @ matrix.T + offset, 0.0, 1.0) * 255.0
-    assert frames["colored"]["top"].dtype == np.uint8
-    np.testing.assert_allclose(frames["colored"]["top"], expected, atol=2.0)
-    assert np.abs(frames["colored"]["top"].astype(float) - frames["raw"]["top"]).mean() > 5.0
+    try:
+        sim.reset()
+        sim.render("front")  # creates the renderer
+        # Keep the raw frame behind each output: a second render can round a few pixels differently.
+        raw_frames = []
+        render = sim._renderer.render
+        sim._renderer.render = lambda: raw_frames.append(render().copy()) or raw_frames[-1]
+        front, top = sim.render("front"), sim.render("top")
+    finally:
+        sim.close()
+
+    raw_front, raw_top = raw_frames
+    np.testing.assert_array_equal(front, raw_front)
+    expected = np.clip(raw_top / 255.0 @ matrix.T + offset, 0.0, 1.0) * 255.0
+    assert top.dtype == np.uint8
+    np.testing.assert_allclose(top, expected, atol=1.0)
+    assert np.abs(top.astype(float) - raw_top).mean() > 5.0
 
 
 def test_gripper_collision_geometry_contacts_cube(backend: NexArmMujocoBackend) -> None:
