@@ -7,7 +7,9 @@
 import json
 import os
 import shutil
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -252,21 +254,44 @@ def test_the_episode_table_is_read_once_and_again_only_after_it_changes(env, mon
     app, client, hw, root = env
     store = app.state.dataset_store
     reads = []
-    read_table = dataset_store.pq.read_table
-    monkeypatch.setattr(
-        dataset_store.pq, "read_table", lambda f, *a, **k: reads.append(f) or read_table(f, *a, **k)
-    )
+    open_file = dataset_store.pa.OSFile
+    monkeypatch.setattr(dataset_store.pa, "OSFile", lambda f: reads.append(f) or open_file(f))
     first = store.episodes(REPO)
     store.joints(REPO, 0)
     store.frame_jpeg(REPO, 0, "observation.images.front", 0)
-    assert len(reads) == len({str(f) for f in reads}) > 0  # each episodes file read once for all three calls
+    assert len(reads) == len(set(reads)) > 0  # each episodes file read once for all three calls
     episodes_file = reads[0]
-    dataset_store.pq.write_table(read_table(episodes_file), episodes_file)  # rewritten: the cache is stale
+    table = dataset_store.pq.read_table(episodes_file)
+    dataset_store.pq.write_table(table, episodes_file)  # rewritten: the cache is stale
     later = time.time_ns() + 10**9
     os.utime(episodes_file, ns=(later, later))  # a new mtime even on a filesystem with coarse timestamps
     reads.clear()
     assert store.episodes(REPO) == first
     assert reads
+
+
+def test_cameras_opening_a_dataset_together_load_the_episode_table_once(env, monkeypatch):
+    app, client, hw, root = env
+    store = app.state.dataset_store
+    all_missed = threading.Barrier(3)
+    waited = threading.local()
+
+    class Tables(dict):
+        def get(self, key, default=None):
+            value = super().get(key, default)
+            if not hasattr(waited, "done"):  # each request's first lookup: go on once all three have missed
+                waited.done = True
+                all_missed.wait(timeout=30)
+            return value
+
+    store._episode_tables = Tables()
+    reads = []
+    open_file = dataset_store.pa.OSFile
+    monkeypatch.setattr(dataset_store.pa, "OSFile", lambda f: reads.append(f) or open_file(f))
+    with ThreadPoolExecutor(3) as pool:
+        tables = [f.result() for f in [pool.submit(store.episodes, REPO) for _ in range(3)]]
+    assert tables[0] == tables[1] == tables[2] and len(tables[0]) == 3
+    assert len(reads) == len(set(reads)) > 0
 
 
 def test_an_interrupted_hub_import_leaves_nothing_behind_so_it_can_be_retried(env, monkeypatch):
