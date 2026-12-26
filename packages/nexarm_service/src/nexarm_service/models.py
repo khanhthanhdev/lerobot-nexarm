@@ -121,11 +121,27 @@ class ModelStore:
             return self._datasets.info(repo_id).get("robot_type")
         except DatasetNotFoundError:
             pass
-        try:
-            from huggingface_hub import hf_hub_download
+        return self._hub_robot_type(repo_id)
 
-            return _read_json(Path(hf_hub_download(repo_id, "meta/info.json", repo_type="dataset"))).get(
-                "robot_type"
-            )
+    @staticmethod
+    def _hub_robot_type(repo_id: str) -> str | None:
+        """The robot type in a Hub dataset's ``meta/info.json``, from the local cache when that accepts.
+
+        A cached ``REQUIRED_ROBOT_TYPE`` is trusted without asking the Hub, as it always was offline, so a type
+        edited on the Hub afterwards is not seen. Any other cached type refuses the checkpoint; the Hub is
+        asked first, in case it was corrected there, and the cached type stands when the Hub does not answer.
+        """
+        from huggingface_hub import get_hf_file_metadata, hf_hub_download, hf_hub_url, try_to_load_from_cache
+
+        info, cached = "meta/info.json", None
+        try:
+            path = try_to_load_from_cache(repo_id, info, repo_type="dataset")
+            if isinstance(path, str):
+                cached = _read_json(Path(path)).get("robot_type")
+            if cached == REQUIRED_ROBOT_TYPE:
+                return cached
+            # A single request with a 10 s timeout: without it, hf_hub_download retries a dead network for minutes.
+            get_hf_file_metadata(hf_hub_url(repo_id, info, repo_type="dataset"))
+            return _read_json(Path(hf_hub_download(repo_id, info, repo_type="dataset"))).get("robot_type")
         except Exception:
-            return None
+            return cached

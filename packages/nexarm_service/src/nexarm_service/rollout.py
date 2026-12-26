@@ -57,10 +57,13 @@ class RolloutApi:
         from lerobot.configs.policies import PreTrainedConfig
         from lerobot.rollout import RolloutConfig
         from lerobot.rollout.configs import BaseStrategyConfig, EpisodicStrategyConfig
+        from lerobot_robot_nexarm.policy_checkpoint import backbone_download_is_redundant
 
         policy = PreTrainedConfig.from_pretrained(checkpoint)
         # A Hub id must stay a str: Path() would turn "user/model" into "user\model" on Windows.
         policy.pretrained_path = checkpoint
+        if backbone_download_is_redundant(policy, checkpoint):
+            policy.pretrained_backbone_weights = None  # start without internet
         task = str(params.get("task", ""))
         dataset = None
         strategy: Any = BaseStrategyConfig()
