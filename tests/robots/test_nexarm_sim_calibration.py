@@ -17,7 +17,7 @@ from lerobot_robot_nexarm.nexarm_sim import (
     SimCalibration,
 )
 from lerobot_robot_nexarm.nexarm_sim.mujoco_backend import SIM_DYNAMICS_MODEL
-from tools.nexarm.calibrate_sim import Episode, Simulator, fit_calibration, rmse
+from tools.nexarm.calibrate_sim import Episode, Simulator, fit_calibration, rmse, squared_errors
 
 MODEL_PATH = Path(__file__).resolve().parents[2] / "sim" / "description" / "mjcf" / "scene.xml"
 
@@ -133,6 +133,24 @@ def test_fit_recovers_the_time_constant_and_keeps_the_other_priors_by_default() 
     assert (joint.kp_scale, joint.damping_scale, joint.frictionloss_scale) == (1.0, 1.0, 1.0)
     column = JOINT_NAMES.index("shoulder_lift")
     assert rmse(sim, episodes, fitted)[column] < rmse(sim, episodes, SimCalibration())[column]
+
+
+def test_parallel_replays_score_every_calibration_like_one_process() -> None:
+    sim = Simulator(MODEL_PATH, fps=30)
+    calibrations = [
+        SimCalibration(action_delay_steps=2),
+        SimCalibration(),
+        SimCalibration(joints={"shoulder_lift": JointCalibration(time_constant_scale=2.0)}),
+    ]
+    episodes = [_synthetic_episode(sim, calibrations[0], seed, frames=40 + 10 * seed) for seed in range(2)]
+    expected = squared_errors(sim, episodes, calibrations)
+
+    pooled = Simulator(MODEL_PATH, fps=30, workers=2)
+    try:
+        np.testing.assert_array_equal(squared_errors(pooled, episodes, calibrations), expected)
+    finally:
+        pooled.pool.shutdown()
+    assert expected[0].max() < 1e-6 < expected[1, 0].max()
 
 
 def _sim(path: Path | None = None, **overrides) -> NexArmSim:

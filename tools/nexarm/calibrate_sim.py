@@ -25,8 +25,13 @@ Example:
 from __future__ import annotations
 
 import argparse
+import copy
+import itertools
+import os
 from collections.abc import Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
@@ -56,11 +61,26 @@ class Episode:
 
 
 class Simulator:
-    """MuJoCo backend that can be re-parameterized and replayed cheaply."""
+    """MuJoCo backend that can be re-parameterized and replayed cheaply.
+
+    With ``workers`` > 1, ``squared_errors`` replays in that many processes, each with its own backend. Every
+    replay starts from a reset state, so the errors do not depend on ``workers``.
+    """
 
     def __init__(
-        self, model_path: Path, fps: int, joint_mapping_path: Path | None = DEFAULT_JOINT_MAPPING_PATH
+        self,
+        model_path: Path,
+        fps: int,
+        joint_mapping_path: Path | None = DEFAULT_JOINT_MAPPING_PATH,
+        workers: int = 1,
     ) -> None:
+        self.pool = (
+            ProcessPoolExecutor(
+                workers, get_context("spawn"), _init_worker, (model_path, fps, joint_mapping_path)
+            )
+            if workers > 1
+            else None
+        )
         # Same default as the sim and the dataset generators; None is the identity mapping.
         self.backend = NexArmMujocoBackend(
             model_path=model_path,
@@ -95,20 +115,58 @@ class Simulator:
         return predicted
 
 
-def squared_errors(sim: Simulator, episodes: Sequence[Episode], calibration: SimCalibration) -> np.ndarray:
-    """Mean squared error per episode and joint, shape (n_episodes, 6)."""
+_worker_sim: Simulator | None = None
+
+
+def _init_worker(model_path: Path, fps: int, joint_mapping_path: Path | None) -> None:
+    global _worker_sim
+    _worker_sim = Simulator(model_path, fps, joint_mapping_path)
+
+
+def _replay_errors(sim: Simulator, calibration: SimCalibration, episode: Episode) -> np.ndarray:
     sim.configure(calibration)
-    errors = np.empty((len(episodes), len(JOINT_NAMES)))
-    for i, episode in enumerate(episodes):
-        errors[i] = ((sim.rollout(episode) - episode.states[1:]) ** 2).mean(axis=0)
-    return errors
+    return ((sim.rollout(episode) - episode.states[1:]) ** 2).mean(axis=0)
+
+
+def _worker_replay_errors(job: tuple[SimCalibration, Episode]) -> np.ndarray:
+    assert _worker_sim is not None
+    return _replay_errors(_worker_sim, *job)
+
+
+def squared_errors(
+    sim: Simulator, episodes: Sequence[Episode], calibrations: Sequence[SimCalibration]
+) -> np.ndarray:
+    """Mean squared error per calibration, episode and joint, shape (n_calibrations, n_episodes, 6)."""
+    jobs = itertools.product(calibrations, episodes)
+    if sim.pool is None:
+        errors = [_replay_errors(sim, *job) for job in jobs]
+    else:
+        errors = list(sim.pool.map(_worker_replay_errors, jobs))
+    return np.reshape(errors, (len(calibrations), len(episodes), len(JOINT_NAMES)))
+
+
+def rmse_scan(
+    sim: Simulator, episodes: Sequence[Episode], calibrations: Sequence[SimCalibration]
+) -> np.ndarray:
+    """Per-joint RMSE over all episodes (raw servo units) for each calibration, shape (n_calibrations, 6)."""
+    weights = np.array([len(e.actions) - 1 for e in episodes], dtype=np.float64)
+    mse = squared_errors(sim, episodes, calibrations)
+    return np.sqrt((mse * weights[:, None]).sum(axis=1) / weights.sum())
 
 
 def rmse(sim: Simulator, episodes: Sequence[Episode], calibration: SimCalibration) -> np.ndarray:
     """Per-joint RMSE over all episodes (raw servo units)."""
-    weights = np.array([len(e.actions) - 1 for e in episodes], dtype=np.float64)
-    mse = squared_errors(sim, episodes, calibration)
-    return np.sqrt((mse * weights[:, None]).sum(axis=0) / weights.sum())
+    return rmse_scan(sim, episodes, [calibration])[0]
+
+
+def _candidates(
+    calibration: SimCalibration, joint: str, param: str, values: Sequence[float]
+) -> list[SimCalibration]:
+    """Copies of ``calibration`` with one joint's ``param`` set to each of ``values``."""
+    candidates = [copy.deepcopy(calibration) for _ in values]
+    for candidate, value in zip(candidates, values, strict=True):
+        setattr(candidate.joints[joint], param, value)
+    return candidates
 
 
 def fit_delay(
@@ -120,9 +178,11 @@ def fit_delay(
 ) -> int:
     columns = [JOINT_NAMES.index(j) for j in joints]
     best_delay, best_cost = calibration.action_delay_steps, float("inf")
-    for delay in delays:
-        calibration.action_delay_steps = delay
-        cost = float(rmse(sim, episodes, calibration)[columns].mean())
+    candidates = [copy.deepcopy(calibration) for _ in delays]
+    for candidate, delay in zip(candidates, delays, strict=True):
+        candidate.action_delay_steps = delay
+    for delay, errors in zip(delays, rmse_scan(sim, episodes, candidates), strict=True):
+        cost = float(errors[columns].mean())
         if cost < best_cost - 1e-9:
             best_delay, best_cost = delay, cost
     calibration.action_delay_steps = best_delay
@@ -145,11 +205,12 @@ def fit_dynamics(
             for param in params:
                 center = getattr(joint, param) if half_range < 2.0 else 1.0
                 best_value, best_cost = getattr(joint, param), float("inf")
-                for exponent in exponents:
-                    setattr(joint, param, float(np.clip(center * 2.0**exponent, *SCALE_RANGE)))
-                    cost = float(rmse(sim, episodes, calibration)[column])
+                values = [float(np.clip(center * 2.0**exponent, *SCALE_RANGE)) for exponent in exponents]
+                scan = rmse_scan(sim, episodes, _candidates(calibration, name, param, values))
+                for value, errors in zip(values, scan, strict=True):
+                    cost = float(errors[column])
                     if cost < best_cost - 1e-9:
-                        best_value, best_cost = getattr(joint, param), cost
+                        best_value, best_cost = value, cost
                 setattr(joint, param, best_value)
 
 
@@ -172,12 +233,9 @@ def fit_spread(
                 continue  # kp is not domain-randomized
             spread_name = param.replace("_scale", "_spread")
             final = getattr(joint, param)
-            costs = []
-            for exponent in exponents:
-                setattr(joint, param, float(final * 2.0**exponent))
-                costs.append(squared_errors(sim, episodes, calibration)[:, column])
-            setattr(joint, param, final)
-            best = exponents[np.argmin(np.stack(costs), axis=0)]
+            values = [float(final * 2.0**exponent) for exponent in exponents]
+            costs = squared_errors(sim, episodes, _candidates(calibration, name, param, values))
+            best = exponents[np.argmin(costs[:, :, column], axis=0)]
             spread = float(np.std(2.0**best - 1.0))
             setattr(joint, spread_name, float(np.clip(spread, MIN_SPREAD, MAX_SPREAD)))
 
@@ -288,6 +346,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--delay-range", type=int, nargs=2, default=(0, 6), metavar=("MIN", "MAX"))
     parser.add_argument("--holdout-frac", type=float, default=0.2)
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        help="Processes that replay episodes in parallel (default: the CPU count, at most 8; each needs about 400 MB)",
+    )
     parser.add_argument("--out", type=Path, default=Path("outputs/calibration/nexarm_sim_calibration.json"))
     args = parser.parse_args(argv)
     args.joints = [j.strip() for j in args.joints.split(",") if j.strip()]
@@ -302,6 +366,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         parser.error("--delay-range must satisfy 0 <= MIN <= MAX")
     if not 0 <= args.holdout_frac < 1 or args.episodes <= 0 or args.max_frames < 20:
         parser.error("invalid --holdout-frac, --episodes or --max-frames")
+    if args.workers is not None and args.workers <= 0:
+        parser.error("--workers must be positive")
     return args
 
 
@@ -319,8 +385,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         from lerobot.datasets import LeRobotDatasetMetadata
 
         fps = int(LeRobotDatasetMetadata(args.repo_id, root=args.root).fps)
-    sim = Simulator(resolve_model_path(args.model), fps, args.joint_mapping)
-    print(f"Fitting on {len(fit_episodes)} episode(s), holdout {len(holdout)}, fps {fps}")
+    workers = args.workers or min(8, os.cpu_count() or 1)
+    sim = Simulator(resolve_model_path(args.model), fps, args.joint_mapping, workers)
+    print(
+        f"Fitting on {len(fit_episodes)} episode(s), holdout {len(holdout)}, fps {fps}, {workers} worker(s)"
+    )
 
     before = SimCalibration()
     columns = {"fit_before": rmse(sim, fit_episodes, before)}
