@@ -669,7 +669,8 @@ class NexArmMujocoBackend:
             else:
                 # A trapezoidal profile: the fastest speed that can still stop at the target, ramped by the cap.
                 distance = abs(error)
-                desired = min(max_velocity, distance / dt, math.sqrt(2.0 * max_accel * distance))
+                # min() keeps a NaN only in first place, and an invalid target must not become a speed command.
+                desired = min(distance / dt, max_velocity, math.sqrt(2.0 * max_accel * distance))
                 if error < 0:
                     desired = -desired
                 velocity = velocities[i]

@@ -81,6 +81,12 @@ def test_full_gripper_stroke_takes_the_real_duration(
     assert 0.35 <= frames / backend.fps <= 0.5
 
 
+def test_nan_target_never_becomes_a_valid_servo_command(backend: NexArmMujocoBackend) -> None:
+    backend._servo_target[:] = np.nan
+    backend._advance_servo_setpoint(backend.model.opt.timestep)
+    assert np.isnan(backend.data.ctrl[backend._servo_actuators]).all()
+
+
 def test_setpoint_acceleration_respects_the_cap(backend: NexArmMujocoBackend) -> None:
     pose = dict(backend.joint_positions())
     pose["shoulder_pan.pos"] += 1200.0
