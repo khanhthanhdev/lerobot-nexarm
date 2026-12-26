@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import select
 import sys
 import time
@@ -37,6 +38,12 @@ from lerobot_robot_nexarm.motors.nexarm import (
     GRIPPER_OPEN_POS,
 )
 from lerobot_robot_nexarm.nexarm_sim import NexArmSim, NexArmSimConfig
+
+OPPOSITE_KEYS = dict(zip("wsadrfikjluo", "swdafrkiljou", strict=True))
+
+# Arrow and function keys send several bytes; their letters and digits are not key presses.
+ESCAPE_SEQUENCE = re.compile(rb"\x1b(?:\[\[?+[0-?]*[ -/]*[@-~]|O[ -~])")
+PARTIAL_ESCAPE = re.compile(rb"\x1b(?:O|\[\[?[0-?]*[ -/]*)?\Z")
 
 
 def parse_args() -> argparse.Namespace:
@@ -69,6 +76,8 @@ class RawTerminal:
     def __init__(self) -> None:
         self.fd = sys.stdin.fileno() if os.name == "posix" and sys.stdin.isatty() else None
         self.old_settings: list | None = None
+        self.pending: list[str] = []
+        self.partial_escape = b""
 
     def __enter__(self) -> RawTerminal:
         if self.fd is not None:
@@ -92,10 +101,28 @@ class RawTerminal:
             raise RuntimeError("Interactive keyboard teleoperation requires POSIX termios; pass --dry-run.")
         if self.fd is None:
             return None
-        rlist, _, _ = select.select([self.fd], [], [], timeout_s)
+        rlist, _, _ = select.select([self.fd], [], [], 0 if self.pending else timeout_s)
         if rlist:
-            return sys.stdin.read(1)
-        return None
+            # Not sys.stdin.read: it buffers keys where select cannot see them.
+            data = ESCAPE_SEQUENCE.sub(b"", self.partial_escape + os.read(self.fd, 4096))
+            tail = PARTIAL_ESCAPE.search(data)
+            self.partial_escape = tail.group() if tail else b""
+            self._queue_keys(data.removesuffix(self.partial_escape).decode("ascii", errors="ignore").lower())
+        else:
+            self.partial_escape = b""  # A lone Esc press, not the start of an arrow key.
+        return self.pending.pop(0) if self.pending else None
+
+    def _queue_keys(self, keys: str) -> None:
+        """Queue distinct keys in order, without the repeats that autorepeat sends faster than the loop acts."""
+        for key in keys:
+            if key == "q":
+                self.pending = ["q"]
+                return
+            # The newest direction wins, so a reversal does not first take another step the old way.
+            opposite = OPPOSITE_KEYS.get(key)
+            self.pending = [k for k in self.pending if k != opposite]
+            if self.pending[-1:] != [key]:
+                self.pending.append(key)
 
 
 def gripper_is_closed(gripper_raw: float) -> bool:
