@@ -6,6 +6,8 @@ show the same scene and state while the action holds still. Every one of those f
 "stay at the rest pose", and the same observation a moment later teaches "move", so a policy can hesitate
 at the start of a rollout. This tool cuts each episode up to ``--margin`` frames before the leader first
 moves more than ``--threshold`` ticks in any joint (gripper included); the end of each episode is kept.
+The cut is moved back by up to 5 frames when that makes the episode start on a keyframe of every camera, so
+that deleting episodes from the copy, or splitting it, can copy the video instead of re-encoding it.
 
 Nothing is re-encoded: the videos are hard-linked from the source (copied when the two roots are on
 different filesystems), and each episode's video start time moves by the frames cut, so every kept frame
@@ -36,8 +38,11 @@ import pyarrow.parquet as pq
 from lerobot.datasets.compute_stats import compute_episode_stats
 from lerobot.datasets.dataset_tools import recompute_stats
 from lerobot_robot_nexarm.local_dataset import load_local_dataset
+from lerobot_robot_nexarm.video_cuts import clean_cuts
 
 TIMESTAMP_TOLERANCE_S = 1e-4
+# Idle frames worth keeping to start on a keyframe. Recordings have one every 2 frames, so they need 1.
+MAX_EXTRA_FRAMES = 5
 
 
 def idle_start_frames(actions: np.ndarray, threshold: float, margin: int) -> int:
@@ -46,6 +51,39 @@ def idle_start_frames(actions: np.ndarray, threshold: float, margin: int) -> int
     if not moved.any():
         return 0
     return max(0, int(np.argmax(moved)) - margin)
+
+
+def cut_on_keyframe(idle: int, cameras: list[tuple[frozenset[int], int]]) -> int:
+    """The last cut of at most `idle` frames that starts every camera on a keyframe.
+
+    `cameras` has each camera's clean cuts and the episode's first frame in that video. Returns `idle` itself
+    when the cameras share no keyframe within `MAX_EXTRA_FRAMES` (a long or a different keyframe spacing).
+    """
+    for n in range(idle, max(0, idle - MAX_EXTRA_FRAMES) - 1, -1):
+        if all(start + n in cuts for cuts, start in cameras):
+            return n
+    return idle
+
+
+def _episode_cameras(
+    root: Path, info: dict, video_keys: list[str]
+) -> dict[int, list[tuple[frozenset[int], int]]]:
+    """For each episode, every camera's clean cuts and the episode's first frame in that camera's video."""
+    cuts: dict[Path, frozenset[int]] = {}
+    cameras: dict[int, list[tuple[frozenset[int], int]]] = {}
+    for path in sorted((root / "meta" / "episodes").glob("*/*.parquet")):
+        for row in _read(path)[0].to_dict("records"):
+            episode = cameras.setdefault(int(row["episode_index"]), [])
+            for key in video_keys:
+                video = root / info["video_path"].format(
+                    video_key=key,
+                    chunk_index=int(row[f"videos/{key}/chunk_index"]),
+                    file_index=int(row[f"videos/{key}/file_index"]),
+                )
+                if video not in cuts:
+                    cuts[video] = clean_cuts(video)
+                episode.append((cuts[video], round(row[f"videos/{key}/from_timestamp"] * info["fps"])))
+    return cameras
 
 
 def _read(path: Path) -> tuple[pd.DataFrame, pa.Schema]:
@@ -81,6 +119,8 @@ def trim_dataset(
     features = info["features"]
     video_keys = [key for key, ft in features.items() if ft["dtype"] == "video"]
 
+    cameras = _episode_cameras(root, info, video_keys)
+
     # Data and metadata are rewritten, so they are copied; only the videos may share the source's files.
     shutil.copytree(root, new_root, ignore=shutil.ignore_patterns("videos"))
     if (root / "videos").exists():
@@ -99,7 +139,8 @@ def trim_dataset(
                 raise ValueError(f"episode {episode}: frame_index is not 0..{len(ep) - 1}")
             if not np.allclose(ep["timestamp"].to_numpy(), frame / fps, atol=TIMESTAMP_TOLERANCE_S):
                 raise ValueError(f"episode {episode}: timestamps are not frame_index / fps")
-            n = idle_start_frames(_column_array(ep["action"]), threshold, margin)
+            idle = idle_start_frames(_column_array(ep["action"]), threshold, margin)
+            n = cut_on_keyframe(idle, cameras[int(episode)])
             cut[int(episode)] = n
             ep = ep.iloc[n:].copy()
             ep["frame_index"] = np.arange(len(ep))
