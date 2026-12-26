@@ -7,6 +7,7 @@
 import json
 import os
 import shutil
+import threading
 import time
 
 import numpy as np
@@ -18,6 +19,7 @@ pytest.importorskip("serial", reason="pyserial is required (install lerobot[hard
 import cv2  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
+from lerobot.datasets import LeRobotDataset, video_utils  # noqa: E402
 from nexarm_service import dataset_store, record  # noqa: E402
 from nexarm_service.app import API_PREFIX, create_app  # noqa: E402
 from tests.nexarm_service.dataset_factory import make_dataset  # noqa: E402
@@ -353,6 +355,7 @@ def test_rerecord_discards_the_take(env):
     assert wait_for(lambda: status()["frames"] >= 3)
     client.post(f"{API_PREFIX}/sessions/{sid}/control", json={"action": "rerecord"})
     assert wait_for(lambda: status()["episodes_recorded"] == 0 and status()["frames"] < 3)
+    assert wait_for(lambda: status()["frames"] >= 2)  # the new take needs two frames to be saved
     client.post(f"{API_PREFIX}/sessions/{sid}/control", json={"action": "finish"})
     assert wait_for(lambda: not app.state.sessions._live.worker.alive())
     app.state.sessions.tick()
@@ -407,6 +410,50 @@ def test_recording_stop_mid_episode_keeps_saved_episodes_only(env):
     total = client.get(f"{API_PREFIX}/datasets/me/new").json()["summary"]["total_episodes"]
     assert 1 <= total < 3
     assert hw.follower_bus.positions == REST
+
+
+def test_a_take_that_loses_camera_frames_is_discarded_and_reported(env, monkeypatch):
+    app, client, hw, root = env
+    monkeypatch.setattr(record, "max_queued_frames", lambda bytes_per_tick: 2)
+    slow = threading.Event()
+    to_image = video_utils.Image.fromarray
+
+    def encode(frame):
+        if slow.is_set():
+            time.sleep(0.5)
+        return to_image(frame)
+
+    monkeypatch.setattr(video_utils.Image, "fromarray", encode)
+    start_recording(client, num_episodes=2, reset_time_s=1)
+    worker = app.state.sessions.current_worker()
+    assert wait_for(lambda: worker.status()["phase"] == "resetting")
+    slow.set()
+    assert wait_for(lambda: not worker.alive())
+    app.state.sessions.tick()
+    last = app.state.sessions.last()
+    assert last.state == "failed" and "discarded" in last.error
+    dataset = LeRobotDataset("me/new", root=root / "me" / "new")
+    assert dataset.num_episodes == 1
+    assert len(dataset.hf_dataset) == dataset.num_frames
+
+
+def test_a_take_of_one_frame_is_repeated_and_not_saved(env, monkeypatch):
+    app, client, hw, root = env
+    episode = record.RecordingWorker._episode
+    takes = []
+
+    def second_take_ends_at_once(self, record, duration):
+        if record:
+            takes.append(duration)
+        return episode(self, record, 1e-9 if record and len(takes) == 2 else duration)
+
+    monkeypatch.setattr(record.RecordingWorker, "_episode", second_take_ends_at_once)
+    start_recording(client, num_episodes=2, episode_time_s=0.5)
+    assert wait_for(lambda: not app.state.sessions.current_worker().alive())
+    app.state.sessions.tick()
+    assert app.state.sessions.last().state == "stopped", app.state.sessions.last().error
+    assert len(takes) == 3
+    assert LeRobotDataset("me/new", root=root / "me" / "new").num_episodes == 2
 
 
 def test_recording_parameter_errors(env):
