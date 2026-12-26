@@ -26,8 +26,14 @@ def pack(directory: Path, scratch: Path) -> Path:
     """Write ``directory`` to a temporary .tar.gz under ``scratch`` and return its path."""
     scratch.mkdir(parents=True, exist_ok=True)
     target = scratch / f"{uuid.uuid4().hex}.tar.gz"
-    with tarfile.open(target, "w:gz") as tar:
-        tar.add(directory, arcname=".")
+    # Level 0 stores: video and weights barely compress, and gzip costs more time than it saves on a LAN.
+    # The gzip container stays because extract() in every engine version reads "r:gz".
+    try:
+        with tarfile.open(target, "w:gz", compresslevel=0) as tar:
+            tar.add(directory, arcname=".")
+    except BaseException:  # a full disk must not stay full
+        target.unlink(missing_ok=True)
+        raise
     return target
 
 
