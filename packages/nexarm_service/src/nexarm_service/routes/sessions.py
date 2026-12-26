@@ -9,7 +9,8 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from nexarm_service.calibration import CalibrationReport, build_report
+from nexarm_service.calibration_report import CalibrationReport
+from nexarm_service.loader import load_stack
 from nexarm_service.session import (
     SessionBusyError,
     SessionInfo,
@@ -120,4 +121,4 @@ def calibration_check(body: CalibrationCheck, request: Request) -> CalibrationRe
                 follower.disconnect()
     except SessionBusyError as exc:
         raise HTTPException(409, "stop the running session before checking calibration") from exc
-    return build_report(leader_raw, follower_raw, reset)
+    return load_stack().build_report(leader_raw, follower_raw, reset)

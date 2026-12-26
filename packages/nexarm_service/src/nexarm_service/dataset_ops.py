@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from nexarm_service.dataset_store import DatasetNotFoundError, DatasetStore, valid_repo_id
+from nexarm_service.loader import load_stack
 
 
 class DatasetEditError(ValueError):
@@ -40,12 +41,14 @@ class DatasetOps:
         return target
 
     def _open(self, repo_id: str) -> Any:
+        load_stack()
         from lerobot.datasets import LeRobotDataset
 
         return LeRobotDataset(repo_id, root=self._store.path(repo_id))
 
     # -- edits ---------------------------------------------------------------------------------
     def delete_episodes(self, repo_id: str, episodes: list[int], output_repo_id: str) -> dict[str, Any]:
+        load_stack()
         from lerobot.datasets.dataset_tools import delete_episodes
 
         self._require_source(repo_id)
@@ -61,6 +64,7 @@ class DatasetOps:
 
     def split(self, repo_id: str, splits: dict[str, float | list[int]]) -> dict[str, Any]:
         """Each split becomes ``<repo_id>_<split name>``."""
+        load_stack()
         from lerobot.datasets.dataset_tools import split_dataset
 
         self._require_source(repo_id)
@@ -80,6 +84,7 @@ class DatasetOps:
         return {"splits": made}
 
     def merge(self, repo_ids: list[str], output_repo_id: str) -> dict[str, Any]:
+        load_stack()
         from lerobot.datasets.dataset_tools import merge_datasets
 
         if len(repo_ids) < 2:
@@ -101,6 +106,7 @@ class DatasetOps:
         add: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """``add`` maps a name to ``{"dtype", "shape", "names", "values"}``; values has one row per frame."""
+        load_stack()
         from lerobot.datasets.dataset_tools import modify_features
 
         self._require_source(repo_id)

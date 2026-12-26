@@ -20,6 +20,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from nexarm_service.loader import load_stack
+
 
 class PortInfo(BaseModel):
     device: str
@@ -42,6 +44,7 @@ def list_ports() -> list[PortInfo]:
 
 
 def list_cameras() -> list[dict[str, Any]]:
+    load_stack()
     from lerobot.cameras.opencv import OpenCVCamera
 
     return OpenCVCamera.find_cameras()
