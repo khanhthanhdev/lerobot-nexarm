@@ -56,6 +56,7 @@ from lerobot_robot_nexarm.motors.nexarm import (
     POSITION_MAX,
     POSITION_MIN,
 )
+from lerobot_robot_nexarm.policy_checkpoint import backbone_download_is_redundant
 
 IMAGE_PREFIX = "observation.images."
 # --start-pose is reached when every arm joint is this close to it (raw ticks). The gripper may stop short,
@@ -332,6 +333,11 @@ def rollout_command(args: argparse.Namespace) -> list[str]:
         *safety_flags(args),
     ]
 
+    # The is_dir() check keeps a Hub id from being looked up again just for this.
+    if Path(args.policy_path).is_dir() and backbone_download_is_redundant(
+        policy_config(args.policy_path), args.policy_path
+    ):
+        cmd.append("--policy.pretrained_backbone_weights=null")  # start without internet
     if args.strategy == "dagger":
         # DAgger hands control to the leader for corrections, so LeRobot needs the teleoperator.
         cmd += ["--teleop.type=nexarm_leader", f"--teleop.port={args.leader_port}"]
