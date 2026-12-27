@@ -112,6 +112,7 @@ DEFAULT_FPS = 20
 DEFAULT_BAUDRATE = 1_000_000
 DEFAULT_TIMEOUT = 0.05
 REPLY_TIMEOUT = 0.15
+WRITE_ATTEMPTS = 3
 
 
 def build_frame(device_id: int, cmd: int, args: bytes = b"") -> bytes:
@@ -224,8 +225,16 @@ class NexArmMotorsBus:
         with self._lock:
             if self._serial is None or not self._serial.is_open:
                 raise ConnectionError("Serial port not open")
-            self._serial.reset_input_buffer()
-            self._serial.write(frame)
+            for attempt in range(WRITE_ATTEMPTS):
+                self._serial.reset_input_buffer()
+                try:
+                    self._serial.write(frame)
+                    break
+                except serial.SerialTimeoutException:
+                    # pyserial also raises this when the bytes left in time but this thread got to run again late.
+                    # Every frame sets or reads a state, so the arm can safely receive it twice.
+                    if attempt == WRITE_ATTEMPTS - 1:
+                        raise
             if not expect_reply:
                 return None
             return self._read_reply(reply_timeout, expected_cmd=expected_cmd)
@@ -238,7 +247,9 @@ class NexArmMotorsBus:
         assert self._serial is not None
         buf = bytearray()
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        while True:
+            # Checked before the buffer: a thread that wakes up late still finds a reply that came in time.
+            expired = time.monotonic() >= deadline
             avail = self._serial.in_waiting
             if avail:
                 buf.extend(self._serial.read(avail))
@@ -249,9 +260,10 @@ class NexArmMotorsBus:
                     cmd, args = result
                     if expected_cmd is None or cmd == expected_cmd:
                         return (cmd, args)
-            else:
+            if expired:
+                return None
+            if not avail:
                 time.sleep(0.001)
-        return None
 
     def _try_parse(self, buf: bytearray) -> tuple[int, bytes] | None:
         while len(buf) >= 6:
