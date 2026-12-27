@@ -8,7 +8,8 @@ from lerobot_robot_nexarm import recording_session as session
 from lerobot_robot_nexarm.recording_session import run_manual_session
 
 
-def fake_dataset():
+def fake_dataset(monkeypatch):
+    monkeypatch.setattr(session, "save_complete_episode", lambda dataset, frames: dataset.save_episode())
     dataset = SimpleNamespace(num_episodes=0, root="test-dataset", episode_buffer={"size": 0})
 
     def save():
@@ -18,11 +19,13 @@ def fake_dataset():
     dataset.has_pending_frames = lambda: dataset.episode_buffer["size"] > 0
     dataset.save_episode = save
     dataset.clear_episode_buffer = lambda: dataset.episode_buffer.update(size=0)
+    dataset.add_frame = lambda frame: None
+    dataset.writer = SimpleNamespace(_streaming_encoder=None, episode_buffer=dataset.episode_buffer)
     return dataset
 
 
 def test_manual_wait_save_before_reset_and_no_reset_frames(monkeypatch):
-    dataset = fake_dataset()
+    dataset = fake_dataset(monkeypatch)
     events = {"exit_early": False, "rerecord_episode": False, "stop_recording": False}
     calls = []
     screens = []
@@ -54,7 +57,7 @@ def test_manual_wait_save_before_reset_and_no_reset_frames(monkeypatch):
 
 @pytest.mark.parametrize("discard", [False, True])
 def test_quit_during_recording_saves_unless_discarded(monkeypatch, discard):
-    dataset = fake_dataset()
+    dataset = fake_dataset(monkeypatch)
     events = {"exit_early": True, "rerecord_episode": False, "stop_recording": False}
     monkeypatch.setattr(
         "lerobot_robot_nexarm.recording_session.time.sleep", lambda _: events.update(exit_early=True)
@@ -70,7 +73,7 @@ def test_quit_during_recording_saves_unless_discarded(monkeypatch, discard):
 
 
 def test_quit_when_ready_never_records(monkeypatch):
-    dataset = fake_dataset()
+    dataset = fake_dataset(monkeypatch)
     events = {"exit_early": False, "rerecord_episode": False, "stop_recording": False}
     monkeypatch.setattr(
         "lerobot_robot_nexarm.recording_session.time.sleep", lambda _: events.update(stop_recording=True)
@@ -82,7 +85,7 @@ def test_quit_when_ready_never_records(monkeypatch):
 
 
 def test_discard_then_reset_then_record(monkeypatch):
-    dataset = fake_dataset()
+    dataset = fake_dataset(monkeypatch)
     events = {"exit_early": False, "rerecord_episode": False, "stop_recording": False}
     monkeypatch.setattr(
         "lerobot_robot_nexarm.recording_session.time.sleep", lambda _: events.update(exit_early=True)
@@ -103,6 +106,23 @@ def test_discard_then_reset_then_record(monkeypatch):
 
     run_manual_session(dataset, events, 1, run_phase, show=lambda *_: None)
     assert calls == [dataset, None, dataset]
+    assert dataset.num_episodes == 1
+
+
+def test_a_take_of_one_frame_is_repeated_and_not_saved(monkeypatch):
+    dataset = fake_dataset(monkeypatch)
+    events = {"exit_early": True, "rerecord_episode": False, "stop_recording": False}
+    monkeypatch.setattr(
+        "lerobot_robot_nexarm.recording_session.time.sleep", lambda _: events.update(exit_early=True)
+    )
+    lengths = [1, 10]
+
+    def run_phase(target):
+        if target is not None:
+            dataset.episode_buffer["size"] = lengths.pop(0)
+
+    run_manual_session(dataset, events, 1, run_phase, show=lambda *_: None)
+    assert lengths == []  # the second take was needed
     assert dataset.num_episodes == 1
 
 
