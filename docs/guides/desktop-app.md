@@ -33,6 +33,7 @@ uv run lerobot-nexarm-service --dump-events > docs/service/events.json
 
 - **Sessions** (one at a time, kept alive by a 20 s heartbeat; 60 s of silence safety-stops it): teleoperation, recording, replay, rollout, eval, coaching (DAgger), hosting and remote teleoperation.
 - **Datasets**: list, inspect, episode joints and decoded video frames, curation (an excluded-episodes list; nothing is deleted), edits that always write a new dataset (delete, split, merge, remove features, rename), Hub upload and import.
+- **Recording survives a crash**: once an episode is saved, a killed engine or a power cut does not lose it. Each episode has its own data and video files. If the engine dies while saving, the next time it opens the dataset it removes that one unfinished episode (its files only) and puts the dataset's totals back; saved episodes are not touched.
 - **Training jobs**: a queue with a local runner (`lerobot-train` as a subprocess) and a remote runner (below), persisted logs and metrics, checkpoints, and a guard that refuses a checkpoint trained on another robot type.
 - **Calibration check**: reports leader and follower differences at the vendor Home pose. Zero offsets live in the servos; the engine's calibration files are always identity (older ones are backed up and reset).
 

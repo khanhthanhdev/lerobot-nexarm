@@ -51,6 +51,7 @@ from lerobot.utils.feature_utils import combine_feature_dicts
 from lerobot.utils.import_utils import register_third_party_plugins
 from lerobot.utils.utils import init_logging, log_say
 from lerobot.utils.visualization_utils import shutdown_visualization
+from lerobot_robot_nexarm.durable_save import repair_unfinished_save
 from lerobot_robot_nexarm.recording_session import (
     init_manual_keyboard_listener,
     run_manual_session,
@@ -158,6 +159,8 @@ def _open_dataset(cfg: RecordConfig, robot: Robot, features: dict) -> LeRobotDat
     """Create or resume the session dataset exactly as ``lerobot-record`` does."""
     num_cameras = len(robot.cameras) if hasattr(robot, "cameras") else 0
     if cfg.resume:
+        if cfg.dataset.root:
+            repair_unfinished_save(Path(cfg.dataset.root))
         dataset = LeRobotDataset.resume(
             cfg.dataset.repo_id,
             root=cfg.dataset.root,

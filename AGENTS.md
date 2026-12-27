@@ -14,6 +14,7 @@ NexArm code is LeRobot plugins in `packages/` (uv workspace members, installed b
 - `lerobot_robot_nexarm/{collection_merge,recording_session}.py`: collection recording and manual-control keys (`examples/nexarm/record_collection.py`)
 - `lerobot_robot_nexarm/{local_dataset,rerun_recording}.py`: local-only dataset loading; `.rrd` recording, `lerobot-nexarm-rollout`
 - `lerobot_robot_nexarm/streaming_recording.py`: video encoding while recording; refuses to save a take that lost frames
+- `lerobot_robot_nexarm/durable_save.py`: episode saves that survive a kill or power cut, and the repair of a cut-short save
 - `lerobot_robot_nexarm/gravity_compensation.py`: `lerobot-nexarm-gravcomp`, PWM-mode gravity compensation of the follower (firmware 1.0.3+)
 - `lerobot_robot_nexarm/camera_config.py`: the shared `--front-cam`/`--wrist-cam`/`--top-cam` flags and camera configs
 - `lerobot_teleoperator_nexarm/`: `NexArmLeader` + config (`nexarm_leader`), leader→follower mapping
