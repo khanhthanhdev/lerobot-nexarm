@@ -5,7 +5,9 @@
 """Policy checkpoints: discover local and Hub models and guard deployment by robot type."""
 
 import json
+import logging
 import re
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +15,10 @@ from pydantic import BaseModel
 
 from nexarm_service.dataset_store import DatasetNotFoundError, DatasetStore
 
+logger = logging.getLogger(__name__)
+
 REQUIRED_ROBOT_TYPE = "nexarm_follower"
+_INFO_FILE = "meta/info.json"
 _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*$")
 
 
@@ -31,6 +36,19 @@ def _read_json(path: Path) -> dict[str, Any]:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
+
+
+def _download_info(repo_id: str) -> Path:
+    """Bring a Hub dataset's cached ``meta/info.json`` up to date; an interruption leaves the old entry in use."""
+    from huggingface_hub import get_hf_file_metadata, hf_hub_download, hf_hub_url, try_to_load_from_cache
+
+    # A single request with a 10 s timeout: without it, hf_hub_download retries a dead network for minutes.
+    commit = get_hf_file_metadata(hf_hub_url(repo_id, _INFO_FILE, repo_type="dataset")).commit_hash
+    if isinstance(try_to_load_from_cache(repo_id, _INFO_FILE, repo_type="dataset"), str):
+        # A download of "main" points the cache at the new commit before that commit's file is there, so an
+        # interruption would lose the entry that is there now. Fetch the file by its commit first.
+        hf_hub_download(repo_id, _INFO_FILE, repo_type="dataset", revision=commit)
+    return Path(hf_hub_download(repo_id, _INFO_FILE, repo_type="dataset"))
 
 
 def describe_checkpoint(path: Path, source: str, job_id: str | None = None) -> ModelInfo:
@@ -52,6 +70,7 @@ class ModelStore:
         self._imported = home / "models"
         self._jobs = jobs
         self._datasets = dataset_store
+        self._refresh: threading.Thread | None = None
 
     def list_local(self) -> list[ModelInfo]:
         found = []
@@ -123,25 +142,38 @@ class ModelStore:
             pass
         return self._hub_robot_type(repo_id)
 
-    @staticmethod
-    def _hub_robot_type(repo_id: str) -> str | None:
+    def _hub_robot_type(self, repo_id: str) -> str | None:
         """The robot type in a Hub dataset's ``meta/info.json``, from the local cache when that accepts.
 
-        A cached ``REQUIRED_ROBOT_TYPE`` is trusted without asking the Hub, as it always was offline, so a type
-        edited on the Hub afterwards is not seen. Any other cached type refuses the checkpoint; the Hub is
-        asked first, in case it was corrected there, and the cached type stands when the Hub does not answer.
+        A cached ``REQUIRED_ROBOT_TYPE`` is trusted without waiting for the Hub, as it always was offline; the
+        cache is refreshed in the background, so a type edited on the Hub counts from the next start on. Any
+        other cached type refuses the checkpoint; the Hub is asked first, in case it was corrected there, and
+        the cached type stands when the Hub does not answer.
         """
-        from huggingface_hub import get_hf_file_metadata, hf_hub_download, hf_hub_url, try_to_load_from_cache
+        from huggingface_hub import try_to_load_from_cache
 
-        info, cached = "meta/info.json", None
+        cached = None
         try:
-            path = try_to_load_from_cache(repo_id, info, repo_type="dataset")
+            path = try_to_load_from_cache(repo_id, _INFO_FILE, repo_type="dataset")
             if isinstance(path, str):
                 cached = _read_json(Path(path)).get("robot_type")
             if cached == REQUIRED_ROBOT_TYPE:
+                self._refresh_info(repo_id)
                 return cached
-            # A single request with a 10 s timeout: without it, hf_hub_download retries a dead network for minutes.
-            get_hf_file_metadata(hf_hub_url(repo_id, info, repo_type="dataset"))
-            return _read_json(Path(hf_hub_download(repo_id, info, repo_type="dataset"))).get("robot_type")
+            return _read_json(_download_info(repo_id)).get("robot_type")
         except Exception:
             return cached
+
+    def _refresh_info(self, repo_id: str) -> None:
+        """Start ``_download_info`` on a daemon thread, which an engine that quits does not wait for."""
+        if self._refresh is not None and self._refresh.is_alive():
+            return  # one at a time: on a network that hangs, every start would add a thread
+
+        def refresh() -> None:
+            try:
+                _download_info(repo_id)
+            except Exception as exc:
+                logger.info("could not refresh the robot type of %s: %s", repo_id, exc)
+
+        self._refresh = threading.Thread(target=refresh, name="nexarm-hub-refresh", daemon=True)
+        self._refresh.start()
