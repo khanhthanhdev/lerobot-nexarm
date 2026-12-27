@@ -18,10 +18,11 @@ import socket
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
+from functools import partial
 from pathlib import Path, PurePath
-from typing import Any
+from typing import Any, Self
 
 import httpx
 
@@ -30,15 +31,21 @@ from nexarm_service.archive import extract, pack
 from nexarm_service.dataset_store import DatasetStore
 from nexarm_service.jobs import Job, JobRunner, JobSink
 from nexarm_service.local_runner import kept_episodes
-from nexarm_service.servers import RemoteServer, SshTunnel, start_engine_command
+from nexarm_service.servers import LoginRefusedError, RemoteServer, SshTunnel, start_engine_command
 
 logger = logging.getLogger(__name__)
 
 TERMINAL = ("done", "failed", "cancelled")
-MAX_POLL_FAILURES = 5
+MAX_POLL_FAILURES = 5  # in a row, while the server can be reached
+# How long a lost connection is tried again before the job is given up. The server trains on without it, so this
+# only has to end the wait for a server that is gone; the user can cancel earlier.
+RECONNECT_LIMIT_S = 3600.0
+# On engine shutdown, the time to tell the server to cancel its job before the connection is cut.
+QUIT_GRACE_S = 5.0
 # A cancelled job is reported as cancelled after this long even if the server has not confirmed it: its trainer
 # gets 15 s to exit, and the network may be slow. Until the server confirms, it refuses to replace the dataset.
 CANCEL_REPORT_S = 2.0
+PROBE_READ_S = 10.0  # a health check answers at once; do not wait on a dead connection
 _CHECKPOINT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
@@ -46,13 +53,25 @@ class RemoteError(RuntimeError):
     pass
 
 
+class ReplyError(RemoteError):
+    """The server answered, with an HTTP error."""
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(f"{message} (HTTP {status})")
+        self.status = status
+
+
+class LostError(RemoteError):
+    """The connection is gone and is not tried again."""
+
+
 class RemoteClient:
     """The slice of the engine API a remote runner needs, over the tunnel."""
 
-    def __init__(self, base_url: str) -> None:
+    def __init__(self, base_url: str, read_s: float = 900.0) -> None:
         self._http = httpx.Client(
             base_url=f"{base_url}/api/v1",
-            timeout=httpx.Timeout(30.0, read=900.0),
+            timeout=httpx.Timeout(30.0, read=read_s),
             event_hooks={"request": [lambda request: request.extensions.update(trace=self._trace)]},
         )
         self._socket: socket.socket | None = None
@@ -80,7 +99,7 @@ class RemoteClient:
                 detail = response.json().get("detail", response.text)
             except ValueError:
                 detail = response.text
-            raise RemoteError(f"{detail} (HTTP {response.status_code})")
+            raise ReplyError(detail, response.status_code)
         return response.json()
 
     def health(self) -> dict[str, Any]:
@@ -126,14 +145,18 @@ class RemoteClient:
         with self._http.stream("GET", f"/jobs/{job_id}/checkpoints/{step}/archive") as response:
             if response.status_code >= 400:
                 response.read()
-                raise RemoteError(f"could not download checkpoint {step}: HTTP {response.status_code}")
+                raise ReplyError(f"could not download checkpoint {step}", response.status_code)
             with open(destination, "wb") as f:
                 for chunk in response.iter_bytes(1024 * 1024):
                     f.write(chunk)
 
 
 def ensure_engine(
-    server: RemoteServer, client: RemoteClient, run: Any = subprocess.run, wait_s: float = 90.0
+    server: RemoteServer,
+    client: RemoteClient,
+    run: Any = subprocess.run,
+    wait_s: float = 90.0,
+    stop: threading.Event | None = None,
 ) -> None:
     """Make sure the engine answers through the tunnel, starting it over ssh when needed."""
     try:
@@ -145,26 +168,139 @@ def ensure_engine(
     if result.returncode != 0:
         detail = (result.stderr or b"").decode("utf-8", "replace").strip()
         raise RemoteError(f"could not start the engine on {server.host}: {detail or 'ssh failed'}")
+    stop = stop or threading.Event()
     deadline = time.monotonic() + wait_s
-    while time.monotonic() < deadline:
+    while time.monotonic() < deadline and not stop.is_set():
         try:
             client.health()
             return
         except (httpx.HTTPError, RemoteError):
-            time.sleep(1.0)
+            stop.wait(1.0)
     raise RemoteError(f"the engine on {server.host} did not answer after it was started")
 
 
 @contextmanager
-def open_remote(server: RemoteServer) -> Any:
-    """SSH tunnel plus a running remote engine; yields the tunnel's base URL."""
-    with SshTunnel(server) as url:
-        probe = RemoteClient(url)
+def open_remote(server: RemoteServer, stop: threading.Event | None = None) -> Iterator[str]:
+    """SSH tunnel plus a running remote engine; yields the tunnel's base URL. ``stop`` ends the attempt."""
+    with SshTunnel(server, stop=stop) as url:
+        probe = RemoteClient(url, read_s=PROBE_READ_S)
         try:
-            ensure_engine(server, probe)
+            ensure_engine(server, probe, stop=stop)
         finally:
             probe.close()
         yield url
+
+
+Connect = Callable[[RemoteServer], AbstractContextManager[str]]
+
+
+class RemoteLink:
+    """One job's tunnel to its server, opened again when it is lost. The threads of the job share it."""
+
+    def __init__(self, connect: Connect | None, server: RemoteServer, sink: JobSink, poll_s: float) -> None:
+        self.stopped = threading.Event()
+        self.lost = False
+        self._connect = connect or (lambda server: open_remote(server, self.stopped))
+        self._server = server
+        self._sink = sink
+        self._poll_s = poll_s
+        self._lock = threading.Lock()  # held while the tunnel is checked or replaced
+        self._tunnel: AbstractContextManager[str] | None = None
+        self._url = ""
+        self._gave_up: LostError | None = None
+        self._clients: set[RemoteClient] = set()
+
+    def __enter__(self) -> Self:
+        self._open()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.stop()
+        with self._lock:
+            self._close()
+        for client in list(self._clients):
+            client.close()
+
+    def client(self, read_s: float = 900.0) -> RemoteClient:
+        client = RemoteClient(self._url, read_s)
+        self._clients.add(client)
+        if self.stopped.is_set():
+            client.abort()
+        return client
+
+    def stop(self) -> None:
+        """Fail the running requests and any attempt to reconnect, from another thread."""
+        self.stopped.set()
+        for client in list(self._clients):
+            client.abort()
+
+    def restore(self, client: RemoteClient, cause: Exception) -> RemoteClient:
+        """A new client for one whose request failed, once the server answers; ``LostError`` if it never does."""
+        client.close()
+        self._clients.discard(client)
+        with self._lock:  # the first thread reconnects; the others then find the server answering
+            if self._gave_up is not None:
+                raise self._gave_up
+            if self.stopped.is_set():
+                raise LostError("stopped before the server answered")
+            if not self._answers():
+                self._reopen(cause)
+        return self.client()
+
+    def _open(self) -> None:
+        tunnel = self._connect(self._server)
+        self._url = tunnel.__enter__()
+        self._tunnel = tunnel
+
+    def _close(self) -> None:
+        tunnel, self._tunnel = self._tunnel, None
+        if tunnel is not None:
+            tunnel.__exit__(None, None, None)
+
+    def _answers(self) -> bool:
+        probe = self.client(PROBE_READ_S)
+        try:
+            probe.health()
+            return True
+        except ReplyError:
+            return True
+        except httpx.HTTPError:
+            return False
+        finally:
+            probe.close()
+            self._clients.discard(probe)
+
+    def _reopen(self, cause: Exception) -> None:
+        started, attempts, refusals = time.monotonic(), 0, 0
+        self.lost = True
+        self._sink.line(
+            f"[remote] lost the connection to {self._server.name} ({cause}); "
+            f"trying again for up to {RECONNECT_LIMIT_S / 60:.0f} min",
+            parse=False,
+        )
+        while not self.stopped.is_set():
+            self._close()
+            try:
+                self._open()
+            except (OSError, subprocess.SubprocessError, httpx.HTTPError, RemoteError) as exc:
+                attempts += 1
+                refusals += isinstance(exc, (LoginRefusedError, RemoteError))
+                waited = time.monotonic() - started
+                if refusals >= MAX_POLL_FAILURES or waited > RECONNECT_LIMIT_S:
+                    after = f"{waited / 60:.0f} min" if waited >= 120 else f"{waited:.0f} s"
+                    self._gave_up = LostError(
+                        f"lost the connection to the server and could not restore it in {after} ({exc})"
+                    )
+                    raise self._gave_up from exc
+                self.stopped.wait(min(attempts, 5) * self._poll_s)
+            else:
+                self.lost = False
+                self._sink.line(
+                    f"[remote] connected again after {time.monotonic() - started:.0f} s", parse=False
+                )
+                return
+        self._gave_up = LostError("stopped while the connection to the server was lost")
+        raise self._gave_up
 
 
 class CheckpointFetcher:
@@ -172,7 +308,7 @@ class CheckpointFetcher:
 
     def __init__(
         self,
-        base_url: str,
+        link: RemoteLink,
         server_name: str,
         remote_id: str,
         output_dir: Path,
@@ -180,7 +316,8 @@ class CheckpointFetcher:
         sink: JobSink,
         poll_s: float,
     ) -> None:
-        self._client = RemoteClient(base_url)  # not shared: stopping a download cuts its connection
+        self._link = link
+        self._client = link.client()  # not shared: stopping a download cuts its connection
         self._server_name = server_name
         self._remote_id = remote_id
         self._root = (output_dir / "checkpoints").resolve()
@@ -207,8 +344,8 @@ class CheckpointFetcher:
         self._ended.set()
         if error == "cancelled" or cancel.is_set():
             self._sink.exit("cancelled")
+            self._sink.line(f"[remote] the job ended on {self._server_name}", parse=False)
             self._thread.join()  # engine shutdown stops the download
-            self._sink.changed()
             return "cancelled"
         while self._thread.is_alive():
             if cancel.is_set():
@@ -220,11 +357,18 @@ class CheckpointFetcher:
         if self._stopped.is_set():
             return "cancelled"
         if self._error is not None:
-            raise self._error
+            raise RemoteError(
+                f"training finished, but not every checkpoint was downloaded: {self._error}"
+            ) from self._error
         return None
 
     def report_cancelled(self) -> None:
-        self._sink.exit("cancelled")  # ignored when the job already ended
+        if not self._ended.is_set():
+            self._sink.exit("cancelled")
+            self._sink.line(
+                f"[remote] {self._server_name} has not confirmed the cancel; training may still be running there",
+                parse=False,
+            )
 
     def stop(self) -> None:
         """End the running download; its partial files are removed by the fetching thread."""
@@ -234,6 +378,7 @@ class CheckpointFetcher:
 
     def close(self) -> None:
         self.stop()
+        self._link.stop()  # the job is over: do not reconnect for it
         self._thread.join(timeout=10)
 
     def _run(self) -> None:
@@ -251,6 +396,8 @@ class CheckpointFetcher:
                             self._fetch(checkpoint)
                 except Exception as exc:
                     logger.warning("remote job %s: checkpoint not fetched yet: %s", self._remote_id, exc)
+                    if isinstance(exc, httpx.HTTPError) and not self._stopped.is_set():
+                        self._client = self._link.restore(self._client, exc)
             if not self._stopped.is_set():
                 self._fetch_missing()
         except Exception as exc:
@@ -262,18 +409,33 @@ class CheckpointFetcher:
             self._report_missing()
 
     def _fetch_missing(self) -> None:
-        self._listed = self._client.checkpoints(self._remote_id)
+        self._listed = self._retry(lambda: self._client.checkpoints(self._remote_id))
         for checkpoint in reversed(self._listed):
             if checkpoint["path"] in self._fetched:
                 continue
             try:
                 # The newest checkpoint of a job that was killed may be half written.
-                self._fetch(checkpoint, verify=not self._succeeded and checkpoint is self._listed[-1])
+                verify = not self._succeeded and checkpoint is self._listed[-1]
+                self._retry(partial(self._fetch, checkpoint, verify))
             except Exception as exc:  # one bad checkpoint must not cost the user the others
                 self._error = self._error or exc
                 self._failures[checkpoint["path"]] = exc
-                if self._stopped.is_set() or isinstance(exc, httpx.TimeoutException):
+                if self._stopped.is_set() or isinstance(exc, (httpx.TimeoutException, LostError)):
                     return
+
+    def _retry[T](self, call: Callable[[], T]) -> T:
+        """Repeat ``call`` when the connection breaks; ``self._client`` is a new one each time."""
+        failures = 0
+        while True:
+            try:
+                return call()
+            except httpx.HTTPError as exc:
+                failures += 1
+                timed_out = isinstance(exc, httpx.TimeoutException)  # the server is stuck, not out of reach
+                if self._stopped.is_set() or timed_out or failures >= MAX_POLL_FAILURES:
+                    raise
+                self._stopped.wait(self._poll_s)
+                self._client = self._link.restore(self._client, exc)
 
     def _report_missing(self) -> None:
         """Name every checkpoint that only the server has, and where."""
@@ -322,14 +484,11 @@ def _is_complete(pretrained_model: Path) -> bool:
     return True
 
 
-Connect = Callable[[RemoteServer], AbstractContextManager[str]]
-
-
 class RemoteRunner(JobRunner):
     name = "remote_engine"
 
     def __init__(
-        self, store: DatasetStore, scratch: Path, connect: Connect = open_remote, poll_s: float = 2.0
+        self, store: DatasetStore, scratch: Path, connect: Connect | None = None, poll_s: float = 2.0
     ) -> None:
         self._store = store
         self._scratch = scratch
@@ -337,6 +496,7 @@ class RemoteRunner(JobRunner):
         self._poll_s = poll_s
         self._cancel: dict[str, threading.Event] = {}
         self._threads: dict[str, threading.Thread] = {}
+        self._links: dict[str, RemoteLink] = {}
         self._fetchers: dict[str, CheckpointFetcher] = {}
         self._closing = False
         self._lock = threading.Lock()
@@ -368,13 +528,21 @@ class RemoteRunner(JobRunner):
         with self._lock:
             self._closing = True
             events, threads = list(self._cancel.values()), list(self._threads.values())
-            fetchers = list(self._fetchers.values())
+            fetchers, links = list(self._fetchers.values()), list(self._links.values())
         for event in events:
             event.set()
         for fetcher in fetchers:
             fetcher.stop()
+        for link in links:
+            if link.lost:
+                link.stop()
+        deadline = time.monotonic() + QUIT_GRACE_S
         for thread in threads:
-            thread.join(timeout=20)
+            thread.join(timeout=max(0.0, deadline - time.monotonic()))
+        for link in links:
+            link.stop()
+        for thread in threads:
+            thread.join(timeout=15)
 
     def wait(self, job_id: str, timeout: float = 60.0) -> None:
         self._threads[job_id].join(timeout)
@@ -387,17 +555,26 @@ class RemoteRunner(JobRunner):
         except Exception as exc:  # any failure must end the job: a runner runs one job at a time
             logger.exception("remote job %s failed", job.id)
             error = f"{type(exc).__name__}: {exc}"
+            sink.line(f"[remote] {error}", parse=False)  # a job reported as cancelled has no error to show
         finally:
             with self._lock:
                 self._cancel.pop(job.id, None)
+                self._links.pop(job.id, None)
         sink.exit(error)
+        if cancel.is_set():  # reported as cancelled earlier: its log and checkpoints changed since
+            sink.changed()
 
     def _drive(self, job: Job, sink: JobSink, output_dir: Path, cancel: threading.Event) -> str | None:
         request = job.request
         assert request.server is not None
         server = request.server
-        with self._connect(server) as base_url:
-            client = RemoteClient(base_url)
+        link = RemoteLink(self._connect, server, sink, self._poll_s)
+        with self._lock:
+            self._links[job.id] = link
+            if self._closing:
+                link.stop()
+        with link:
+            client = link.client()
             try:
                 health = client.health()
                 if health["api_version"] != API_VERSION:
@@ -415,14 +592,14 @@ class RemoteRunner(JobRunner):
                 remote = client.submit(remote_request.model_dump(mode="json"))
                 sink.line(f"[remote] job {remote['id']} queued on {server.name}", parse=False)
                 fetcher = CheckpointFetcher(
-                    base_url, server.name, remote["id"], output_dir, self._scratch, sink, self._poll_s
+                    link, server.name, remote["id"], output_dir, self._scratch, sink, self._poll_s
                 )
                 with self._lock:
                     self._fetchers[job.id] = fetcher
                     if self._closing:
                         fetcher.stop()
                 try:
-                    return fetcher.finish(self._follow(client, remote["id"], sink, cancel), cancel)
+                    return fetcher.finish(self._follow(link, remote["id"], sink, cancel), cancel)
                 finally:
                     fetcher.close()
                     with self._lock:
@@ -455,9 +632,8 @@ class RemoteRunner(JobRunner):
             archive.unlink(missing_ok=True)
         sink.line(f"[remote] uploaded {repo_id}", parse=False)
 
-    def _follow(
-        self, client: RemoteClient, remote_id: str, sink: JobSink, cancel: threading.Event
-    ) -> str | None:
+    def _follow(self, link: RemoteLink, remote_id: str, sink: JobSink, cancel: threading.Event) -> str | None:
+        client = link.client()
         seen_lines = seen_points = failures = 0
         cancel_sent = False
         while True:
@@ -475,12 +651,26 @@ class RemoteRunner(JobRunner):
                 seen_points = len(points)
                 failures = 0
             except (httpx.HTTPError, RemoteError) as exc:
-                failures += 1
-                if failures >= MAX_POLL_FAILURES:
+                if isinstance(exc, ReplyError) and exc.status == 404:
                     raise RemoteError(
-                        f"lost the connection to the server ({exc}); remote job {remote_id} may still be running"
+                        f"the server's engine does not know job {remote_id} any more: {exc}"
                     ) from exc
-                time.sleep(self._poll_s)
+                failures += 1
+                try:
+                    if failures >= MAX_POLL_FAILURES:
+                        what = (
+                            "the server keeps failing"
+                            if isinstance(exc, ReplyError)
+                            else "lost the connection"
+                        )
+                        raise LostError(f"{what} ({exc})")
+                    link.stopped.wait(self._poll_s)
+                    if not isinstance(exc, ReplyError):
+                        client = link.restore(client, exc)
+                except LostError as lost:
+                    raise RemoteError(
+                        f"{lost}; training may still be running on the server as job {remote_id}"
+                    ) from exc
                 continue
             if job["state"] in TERMINAL:
                 break

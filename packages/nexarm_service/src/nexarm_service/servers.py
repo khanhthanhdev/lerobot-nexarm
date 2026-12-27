@@ -28,6 +28,12 @@ _USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 
 # Written by scripts/nexarm-gpu-bootstrap.sh on the server; starts the engine if it is not running.
 REMOTE_START_COMMAND = "$HOME/.nexarm/start-engine.sh"
+# What ssh prints when the server was reached but the login cannot succeed (a wrong key, a changed host key).
+_LOGIN_REFUSED = ("Permission denied", "Host key verification failed", "Too many authentication failures")
+
+
+class LoginRefusedError(ConnectionError):
+    """ssh reached the server, which did not let it in: trying for longer does not help."""
 
 
 class RemoteServer(BaseModel):
@@ -103,10 +109,17 @@ def free_local_port() -> int:
 class SshTunnel:
     """Context manager around one ``ssh -N -L`` process."""
 
-    def __init__(self, server: RemoteServer, popen: Any = subprocess.Popen, wait_s: float = 25.0) -> None:
+    def __init__(
+        self,
+        server: RemoteServer,
+        popen: Any = subprocess.Popen,
+        wait_s: float = 25.0,
+        stop: threading.Event | None = None,
+    ) -> None:
         self._server = server
         self._popen = popen
         self._wait_s = wait_s
+        self._stop = stop or threading.Event()  # when set, the tunnel stops trying to come up
         self._proc: Any = None
         self._stderr_lines: deque[str] = deque(maxlen=64)
         self._stderr_thread: threading.Thread | None = None
@@ -139,20 +152,25 @@ class SshTunnel:
             )
             self._stderr_thread.start()
         deadline = time.monotonic() + self._wait_s
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and not self._stop.is_set():
             if self._proc.poll() is not None:
                 if self._stderr_thread is not None:
                     self._stderr_thread.join(timeout=1.0)
                 error = "\n".join(self._stderr_lines).strip()
                 self.__exit__()
-                raise ConnectionError(f"ssh to {self._server.host} failed: {error or 'exited early'}")
+                refused = any(text in error for text in _LOGIN_REFUSED)
+                raise (LoginRefusedError if refused else ConnectionError)(
+                    f"ssh to {self._server.host} failed: {error or 'exited early'}"
+                )
             try:
                 socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
                 self.base_url = f"http://127.0.0.1:{port}"
                 return self.base_url
             except OSError:
-                time.sleep(0.2)
+                self._stop.wait(0.2)
         self.__exit__()
+        if self._stop.is_set():
+            raise ConnectionError(f"stopped connecting to {self._server.host}")
         raise ConnectionError(f"ssh tunnel to {self._server.host} did not come up within {self._wait_s:.0f}s")
 
     def __exit__(self, *exc: object) -> None:

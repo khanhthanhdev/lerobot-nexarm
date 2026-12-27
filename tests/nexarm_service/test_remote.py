@@ -24,7 +24,7 @@ pytest.importorskip("serial", reason="pyserial is required (install lerobot[hard
 from fastapi.testclient import TestClient  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
-from nexarm_service import archive, local_runner, servers  # noqa: E402
+from nexarm_service import archive, local_runner, remote as remote_module, servers  # noqa: E402
 from nexarm_service.app import API_PREFIX, create_app  # noqa: E402
 from nexarm_service.jobs import JobState, TrainRequest  # noqa: E402
 from nexarm_service.models import describe_checkpoint  # noqa: E402
@@ -109,7 +109,7 @@ def test_ssh_tunnel_reports_why_ssh_exited():
         def poll(self):
             return 255
 
-    with pytest.raises(ConnectionError, match="Permission denied"):
+    with pytest.raises(servers.LoginRefusedError, match="Permission denied"):
         servers.SshTunnel(SERVER, popen=lambda *a, **k: DeadProc(), wait_s=5).__enter__()
 
 
@@ -672,3 +672,165 @@ def test_shutdown_ends_a_download_that_waits_for_the_server(
             assert any(line.endswith(f"still on gpu1: {checkpoint['path']}") for line in jobs.logs(job_id))
     finally:
         release.set()
+
+
+# -- a connection that is lost and comes back ----------------------------------------------------
+TICKING_TRAINER = """
+import pathlib, sys, time
+out = pathlib.Path(sys.argv[1])
+for n in range(1, 101):
+    print(f"step:{n} loss:{1 / n} lr:1.0e-05", flush=True)
+    time.sleep(0.02)
+    if n % 50 == 0:
+        ckpt = out / "checkpoints" / f"{n:06d}" / "pretrained_model"
+        ckpt.mkdir(parents=True)
+        (ckpt / "model.safetensors").write_bytes(b"w" * n)
+        (ckpt / "policy_postprocessor.json").write_text("{}")
+"""
+
+
+class Tunnels:
+    """Stands in for ssh: every ``connect`` forwards a new port to the engine; ``cut`` kills the open one."""
+
+    def __init__(self, port):
+        self.port, self.refusal, self.attempts, self._open = port, None, 0, []
+
+    @contextlib.contextmanager
+    def connect(self, server):
+        self.attempts += 1
+        if self.refusal is not None:
+            raise self.refusal
+        listener = socket.create_server(("127.0.0.1", 0))
+        self._open.append(listener)
+        threading.Thread(target=self._accept, args=(listener,), daemon=True).start()
+        try:
+            yield f"http://127.0.0.1:{listener.getsockname()[1]}"
+        finally:
+            self.cut()
+
+    def cut(self):
+        sockets, self._open = self._open, []
+        for sock in sockets:
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+            sock.close()
+
+    def _accept(self, listener):
+        while True:
+            try:
+                client, _ = listener.accept()
+            except OSError:
+                return
+            engine = socket.create_connection(("127.0.0.1", self.port))
+            self._open += [client, engine]
+            for pair in ((client, engine), (engine, client)):
+                threading.Thread(target=self._pump, args=pair, daemon=True).start()
+
+    @staticmethod
+    def _pump(source, sink):
+        with contextlib.suppress(OSError):
+            while data := source.recv(65536):
+                sink.sendall(data)
+        with contextlib.suppress(OSError):
+            sink.shutdown(socket.SHUT_RDWR)
+
+
+@pytest.fixture
+def ticking(tmp_path, template_root, remote_engine, monkeypatch):
+    """A remote job that logs 100 steps in 2 s, over tunnels the test can cut."""
+    monkeypatch.setattr(
+        local_runner,
+        "build_train_command",
+        lambda job, store, out: [sys.executable, "-c", TICKING_TRAINER, str(out)],
+    )
+    app, runner = make_local(tmp_path, template_root, remote_engine.url)
+    tunnels = Tunnels(remote_engine.port)
+    runner._connect = tunnels.connect
+    yield app.state.jobs, runner, tunnels, app.state.jobs.submit(remote_request()).id
+    app.state.jobs.shutdown()
+    remote_engine.app.state.jobs.shutdown()
+
+
+@pytest.mark.parametrize("during", ["training", "last download"])
+def test_a_lost_connection_is_restored_and_nothing_is_missing_or_repeated(
+    ticking, remote_engine, monkeypatch, during
+):
+    jobs, runner, tunnels, job_id = ticking
+    lost = threading.Event()
+
+    def lose():
+        tunnels.refusal = ConnectionError("no route to host")
+        tunnels.cut()
+        lost.set()
+
+    if during == "training":
+        assert wait_for(lambda: len(jobs.metrics(job_id)) >= 10)
+        lose()
+    else:
+        download = RemoteClient.download_checkpoint
+
+        def cut_once(self, remote_id, step, destination):
+            if step == "000100" and not lost.is_set():
+                lose()
+            download(self, remote_id, step, destination)
+
+        monkeypatch.setattr(RemoteClient, "download_checkpoint", cut_once)
+    assert lost.wait(30)
+    attempts = tunnels.attempts
+    assert wait_for(lambda: tunnels.attempts >= attempts + 7, 30)  # more than the five tries of a bad reply
+    tunnels.refusal = None
+    runner.wait(job_id)
+
+    assert jobs.get(job_id).state == "done", jobs.get(job_id).error
+    server = remote_engine.app.state.jobs
+    (remote,) = server.list()  # not submitted again
+    mirrored = [line for line in jobs.logs(job_id, 1000) if not line.startswith("[remote]")]
+    assert mirrored == server.logs(remote.id, 1000) and len(mirrored) == 100
+    assert jobs.metrics(job_id) == server.metrics(remote.id)
+    assert steps(jobs, job_id) == [50, 100]
+
+
+@pytest.mark.parametrize("why", ["login refused", "time limit", "unknown job"])
+def test_a_connection_that_cannot_be_restored_ends_the_job(ticking, remote_engine, monkeypatch, why):
+    jobs, runner, tunnels, job_id = ticking
+    assert wait_for(lambda: len(jobs.metrics(job_id)) >= 10)
+    if why == "login refused":
+        tunnels.refusal = servers.LoginRefusedError("Permission denied (publickey)")
+    elif why == "time limit":
+        monkeypatch.setattr(remote_module, "RECONNECT_LIMIT_S", 0.3)
+        tunnels.refusal = ConnectionError("no route to host")
+    else:
+
+        def unknown(job_id):  # what a server engine started with a new home answers
+            raise KeyError(job_id)
+
+        monkeypatch.setattr(remote_engine.app.state.jobs, "get", unknown)
+    tunnels.cut()
+    runner.wait(job_id, 20)
+    job = jobs.get(job_id)
+    assert job.state == "failed"
+    if why == "unknown job":
+        assert "does not know job" in job.error
+    else:
+        assert str(tunnels.refusal) in job.error
+        assert "training may still be running on the server" in job.error
+
+
+@pytest.mark.parametrize("how", ["cancel", "quit"])
+def test_cancel_and_quit_do_not_wait_for_a_lost_connection(ticking, remote_engine, how):
+    jobs, runner, tunnels, job_id = ticking
+    assert wait_for(lambda: len(jobs.metrics(job_id)) >= 10)
+    tunnels.refusal = ConnectionError("no route to host")
+    tunnels.cut()
+    assert wait_for(lambda: any("lost the connection" in line for line in jobs.logs(job_id)))
+    if how == "quit":
+        jobs.shutdown()
+        assert not runner._threads[job_id].is_alive()
+        assert "training may still be running on the server" in jobs.get(job_id).error
+        return
+    jobs.cancel(job_id)
+    assert wait_for(lambda: jobs.get(job_id).state == "cancelled", 30)
+    assert runner._threads[job_id].is_alive()  # it still has to tell the server
+    tunnels.refusal = None
+    runner.wait(job_id)
+    assert any("the job ended on gpu1" in line for line in jobs.logs(job_id))
