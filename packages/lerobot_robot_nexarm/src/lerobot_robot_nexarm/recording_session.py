@@ -2,12 +2,18 @@
 
 import contextlib
 import importlib.util
+import logging
 import sys
 import threading
 import time
 from collections.abc import Callable
 
 from lerobot.utils.keyboard_input import TerminalKeyListener, create_key_listener, pynput_can_capture
+from lerobot_robot_nexarm.streaming_recording import (
+    IncompleteTakeError,
+    check_no_frames_dropped,
+    save_complete_episode,
+)
 
 # Ignore a second press this soon after the last one, so key repeat cannot skip a phase.
 KEY_DEBOUNCE_S = 0.5
@@ -153,11 +159,14 @@ def _with_mouse(key_listener, on_key: Callable[[str], None]):
 
 def run_manual_session(
     dataset, events: dict, num_episodes: int, run_phase: Callable, show=show_recording_status
-):
+) -> int:
     """Record only between deliberate key presses; reset phases never receive a dataset.
 
     ``run_phase(dataset_or_none)`` runs the ordinary teleoperation loop indefinitely.
     The initial wait holds the arms still until the first start key.
+
+    A take whose video lost frames is discarded, and the session goes on: ending it would cut the
+    follower's torque wherever the arm is. Returns how many takes were discarded for that reason.
     """
     lock = getattr(events, "lock", contextlib.nullcontext())
 
@@ -171,28 +180,73 @@ def run_manual_session(
         with lock:
             events["controls_enabled"] = True
 
+    def record_take() -> bool:
+        """Record until the operator ends the take; False if its video lost frames.
+
+        After a loss no more frames are recorded: every full queue would hold up the arm for 0.1 s per tick.
+        """
+        complete = True
+        add_frame = dataset.add_frame
+
+        def add_frame_checked(frame: dict) -> None:
+            nonlocal complete
+            if not complete:
+                return
+            add_frame(frame)
+            try:
+                check_no_frames_dropped(dataset)
+            except IncompleteTakeError:
+                complete = False
+                show(
+                    dataset.num_episodes,
+                    "TAKE LOST: video too slow — Enter / → to discard",
+                    str(dataset.root),
+                )
+
+        dataset.add_frame = add_frame_checked
+        try:
+            run_phase(dataset)
+        finally:
+            dataset.add_frame = add_frame
+        return complete
+
     phase("READY — press Enter / → to start")
     while not events["exit_early"] and not events["stop_recording"]:
         time.sleep(0.02)
     with lock:
         events["exit_early"] = False
-    recorded = 0
+    recorded = lost = 0
     while recorded < num_episodes and not events["stop_recording"]:
         phase("COLLECTING...", allow_rerecord=True)
-        run_phase(dataset)
+        complete = record_take()
+        notice = ""
         with lock:
             events["controls_enabled"] = False
             rerecord = events["rerecord_episode"]
         # Ctrl+C propagates to the recorder's cleanup. Esc saves a nonempty current episode.
-        if rerecord or not dataset.has_pending_frames():
+        # One frame is not a take: the encoder has no image statistics for it, which makes the metadata of the
+        # whole session unwritable.
+        if rerecord or dataset.writer.episode_buffer["size"] < 2:
             dataset.clear_episode_buffer()
         else:
             show(dataset.num_episodes, "SAVING...", str(dataset.root))
-            dataset.save_episode()
-            recorded += 1
+            try:
+                if not complete:
+                    raise IncompleteTakeError
+                save_complete_episode(dataset, dataset.writer.episode_buffer["size"])
+                recorded += 1
+            except IncompleteTakeError:
+                logging.warning("Take discarded: its video lost frames because the encoder was too slow")
+                dataset.clear_episode_buffer()
+                lost += 1
+                notice = (
+                    "LAST TAKE DISCARDED: this computer could not encode the video fast enough.\n"
+                    "Close other programs, then record it again.\n\n"
+                )
         if events["stop_recording"] or recorded >= num_episodes:
             break
-        phase("RESET THE ENVIRONMENT — Enter / → when ready")
+        phase(f"{notice}RESET THE ENVIRONMENT — Enter / → when ready")
         run_phase(None)
     with lock:
         events["controls_enabled"] = False
+    return lost

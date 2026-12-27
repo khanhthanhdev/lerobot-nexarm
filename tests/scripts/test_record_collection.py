@@ -3,14 +3,15 @@
 import threading
 import time
 
+import numpy as np
 import pytest
 
 from examples.nexarm import record_collection as wrapper
 from lerobot.configs.dataset import DatasetRecordConfig
-from lerobot.datasets import LeRobotDataset
+from lerobot.datasets import LeRobotDataset, video_utils
 from lerobot.scripts import lerobot_record
-from lerobot_robot_nexarm import collection_merge, rerun_recording
-from tests.mocks.mock_robot import MockRobotConfig
+from lerobot_robot_nexarm import collection_merge, recording_session, rerun_recording
+from tests.mocks.mock_robot import MockRobot, MockRobotConfig
 from tests.mocks.mock_teleop import MockTeleopConfig
 
 
@@ -131,3 +132,61 @@ def test_manual_control_records_and_merges(monkeypatch, tmp_path, merge_into_roo
     assert recording_log.exists()
     if merge_into_root:
         assert LeRobotDataset("test/root", root=tmp_path / "root").num_episodes == 1
+
+
+class _RobotWithCamera(MockRobot):
+    _cameras_ft = {"front": (48, 64, 3)}
+
+    def get_observation(self):
+        return {**super().get_observation(), "front": np.zeros((48, 64, 3), dtype=np.uint8)}
+
+
+@pytest.mark.parametrize("notices_during_take", [True, False])
+def test_manual_take_that_loses_video_frames_is_discarded_and_the_session_goes_on(
+    monkeypatch, tmp_path, capsys, notices_during_take
+):
+    # Take 1 is good, the encoder is too slow in take 2, take 3 is good again.
+    monkeypatch.setattr(wrapper, "QUEUED_S", 0)
+    if not notices_during_take:  # then the frame count of the finished video must catch it
+        monkeypatch.setattr(recording_session, "check_no_frames_dropped", lambda dataset: None)
+    slow = threading.Event()
+    to_image = video_utils.Image.fromarray
+
+    def encode(frame):
+        if slow.is_set():
+            time.sleep(0.4)
+        return to_image(frame)
+
+    monkeypatch.setattr(video_utils.Image, "fromarray", encode)
+    events = {"exit_early": False, "rerecord_episode": False, "stop_recording": False}
+    monkeypatch.setattr(
+        wrapper, "init_manual_keyboard_listener", lambda _mouse_control: (_StoppedListener(), events)
+    )
+    screens = []
+    takes = []
+
+    def show(count, status, *_args, **_kwargs):
+        screens.append((count, status))
+        if status.startswith("COLLECTING"):
+            takes.append(count)
+            slow.set() if len(takes) == 2 else slow.clear()
+            threading.Timer(1.0, lambda: events.update(exit_early=True)).start()
+        elif "RESET" in status or "READY" in status:
+            threading.Timer(0.1, lambda: events.update(exit_early=True)).start()
+
+    monkeypatch.setattr(recording_session, "show_recording_status", show)
+    monkeypatch.setattr(wrapper, "show_recording_status", show)
+    monkeypatch.setattr(wrapper, "make_robot_from_config", _RobotWithCamera)
+    config = make_config(tmp_path, manual_control=True, recording_log=str(tmp_path / "recording.log"))
+    config.dataset.num_episodes = 2
+    config.dataset.streaming_encoding = True
+    config.dataset.encoder_queue_maxsize = 2
+
+    dataset = wrapper.record_collection(config)
+
+    assert takes == [0, 1, 1]  # the lost take was recorded again
+    assert any(count == 1 and status.startswith("LAST TAKE DISCARDED") for count, status in screens)
+    assert "1 take(s) discarded" in capsys.readouterr().out
+    loaded = LeRobotDataset(dataset.repo_id, root=dataset.root, video_backend="pyav")
+    assert loaded.num_episodes == 2
+    loaded[len(loaded) - 1]  # every row has its video frame

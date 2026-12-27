@@ -35,6 +35,7 @@ The terminal shows a large **saved episode count** and the current phase:
 - **RESET THE ENVIRONMENT:** reset the props and starting pose; follower teleoperation continues without recording. Press **Enter / →** to start the next episode.
 - **← / r:** discard the current recording and reset before trying again.
 - **Esc / q:** finish; a nonempty current recording is saved. Quitting at READY or during reset adds no episode.
+- **TAKE LOST** / **LAST TAKE DISCARDED:** the computer could not encode the camera video fast enough, so the take lost frames and is not saved. Earlier episodes are kept and the arm keeps following. Close other programs and record the take again.
 
 **Mouse control:** add `--mouse` (`./scripts/nexarm/collect.sh --mouse`, or `--mouse_control=true` for `record_collection.py`; needs `uv sync --extra hardware` for `pynput`, and an X11 session: on Ubuntu pick "Ubuntu on Xorg" at the login screen, because Wayland blocks global mouse clicks) to also use the mouse: **left** or **forward** = start/stop (same as Enter), **right** = discard the current episode, **back** = finish and save. The listener is global, so clicks in any window count while recording runs; keep the cursor in the terminal.
 

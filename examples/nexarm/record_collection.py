@@ -29,6 +29,7 @@ Example (``tools/nexarm/prepare_collection.py`` builds this command for you)::
 
 import functools
 import logging
+import math
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -57,6 +58,12 @@ from lerobot_robot_nexarm.recording_session import (
     show_recording_status,
 )
 from lerobot_robot_nexarm.rerun_recording import init_visualization
+from lerobot_robot_nexarm.streaming_recording import max_queued_frames
+
+# Seconds of video the encoders may fall behind in an untimed take before it is lost. Saving waits for that
+# backlog, and longer than the follower's 20 s idle timeout would cut its torque for a moment: with 5 s that
+# only happens when encoding runs at less than a quarter of real time.
+QUEUED_S = 5
 
 
 @dataclass
@@ -209,8 +216,11 @@ def _log_to_file(path: str) -> None:
     root_logger.addHandler(handler)
 
 
-def _record_manual(cfg: CollectionRecordConfig, processors: Processors) -> LeRobotDataset | None:
-    """Record episodes between deliberate key presses (``--manual_control=true``)."""
+def _record_manual(cfg: CollectionRecordConfig, processors: Processors) -> tuple[LeRobotDataset | None, int]:
+    """Record episodes between deliberate key presses (``--manual_control=true``).
+
+    Returns the dataset and the number of takes discarded because their video lost frames.
+    """
     init_logging()
     _log_to_file(cfg.recording_log)
     cfg.play_sounds = False
@@ -235,9 +245,14 @@ def _record_manual(cfg: CollectionRecordConfig, processors: Processors) -> LeRob
     features = _dataset_features(cfg, robot, processors)
     if cfg.root_repo_id:
         _check_mergeable(cfg, robot, features)
+    image_bytes = sum(math.prod(f["shape"]) for f in features.values() if len(f["shape"]) == 3)
+    if image_bytes:
+        queue_size = min(max_queued_frames(image_bytes), QUEUED_S * cfg.dataset.fps)
+        cfg.dataset.encoder_queue_maxsize = max(cfg.dataset.encoder_queue_maxsize, queue_size)
 
     dataset = None
     listener = None
+    lost_takes = 0
     try:
         dataset = _open_dataset(cfg, robot, features)
         if teleop is not None:
@@ -266,7 +281,7 @@ def _record_manual(cfg: CollectionRecordConfig, processors: Processors) -> LeRob
             )
 
         with VideoEncodingManager(dataset):
-            run_manual_session(
+            lost_takes = run_manual_session(
                 dataset,
                 events,
                 cfg.dataset.num_episodes,
@@ -300,7 +315,7 @@ def _record_manual(cfg: CollectionRecordConfig, processors: Processors) -> LeRob
             else:
                 logging.warning("No episodes saved — skipping push to hub")
         log_say("Exiting", cfg.play_sounds)
-    return dataset
+    return dataset, lost_takes
 
 
 def _merge(cfg: CollectionRecordConfig, dataset: LeRobotDataset) -> None:
@@ -329,8 +344,9 @@ def record_collection(cfg: CollectionRecordConfig) -> LeRobotDataset | None:
         cfg.dataset.push_to_hub = False
     processors = make_default_processors()
 
+    lost_takes = 0
     if cfg.manual_control:
-        dataset = _record_manual(cfg, processors)
+        dataset, lost_takes = _record_manual(cfg, processors)
     else:
         if cfg.root_repo_id:
             # Fail before any arm motion when the session could not be merged afterwards.
@@ -344,6 +360,8 @@ def record_collection(cfg: CollectionRecordConfig) -> LeRobotDataset | None:
         _merge(cfg, dataset)
     if cfg.manual_control and dataset is not None:
         show_recording_status(dataset.num_episodes, "FINISHED", str(dataset.root))
+        if lost_takes:
+            print(f"{lost_takes} take(s) discarded: this computer could not encode the video fast enough.")
     if dataset is not None:
         # New sessions get a timestamp suffix; follow-up commands (replay, train) need this exact id.
         print(f"Dataset repo_id: {dataset.repo_id}\nDataset root: {dataset.root}", flush=True)
