@@ -19,6 +19,8 @@ from typing import Any
 import av
 import numpy as np
 
+from lerobot_robot_nexarm.durable_save import save_episode_durably
+
 ENCODER_THREADS = 2  # per camera; the codec's own choice takes three times the memory for no gain here
 # Raw frames waiting for all encoders together. The queues stay almost empty unless the encoder stalls.
 MAX_QUEUED_BYTES = 1_500_000_000
@@ -52,14 +54,14 @@ def check_no_frames_dropped(dataset: Any) -> None:
 
 
 def save_complete_episode(dataset: Any, frames: int) -> None:
-    """``dataset.save_episode()``, but only if every video has all ``frames`` of the take.
+    """``save_episode_durably()``, but only if every video has all ``frames`` of the take.
 
     The videos are finished and counted first because ``save_episode()`` writes the data rows before it
     looks at them. On an error nothing of the take is in the dataset; the caller clears the episode buffer.
     """
     encoder = dataset.writer._streaming_encoder
     if encoder is None:
-        dataset.save_episode()
+        save_episode_durably(dataset)
         return
     _wait_for_queue_room(encoder)
     videos = encoder.finish_episode()
@@ -73,7 +75,7 @@ def save_complete_episode(dataset: Any, frames: int) -> None:
                 stats["count"] = np.array([frames])
         encoder.finish_episode = lambda: videos  # save_episode() collects the finished videos through this
         try:
-            dataset.save_episode()
+            save_episode_durably(dataset)
         finally:
             del encoder.finish_episode
     finally:

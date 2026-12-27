@@ -88,6 +88,12 @@ class DatasetStore:
         path = (self.root / repo_id).resolve()
         if self.root.resolve() not in path.parents or not (path / "meta" / "info.json").is_file():
             raise DatasetNotFoundError(repo_id)
+        if (
+            path / "unfinished_save.json"
+        ).exists():  # left by a recorder that was killed, or it is saving now
+            from lerobot_robot_nexarm.durable_save import repair_unfinished_save
+
+            repair_unfinished_save(path)
         return path
 
     def _info(self, repo_id: str) -> dict[str, Any]:

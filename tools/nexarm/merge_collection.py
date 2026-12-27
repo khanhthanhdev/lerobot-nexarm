@@ -7,6 +7,7 @@ from pathlib import Path
 from lerobot.datasets import LeRobotDataset
 from lerobot.utils.constants import HF_LEROBOT_HOME
 from lerobot_robot_nexarm.collection_merge import merge_collection_session
+from lerobot_robot_nexarm.durable_save import repair_unfinished_save
 
 
 def main():
@@ -20,7 +21,9 @@ def main():
     )
     parser.add_argument("--merge-root", type=Path, help="Local merged root directory")
     args = parser.parse_args()
-    session = LeRobotDataset(args.repo_id, root=args.root or HF_LEROBOT_HOME / args.repo_id)
+    session_root = args.root or HF_LEROBOT_HOME / args.repo_id
+    repair_unfinished_save(session_root)
+    session = LeRobotDataset(args.repo_id, root=session_root)
     added = merge_collection_session(session, args.root_repo_id, args.merge_root)
     print(f"Merged {added} new episodes locally: {args.merge_root or HF_LEROBOT_HOME / args.root_repo_id}")
 

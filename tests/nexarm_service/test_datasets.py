@@ -20,6 +20,7 @@ import cv2  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from lerobot.datasets import LeRobotDataset, video_utils  # noqa: E402
+from lerobot_robot_nexarm import durable_save  # noqa: E402
 from nexarm_service import dataset_store, record  # noqa: E402
 from nexarm_service.app import API_PREFIX, create_app  # noqa: E402
 from tests.nexarm_service.dataset_factory import make_dataset  # noqa: E402
@@ -474,6 +475,25 @@ def test_a_take_of_one_frame_is_repeated_and_not_saved(env, monkeypatch):
     assert app.state.sessions.last().state == "stopped", app.state.sessions.last().error
     assert len(takes) == 3
     assert LeRobotDataset("me/new", root=root / "me" / "new").num_episodes == 2
+
+
+def test_the_engine_repairs_a_dataset_whose_recorder_was_killed_while_saving(env, monkeypatch):
+    app, client, hw, root = env
+    start_recording(client, num_episodes=1)
+    assert wait_for(lambda: not app.state.sessions.current_worker().alive())
+    app.state.sessions.tick()
+    dataset = root / "me" / "new"
+    # What a kill in the next save leaves: the journal, a data file without its footer and a cut-short info.json.
+    durable_save._write_journal(dataset)
+    (dataset / "data" / "chunk-000" / "file-001.parquet").write_bytes(b"PAR1")
+    (dataset / "meta" / "info.json").write_text("{")
+
+    assert client.get(f"{API_PREFIX}/datasets/me/new").json()["summary"]["total_episodes"] == 1
+    assert start_recording(client, num_episodes=1, resume=True).status_code == 201
+    assert wait_for(lambda: not app.state.sessions.current_worker().alive())
+    app.state.sessions.tick()
+    assert app.state.sessions.last().state == "stopped", app.state.sessions.last().error
+    assert LeRobotDataset("me/new", root=dataset).num_episodes == 2
 
 
 def test_recording_parameter_errors(env):

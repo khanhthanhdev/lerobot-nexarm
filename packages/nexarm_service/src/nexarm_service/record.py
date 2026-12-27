@@ -29,6 +29,7 @@ from lerobot.processor import make_default_processors
 from lerobot.utils.constants import ACTION, OBS_STR
 from lerobot.utils.feature_utils import build_dataset_frame, combine_feature_dicts
 from lerobot.utils.robot_utils import precise_sleep
+from lerobot_robot_nexarm.durable_save import repair_unfinished_save
 from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS
 from lerobot_robot_nexarm.streaming_recording import (
     ENCODER_THREADS,
@@ -161,6 +162,7 @@ class RecordingWorker(ArmWorker):
             "encoder_queue_maxsize": int(queue_size),
         }
         if self._resume:
+            repair_unfinished_save(self._root)
             self._dataset = LeRobotDataset.resume(self._cfg.repo_id, root=self._root, **writer_kwargs)
             self._check_resume_compatible(features)
         else:
