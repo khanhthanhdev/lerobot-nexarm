@@ -174,6 +174,15 @@ def test_a_late_write_is_sent_again_and_a_blocked_port_still_fails() -> None:
         bus.write_positions([2048] * 6)
 
 
+def test_leaving_lerobot_mode_is_never_sent_twice() -> None:
+    """The first CMD 68/0 leaves bridge mode; in normal mode a second one restarts the follower's ESP32."""
+    bus = _bus_with_reply([2048] * 6)
+    bus._serial.write.side_effect = serial.SerialTimeoutException("Write timeout")
+    with pytest.raises(serial.SerialTimeoutException):
+        bus.exit_lerobot_mode()
+    bus._serial.write.assert_called_once()
+
+
 def test_a_reply_that_came_in_time_is_read_by_a_thread_that_wakes_up_late() -> None:
     bus = _bus_with_reply([2000] * 6)
     with patch("lerobot_robot_nexarm.motors.nexarm.time.monotonic", side_effect=[0.0, 1.0]):
@@ -211,7 +220,7 @@ def test_control_commands(method: str, value: bool | None, command: int, expecte
 
     _, cmd, args = parse_frame(send.call_args.args[0])  # type: ignore[misc]
     assert (cmd, args) == (command, expected_args)
-    assert send.call_args.kwargs == {"expect_reply": False}
+    assert send.call_args.kwargs["expect_reply"] is False
 
 
 def test_torque_release_frames_match_the_vendor_desktop_app() -> None:

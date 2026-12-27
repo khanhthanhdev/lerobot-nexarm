@@ -221,19 +221,20 @@ class NexArmMotorsBus:
         expect_reply: bool = True,
         reply_timeout: float = REPLY_TIMEOUT,
         expected_cmd: int | None = None,
+        attempts: int = WRITE_ATTEMPTS,
     ) -> tuple[int, bytes] | None:
         with self._lock:
             if self._serial is None or not self._serial.is_open:
                 raise ConnectionError("Serial port not open")
-            for attempt in range(WRITE_ATTEMPTS):
+            for attempt in range(attempts):
                 self._serial.reset_input_buffer()
                 try:
                     self._serial.write(frame)
                     break
                 except serial.SerialTimeoutException:
                     # pyserial also raises this when the bytes left in time but this thread got to run again late.
-                    # Every frame sets or reads a state, so the arm can safely receive it twice.
-                    if attempt == WRITE_ATTEMPTS - 1:
+                    # Send the frame again: the arm can receive it twice, except where the caller allows one attempt.
+                    if attempt == attempts - 1:
                         raise
             if not expect_reply:
                 return None
@@ -406,7 +407,7 @@ class NexArmMotorsBus:
     def exit_lerobot_mode(self) -> None:
         """Exit LeRobot mode (CMD 68). The vendor follower firmware ignores this in bridge mode and needs a restart."""
         frame = build_frame(SYSTEM_ID, CMD_LEROBOT_MODE, bytes([0]))
-        self._send(frame, expect_reply=False)
+        self._send(frame, expect_reply=False, attempts=1)  # a second one would restart the follower's ESP32
         time.sleep(0.1)
 
     def write_motion_params(self, acc: int, speed: int = 0) -> None:
