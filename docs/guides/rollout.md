@@ -54,7 +54,9 @@ uv run python examples/nexarm/rollout.py --follower-port /dev/ttyUSB1 --front-ca
 
 ### Without a Rerun window
 
-When no Rerun viewer answers (no screen, or nothing at `--display_ip`), `rollout.py`, `lerobot-nexarm-rollout`, `teleoperate.py` and `record.py` log one warning and run without the live view; `--rerun-save-path` still saves the whole session. A viewer that was just launched gets up to about 35 s to start. Set `NEXARM_RERUN_FILE_ONLY=1` together with `--rerun-save-path` to skip the viewer and only write the file. Plain `lerobot-rollout`, `lerobot-teleoperate` and `lerobot-record` have no such check: without a viewer they freeze after a few seconds, so give them `--display_data=false`. A viewer whose network connection drops during a session still freezes the control loop; closing its window does not.
+When no Rerun viewer answers (no screen, or nothing at `--display_ip`), `rollout.py`, `lerobot-nexarm-rollout`, `teleoperate.py` and `record.py` log one warning and run without the live view; `--rerun-save-path` still saves the whole session. A viewer that was just launched gets up to about 35 s to start. Set `NEXARM_RERUN_FILE_ONLY=1` together with `--rerun-save-path` to skip the viewer and only write the file. Plain `lerobot-rollout`, `lerobot-teleoperate` and `lerobot-record` have no such check: without a viewer they freeze after a few seconds, so give them `--display_data=false`.
+
+A viewer that stops reading during a session, for example because its network dropped, is disconnected once it holds up the control loop for one second. The loop and the `.rrd` file go on, one warning is logged, and the live view stays off until the next session. A viewer that is slow but keeps reading still slows the loop down, as long as no single frame takes over a second; on a slow link use `--display_compressed_images=true`. In the plain `lerobot-*` commands a dropped viewer freezes the loop, and the arm holds its last target.
 
 ### Safety guards
 
