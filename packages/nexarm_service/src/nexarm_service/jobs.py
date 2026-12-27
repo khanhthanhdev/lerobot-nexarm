@@ -127,6 +127,10 @@ class JobSink:
     def exit(self, error: str | None) -> None:
         self._manager._on_exit(self._job_id, error)
 
+    def changed(self) -> None:
+        """Tell clients to read the job again: its log or checkpoints changed after it ended."""
+        self._manager._publish(self._manager.get(self._job_id))
+
 
 class JobRunner(ABC):
     name: str

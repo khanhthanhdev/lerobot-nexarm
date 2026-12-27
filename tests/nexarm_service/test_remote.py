@@ -554,13 +554,13 @@ def test_finished_checkpoints_arrive_while_the_job_trains_and_only_once(stepwise
 @pytest.mark.parametrize("newest, expected", [("002000", [1000, 2000]), ("002000-partial", [1000])])
 def test_a_job_that_did_not_finish_keeps_its_complete_checkpoints(stepwise, tmp_path, how, newest, expected):
     start, end = stepwise
-    jobs, _, job_id = start("001000", newest)
+    jobs, runner, job_id = start("001000", newest)
     assert wait_for(lambda: steps(jobs, job_id) == [1000], 30)
     if how == "failed":
         end(1)
     else:
         jobs.cancel(job_id)
-    assert wait_for(lambda: jobs.get(job_id).state not in ("queued", "running"), 40)
+    runner.wait(job_id)
     final = jobs.get(job_id)
     assert final.state == how
     assert final.error == (
@@ -568,6 +568,59 @@ def test_a_job_that_did_not_finish_keeps_its_complete_checkpoints(stepwise, tmp_
     )
     assert steps(jobs, job_id) == expected
     assert leftovers(tmp_path) == []
+
+
+def test_the_next_job_starts_while_a_cancelled_one_still_fetches(
+    stepwise, tmp_path, remote_engine, monkeypatch
+):
+    start, end = stepwise
+    server = remote_engine.app.state.jobs
+    requested, release = threading.Event(), threading.Event()
+    download = RemoteClient.download_checkpoint
+
+    def slow(self, job_id, step, destination):
+        requested.set()
+        assert release.wait(60)
+        download(self, job_id, step, destination)
+
+    monkeypatch.setattr(RemoteClient, "download_checkpoint", slow)
+    jobs, runner, first = start("001000")
+    second = jobs.submit(remote_request()).id
+    try:
+        assert wait_for(lambda: first in runner._fetchers and server.checkpoints(server.list()[0].id), 30)
+        jobs.cancel(first)
+        assert requested.wait(30)
+        assert jobs.get(first).state == "cancelled" and steps(jobs, first) == []
+        assert wait_for(lambda: any("queued on gpu1" in line for line in jobs.logs(second)), 30)
+    finally:
+        release.set()
+    runner.wait(first)
+    assert steps(jobs, first) == [1000]
+    end(0)
+    runner.wait(second)
+    assert jobs.get(second).state == "done" and steps(jobs, second) == [1000]
+    assert leftovers(tmp_path) == []
+
+
+def test_a_cancelled_job_ends_even_if_the_server_is_slow_to_stop_its_trainer(stepwise, monkeypatch):
+    start, _ = stepwise
+    jobs, runner, job_id = start("001000")
+    cancel, release = RemoteClient.cancel, threading.Event()
+
+    def slow_cancel(self, remote_id):
+        release.wait(60)
+        cancel(self, remote_id)
+
+    monkeypatch.setattr(RemoteClient, "cancel", slow_cancel)
+    try:
+        assert wait_for(lambda: job_id in runner._fetchers, 30)
+        jobs.cancel(job_id)
+        assert wait_for(lambda: jobs.get(job_id).state == "cancelled", 30)
+        assert not release.is_set()
+    finally:
+        release.set()
+    runner.wait(job_id)
+    assert steps(jobs, job_id) == [1000]
 
 
 def test_a_download_cut_during_training_is_repeated_at_the_end(stepwise, tmp_path, monkeypatch):
@@ -592,7 +645,9 @@ def test_a_download_cut_during_training_is_repeated_at_the_end(stepwise, tmp_pat
 
 
 @pytest.mark.parametrize("training", [True, False])
-def test_shutdown_ends_a_download_that_waits_for_the_server(stepwise, tmp_path, monkeypatch, training):
+def test_shutdown_ends_a_download_that_waits_for_the_server(
+    stepwise, tmp_path, remote_engine, monkeypatch, training
+):
     start, end = stepwise
     requested, release = threading.Event(), threading.Event()
 
@@ -612,5 +667,8 @@ def test_shutdown_ends_a_download_that_waits_for_the_server(stepwise, tmp_path, 
         assert not any(t.name.startswith("nexarm-fetch-") for t in threading.enumerate())
         assert jobs.get(job_id).state == "cancelled"
         assert steps(jobs, job_id) == [] and leftovers(tmp_path) == []
+        server = remote_engine.app.state.jobs
+        for checkpoint in server.checkpoints(server.list()[0].id):  # the log says where they still are
+            assert any(line.endswith(f"still on gpu1: {checkpoint['path']}") for line in jobs.logs(job_id))
     finally:
         release.set()

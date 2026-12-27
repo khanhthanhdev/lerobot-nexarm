@@ -36,9 +36,9 @@ logger = logging.getLogger(__name__)
 
 TERMINAL = ("done", "failed", "cancelled")
 MAX_POLL_FAILURES = 5
-# How long a cancelled job stays open to bring back checkpoints that are not here yet: enough for the newest
-# one (about 200 MB for ACT) at 100 Mbit/s. The next queued job waits for it.
-CANCEL_FETCH_S = 30.0
+# A cancelled job is reported as cancelled after this long even if the server has not confirmed it: its trainer
+# gets 15 s to exit, and the network may be slow. Until the server confirms, it refuses to replace the dataset.
+CANCEL_REPORT_S = 2.0
 _CHECKPOINT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
@@ -171,15 +171,25 @@ class CheckpointFetcher:
     """Downloads a remote job's checkpoints on its own thread and connection, while it trains and after."""
 
     def __init__(
-        self, base_url: str, remote_id: str, output_dir: Path, scratch: Path, sink: JobSink, poll_s: float
+        self,
+        base_url: str,
+        server_name: str,
+        remote_id: str,
+        output_dir: Path,
+        scratch: Path,
+        sink: JobSink,
+        poll_s: float,
     ) -> None:
         self._client = RemoteClient(base_url)  # not shared: stopping a download cuts its connection
+        self._server_name = server_name
         self._remote_id = remote_id
         self._root = (output_dir / "checkpoints").resolve()
         self._scratch = scratch
         self._sink = sink
         self._poll_s = poll_s
+        self._listed: list[dict[str, Any]] = []  # the server's checkpoints, oldest first
         self._fetched: set[str] = set()
+        self._failures: dict[str, Exception] = {}  # by checkpoint path, from the fetch after the job ended
         self._succeeded = False
         self._error: Exception | None = None
         self._ended = threading.Event()  # the remote job reached a final state
@@ -190,14 +200,18 @@ class CheckpointFetcher:
     def finish(self, error: str | None, cancel: threading.Event) -> str | None:
         """Fetch what is missing now that the job ended with ``error``; returns the job's final error.
 
-        A cancelled job gets ``CANCEL_FETCH_S`` for this. A cancel that arrives during it stops it at once.
+        A cancelled job is reported as cancelled first, so the next one starts while its checkpoints are still
+        coming. A cancel that arrives after training ended can only mean the download, and stops it.
         """
         self._succeeded = error is None
         self._ended.set()
-        already_cancelled = cancel.is_set()
-        deadline = time.monotonic() + CANCEL_FETCH_S
+        if error == "cancelled" or cancel.is_set():
+            self._sink.exit("cancelled")
+            self._thread.join()  # engine shutdown stops the download
+            self._sink.changed()
+            return "cancelled"
         while self._thread.is_alive():
-            if cancel.is_set() and (not already_cancelled or time.monotonic() > deadline):
+            if cancel.is_set():
                 self.close()
                 break
             self._thread.join(0.1)
@@ -208,6 +222,9 @@ class CheckpointFetcher:
         if self._error is not None:
             raise self._error
         return None
+
+    def report_cancelled(self) -> None:
+        self._sink.exit("cancelled")  # ignored when the job already ended
 
     def stop(self) -> None:
         """End the running download; its partial files are removed by the fetching thread."""
@@ -225,7 +242,8 @@ class CheckpointFetcher:
             while not self._ended.wait(self._poll_s):
                 try:
                     # lerobot-train writes one checkpoint after another, so all but the newest are complete.
-                    for checkpoint in reversed(self._client.checkpoints(self._remote_id)[:-1]):
+                    self._listed = self._client.checkpoints(self._remote_id)
+                    for checkpoint in reversed(self._listed[:-1]):
                         if self._ended.is_set():
                             break
                         if checkpoint["path"] not in tried:
@@ -237,26 +255,36 @@ class CheckpointFetcher:
                 self._fetch_missing()
         except Exception as exc:
             logger.warning("remote job %s: could not list its checkpoints: %s", self._remote_id, exc)
+            self._sink.line(f"[remote] could not list the checkpoints on the server: {exc}", parse=False)
             self._error = exc
         finally:
             self._client.close()
+            self._report_missing()
 
     def _fetch_missing(self) -> None:
-        checkpoints = self._client.checkpoints(self._remote_id)
-        for checkpoint in reversed(checkpoints):
+        self._listed = self._client.checkpoints(self._remote_id)
+        for checkpoint in reversed(self._listed):
             if checkpoint["path"] in self._fetched:
                 continue
             try:
                 # The newest checkpoint of a job that was killed may be half written.
-                self._fetch(checkpoint, verify=not self._succeeded and checkpoint is checkpoints[-1])
+                self._fetch(checkpoint, verify=not self._succeeded and checkpoint is self._listed[-1])
             except Exception as exc:  # one bad checkpoint must not cost the user the others
                 self._error = self._error or exc
-                reason = "stopped" if self._stopped.is_set() else exc
-                self._sink.line(
-                    f"[remote] checkpoint {checkpoint['path']} was not downloaded: {reason}", parse=False
-                )
+                self._failures[checkpoint["path"]] = exc
                 if self._stopped.is_set() or isinstance(exc, httpx.TimeoutException):
                     return
+
+    def _report_missing(self) -> None:
+        """Name every checkpoint that only the server has, and where."""
+        for checkpoint in self._listed:
+            path = checkpoint["path"]
+            if path not in self._fetched:
+                reason = "stopped" if self._stopped.is_set() else self._failures.get(path, "not tried")
+                self._sink.line(
+                    f"[remote] checkpoint not downloaded ({reason}); it is still on {self._server_name}: {path}",
+                    parse=False,
+                )
 
     def _fetch(self, checkpoint: dict[str, Any], verify: bool = False) -> None:
         name = PurePath(checkpoint["path"].replace("\\", "/")).parent.name
@@ -328,8 +356,13 @@ class RemoteRunner(JobRunner):
     def cancel(self, job_id: str) -> None:
         with self._lock:
             event = self._cancel.get(job_id)
+            fetcher = self._fetchers.get(job_id)
         if event is not None:
             event.set()
+        if fetcher is not None:  # submitted; before that, the job ends when its upload does
+            timer = threading.Timer(CANCEL_REPORT_S, fetcher.report_cancelled)
+            timer.daemon = True
+            timer.start()
 
     def shutdown(self) -> None:
         with self._lock:
@@ -382,7 +415,7 @@ class RemoteRunner(JobRunner):
                 remote = client.submit(remote_request.model_dump(mode="json"))
                 sink.line(f"[remote] job {remote['id']} queued on {server.name}", parse=False)
                 fetcher = CheckpointFetcher(
-                    base_url, remote["id"], output_dir, self._scratch, sink, self._poll_s
+                    base_url, server.name, remote["id"], output_dir, self._scratch, sink, self._poll_s
                 )
                 with self._lock:
                     self._fetchers[job.id] = fetcher
@@ -451,7 +484,10 @@ class RemoteRunner(JobRunner):
                 continue
             if job["state"] in TERMINAL:
                 break
-            time.sleep(self._poll_s)
+            if cancel_sent:
+                time.sleep(min(self._poll_s, 0.2))  # the server is ending the job
+            else:
+                cancel.wait(self._poll_s)
         if job["state"] == "cancelled":
             return "cancelled"
         if job["state"] == "failed":
