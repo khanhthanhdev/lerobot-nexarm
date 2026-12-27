@@ -1,5 +1,7 @@
 """NexArm adapter of the ChArUco calibration runner: wrist-camera kinematics and raw <-> joint conversion."""
 
+from types import SimpleNamespace
+
 import mujoco
 import numpy as np
 import pytest
@@ -60,3 +62,73 @@ def test_arm_backend_converts_raw_ticks_through_the_joint_mapping():
     np.testing.assert_allclose(
         arm.to_raw(np.r_[arm.park_pose(), 0.0])["shoulder_lift.pos"], cc.DEFAULT_PARK_RAW[1]
     )
+
+
+def test_sweep_planning_refuses_an_arm_away_from_park(monkeypatch):
+    arm = cc.NexArmArm("unused", cc.load_joint_mapping(cc.DEFAULT_JOINT_MAPPING_PATH), cc.NexArmKinematics())
+    sagging = arm.park_pose() + np.radians([0, 2, 0, 0, 0])
+    monkeypatch.setattr(arm, "read_still", lambda: sagging)
+    np.testing.assert_array_equal(cc.require_park(arm), sagging)
+    monkeypatch.setattr(arm, "read_still", lambda: arm.park_pose() - np.radians([0, 0, 8, 0, 0]))
+    with pytest.raises(SystemExit, match="elbow_flex -8.0"):
+        cc.require_park(arm)
+
+
+def test_park_path_may_rise_from_the_table_but_not_dip_toward_it():
+    kin = cc.NexArmKinematics()
+    high = np.zeros(5)
+    low = np.array([0.0, -0.6, 0.8, 0.0, 0.0])  # reaching forward and down over the table
+    assert kin.lowest_point(low) < cc.PARK_CLEARANCE_M < kin.lowest_point(high)
+    cc.check_park_path(kin, low, high)
+    with pytest.raises(SystemExit, match="above the table"):
+        cc.check_park_path(kin, high, low)
+
+
+def test_one_view_finds_a_wrist_camera_tilted_away_from_the_model():
+    kin = cc.NexArmKinematics()
+    spec = cc.clib.board_spec_from_args(cc.parse_args(["generate-board"]))
+    points = spec.corner_obj_points()
+    q = np.radians([-14, 15, 5, 92, 6])
+    mount = kin.t_ee_cam_prior()
+    mount[:3, :3] = mount[:3, :3] @ cc.cv2.Rodrigues(np.radians([25.0, 3.0, -2.0]))[0]
+    x, y, yaw = 0.0, -0.21, np.pi
+    board = cc.clib.make_se3(cc.cv2.Rodrigues(np.array([0, 0, yaw]))[0] @ cc.GL_TO_CV, np.zeros(3))
+    board[:3, 3] = np.array([x, y, 0.002]) - board[:3, :3] @ points.mean(axis=0)
+    pixels = cc._project(points, np.linalg.inv(kin.fk(q) @ mount) @ board, (430, 320, 240, -0.35, 0.0))
+    seen = SimpleNamespace(n_corners=len(points), corner_ids=np.arange(len(points)), corners_px=pixels)
+
+    # The top camera places the board to about a centimetre.
+    start = cc.estimate_wrist_start(kin, q, seen, spec, np.array([x + 0.01, y - 0.01, yaw + 0.02]))
+    assert start["lens"][0] == pytest.approx(430, rel=0.1)
+    off = np.linalg.inv(mount) @ np.array(start["T_ee_cam"])
+    assert np.degrees(cc.clib.rot_angle_rad(off[:3, :3])) < 6
+
+    flipped = SimpleNamespace(**{**vars(seen), "corners_px": pixels[::-1]})
+    with pytest.raises(SystemExit, match="does not fit"):
+        cc.estimate_wrist_start(kin, q, flipped, spec, np.array([x, y, yaw]))
+
+
+@pytest.mark.parametrize(
+    ("degrees", "is_clear"),
+    [
+        ((-14, 15, 5, 92, 6), True),  # raised over the board
+        (
+            (-38.1, 64.4, 56.8, 53.3, 63),
+            False,
+        ),  # elbow 3 cm from the panel behind the arm, without touching it
+        ((-67.7, -22, 55.1, 70.4, 33.8), False),  # jaws against the arm's own turret
+    ],
+)
+def test_sweep_poses_keep_their_distance_from_the_workcell(degrees, is_clear):
+    assert cc.workcell_clearance()(np.radians(degrees)) == is_clear
+
+
+def test_a_solution_that_misses_the_pictures_cannot_reach_the_sim(tmp_path):
+    result = tmp_path / "calibration_result.json"
+    result.write_text('{"eye_in_hand": {"reproj_rmse_px": 1.2}}')
+    cc.reject_bad_result(tmp_path)
+    assert result.is_file()
+    result.write_text('{"eye_in_hand": {"reproj_rmse_px": 54.2}}')
+    with pytest.raises(SystemExit, match="REJECTED"):
+        cc.reject_bad_result(tmp_path)
+    assert not result.exists()

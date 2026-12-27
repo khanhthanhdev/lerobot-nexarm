@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import mujoco
@@ -22,6 +23,7 @@ from lerobot_robot_nexarm.nexarm_sim import (
     mjcf_pos_xyaxes_to_cv_pose,
 )
 from lerobot_robot_nexarm.nexarm_sim.mujoco_backend import NexArmMujocoBackend, resolve_model_path
+from lerobot_robot_nexarm.nexarm_sim.workspace_calibration import charuco_session_intrinsics
 from tools.nexarm import roboras_calibrate as rc
 
 
@@ -129,6 +131,29 @@ def test_workspace_calibration_save_load_and_mapping_check(tmp_path: Path):
 
     with pytest.raises(ValueError, match="joint mapping"):
         WorkspaceCalibration.load(out, joint_mapping_version="wrong-version-v0")
+
+
+def test_charuco_session_uses_measured_lenses_and_only_accepted_offsets(tmp_path: Path):
+    def lens(fy: float) -> dict:
+        return {"K": [[fy, 0, 320], [0, fy, 240], [0, 0, 1]], "D": [0] * 5}
+
+    (tmp_path / "sweep").mkdir()
+    (tmp_path / "sweep/samples.json").write_text(json.dumps({"camera": "wrist", "intrinsics": None}))
+    (tmp_path / "intrinsics_wrist.json").write_text(json.dumps(lens(240.0)))
+    world = [{"name": "front", "intrinsics": lens(480.0)}, {"name": "top", "intrinsics": None}]
+    (tmp_path / "session_info.json").write_text(json.dumps({"world_cameras": world}))
+    result = {
+        "eye_in_hand": {"T_ee_cam": np.eye(4).tolist()},
+        "world_cameras": {"front": {"T_base_cam": np.eye(4).tolist()}},
+        "joint_zero_offsets": {"accepted": False, "dq_rad": [0.1] * 5},
+    }
+    intrinsics = charuco_session_intrinsics(tmp_path)
+    ws = WorkspaceCalibration.from_charuco_result(result, intrinsics_by_cam=intrinsics)
+    assert ws.cameras["wrist"].fovy_deg == pytest.approx(90.0)
+    assert ws.cameras["front"].fovy_deg == pytest.approx(53.1301, abs=1e-3)
+    assert ws.joint_zero_offsets_rad == {}
+    result["joint_zero_offsets"]["accepted"] = True
+    assert WorkspaceCalibration.from_charuco_result(result).joint_zero_offsets_rad["elbow_flex"] == 0.1
 
 
 def test_apply_workspace_calibration_and_saep_randomize_domain():

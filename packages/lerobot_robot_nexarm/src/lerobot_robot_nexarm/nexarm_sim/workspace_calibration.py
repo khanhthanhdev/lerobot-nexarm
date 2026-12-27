@@ -52,6 +52,7 @@ __all__ = [
     "SaepDistribution",
     "WorkspaceCalibration",
     "apply_workspace_to_mjcf",
+    "charuco_session_intrinsics",
     "compute_godambe_covariance",
     "compute_saep_projection",
     "cv_pose_to_mjcf_pos_xyaxes",
@@ -319,7 +320,8 @@ class WorkspaceCalibration:
 
         offsets: dict[str, float] = {}
         jzo = result.get("joint_zero_offsets") or {}
-        if jzo.get("dq_rad"):
+        # The solver reports rejected offsets too; its camera poses then assume none.
+        if jzo.get("accepted") and jzo.get("dq_rad"):
             dq = list(jzo["dq_rad"])
             for joint_name, val in zip(ARM_JOINTS, dq, strict=False):
                 offsets[joint_name] = float(val)
@@ -332,6 +334,21 @@ class WorkspaceCalibration:
             joint_mapping=joint_mapping_version,
             source={"kind": "charuco_result"},
         )
+
+
+def charuco_session_intrinsics(session_dir: Path | str) -> dict[str, dict[str, Any]]:
+    """Each camera's lens (``K``, ``D``) in a ChArUco session; ``calibration_result.json`` does not hold them."""
+    session = Path(session_dir)
+    info = json.loads((session / "session_info.json").read_text(encoding="utf-8"))
+    sweep = json.loads((session / "sweep" / "samples.json").read_text(encoding="utf-8"))
+    lenses = {cam["name"]: cam.get("intrinsics") for cam in info.get("world_cameras") or []}
+    lenses[sweep["camera"]] = sweep.get("intrinsics")
+    if not lenses[sweep["camera"]]:
+        # Without a lens calibrated beforehand, the solver fits one from the sweep and saves it here.
+        fitted = session / f"intrinsics_{sweep['camera']}.json"
+        if fitted.is_file():
+            lenses[sweep["camera"]] = json.loads(fitted.read_text(encoding="utf-8"))
+    return {name: lens for name, lens in lenses.items() if lens and "K" in lens}
 
 
 def compute_godambe_covariance(

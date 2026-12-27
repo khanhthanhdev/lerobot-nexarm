@@ -65,6 +65,8 @@ uv run python examples/nexarm/rollout.py --follower-port /dev/ttyUSB1 --front-ca
     --policy-path <checkpoint> --task "<training prompt>"
 ```
 
+On the collection rig, `scripts/nexarm/calibrate.sh` runs the real-arm, camera and fitting steps with its ports and cameras filled in, one step per call: `calibrate.sh help` lists them in order. Set `LEADER_PORT` and `FOLLOWER_PORT` when the USB numbers are swapped.
+
 Every sim tool uses the standard joint mapping `sim/calibration/joint_mapping.json` by default, so the commands need no `--joint-mapping`. Only with a mapping you re-measured for another arm do you pass your file ([Step 0](#step-0-before-you-start)). Recording, the generators, the sim and rollout all run at 20 fps by default, so the commands need no `--fps`; a checkpoint trained on older 30 fps data needs `--fps 30` at rollout ([Control rate](rollout.md#control-rate)).
 
 ## Calibration files and where they are used
@@ -366,30 +368,36 @@ Known open point: the `front` and `top` cameras of `bowl_stack_scene.xml` are fi
 - the table height;
 - small joint zero offsets on top of the standard joint mapping.
 
+`scripts/nexarm/calibrate.sh` runs each step with the rig's ports and cameras; the raw commands are in the tool's `--help`:
+
 ```bash
-uv run python tools/nexarm/charuco_calibration.py generate-board               # outputs/charuco/board_a4.pdf
-uv run python tools/nexarm/charuco_calibration.py wave-calibrate --camera front=0
-uv run python tools/nexarm/charuco_calibration.py wave-calibrate --camera wrist=1 --fourcc ""
-S=outputs/charuco/session
-uv run python tools/nexarm/charuco_calibration.py discover \
-    --wrist-cam wrist=1:$S/intrinsics_wrist.json --world-cam front=0:$S/intrinsics_front.json --world-cam top=rs://
-uv run python tools/nexarm/charuco_calibration.py sweep-capture --port /dev/ttyUSB1 --confirm-motion \
-    --wrist-cam wrist=1:$S/intrinsics_wrist.json --world-cam front=0:$S/intrinsics_front.json --world-cam top=rs://
+uv run python tools/nexarm/charuco_calibration.py generate-board   # outputs/charuco/board_a4.pdf
+./scripts/nexarm/calibrate.sh check        # ports, cameras, board corners; no motion
+./scripts/nexarm/calibrate.sh lens-front   # wave the board by hand
+./scripts/nexarm/calibrate.sh lens-wrist
+./scripts/nexarm/calibrate.sh park         # the arm MOVES, after you type YES
+./scripts/nexarm/calibrate.sh discover     # plans the sweep; no motion
+./scripts/nexarm/calibrate.sh sweep        # the arm MOVES, after you type YES
+./scripts/nexarm/calibrate.sh preview      # camera changes, not written
+./scripts/nexarm/calibrate.sh apply
 ```
 
 Prepare the board and the rig first:
 
 1. Print the PDF at 100 % (Actual size). Check that its ruler bar measures 100.0 mm; if it does not, pass the ratio as `--scale-x` and `--scale-y` to every command.
 2. Tape the board flat on the table, centred on the middle bowl slot, 26 cm in front of the pan axis.
-3. In `wave-calibrate`, wave the board by hand in front of one camera while the arm stays still. Give the wrist camera its own lens calibration too: in simulation, fitting its lens from the sweep alone left errors of centimetres, against about 1 mm with the lens calibrated first.
-4. `discover` plans 20 sweep poses and checks each with IK before anything moves.
+3. In `wave-calibrate`, wave the board by hand in front of one camera while the arm stays still. Fix the paper to something rigid: a sheet that sagged in the hand gave a 2 px error and a useless lens, and the tool now rejects a fit above 1 px. The wrist camera's lens is focused by hand; focus it on the board before this step and do not touch it afterwards. For the wrist, keep the board near and tilt it left, right, up and down. Give the wrist camera its own lens calibration too: in simulation, fitting its lens from the sweep alone left errors of centimetres, against about 1 mm with the lens calibrated first.
+4. Run `park` before `discover`. `park` reads the pose with the servos off, refuses a path that comes within 3 cm of the table, and moves at 0.25 rad/s after you type YES. It checks the path against the table only, so clear everything else.
+5. `discover` locates the board from the arm's measured pose, plans 20 sweep poses and checks each with IK before anything moves. `discover` and `sweep-capture` stop if the arm is more than 5° from park.
 
 `sweep-capture` moves the arm, at most 0.5 rad/s:
 
 - It turns the wrist up to ±90°. Check that the wrist camera cable allows that, or pass `--max-wrist-roll-deg` to `discover`.
 - It ends at a raised look-down park pose with torque still on. Lower the arm before you power it off.
 
-The report and `outputs/charuco/robot_calibration.json` hold the results; `solve` recomputes them offline from a session, on Linux or Windows. In a simulated sweep the solved wrist camera was within 1.5 mm and 0.15° of the truth and the table within 0.6 mm. The `top` camera pose came out about 1.5 cm and 1° off, because a single straight-down view hardly separates tilt from sideways shift. You can apply the solved poses directly to the scene XML (preserving comments and validating with MuJoCo) using `apply-mjcf`, then check them in the overlay below:
+The report and `outputs/charuco/robot_calibration.json` hold the results; `solve` recomputes them offline from a session, on Linux or Windows. In a simulated sweep the solved wrist camera was within 1.5 mm and 0.15° of the truth and the table within 0.6 mm. The `top` camera pose came out about 1.5 cm and 1° off, because a single straight-down view hardly separates tilt from sideways shift. One board cannot show a zero offset of `shoulder_pan`: it turns the whole solved scene about the pan axis by the same angle.
+
+The solved joint offsets are reported only. No sim tool reads them: when one exceeds about 0.5°, re-measure the joint mapping (Step 0). You can apply the solved poses and the measured lenses' `fovy` directly to the scene XML (preserving comments and validating with MuJoCo) using `apply-mjcf`, then check them in the overlay below:
 
 ```bash
 uv run python tools/nexarm/charuco_calibration.py apply-mjcf --dry-run
@@ -410,7 +418,7 @@ uv run python tools/nexarm/charuco_calibration.py apply-mjcf \
 # Zero-hardware synthetic verification in MuJoCo
 uv run python tools/nexarm/roboras_calibrate.py smoke-test
 
-# Fit from a ChArUco session (requires observations.json exported per pose)
+# Fit from a ChArUco session (sweep-capture and solve write its observations.json)
 uv run python tools/nexarm/roboras_calibrate.py fit-from-charuco \
     --session-dir outputs/charuco/session \
     --out outputs/calibration/nexarm_workspace_calibration.json

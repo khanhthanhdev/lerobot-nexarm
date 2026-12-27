@@ -30,6 +30,7 @@ from lerobot_robot_nexarm.nexarm_sim.workspace_calibration import (
     CameraPoseCalibration,
     WorkspaceCalibration,
     apply_workspace_to_mjcf,
+    charuco_session_intrinsics,
     cv_pose_to_mjcf_pos_xyaxes,
     fit_joint_workspace_and_saep,
     mjcf_pos_xyaxes_to_cv_pose,
@@ -239,12 +240,14 @@ def _load_charuco_observations(
             f"No calibration_result.json found at {result_path}. Run charuco_calibration.py sweep-capture/solve first."
         )
     result = json.loads(result_path.read_text(encoding="utf-8"))
-    ws_init = WorkspaceCalibration.from_charuco_result(result, xml_path=xml_path)
+    ws_init = WorkspaceCalibration.from_charuco_result(
+        result, xml_path=xml_path, intrinsics_by_cam=charuco_session_intrinsics(session_dir)
+    )
     obs_path = session_dir / "observations.json"
     if not obs_path.is_file():
         raise FileNotFoundError(
             f"No observations.json found at {obs_path}. "
-            "Export per-pose corner projections (cluster_id, camera, q_arm, points_world, uv) to run joint MAP fit."
+            "charuco_calibration.py sweep-capture and solve write it."
         )
     raw_obs = json.loads(obs_path.read_text(encoding="utf-8"))
     return list(raw_obs), ws_init.cameras
@@ -287,7 +290,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_smoke_test(scene_xml=args.scene_xml, seed=args.seed)
     if args.cmd == "fit-from-charuco":
         obs, nominal_cams = _load_charuco_observations(args.session_dir, args.xml_path)
-        ws_cal = fit_joint_workspace_and_saep(obs, args.xml_path, nominal_cams)
+        # The lenses are measured, and the fixed cameras' single view cannot tell fovy from distance.
+        ws_cal = fit_joint_workspace_and_saep(obs, args.xml_path, nominal_cams, cam_fovy_sigma_deg=0.3)
         ws_cal.save(args.out)
         _print_report(ws_cal)
         print(f"Saved {args.out}")
