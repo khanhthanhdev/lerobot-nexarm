@@ -9,6 +9,7 @@ import sys
 import time
 import types
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -28,7 +29,7 @@ from nexarm_service.jobs import (  # noqa: E402
     TrainRequest,
     parse_metric_line,
 )
-from tests.nexarm_service.fakes import FakeHardware  # noqa: E402
+from tests.nexarm_service.fakes import FakeBus, FakeHardware  # noqa: E402
 
 REST = [2000, 2100, 1900, 2050, 2048, 2000]
 PROFILE = {
@@ -513,3 +514,53 @@ def test_the_engine_never_installs_global_input_listeners():
     assert listener is None and set(events) == {"exit_early", "rerecord_episode", "stop_recording"}
     assert dagger._init_dagger_keyboard(None, None) is None
     assert dagger._init_dagger_pedal(None, None) is None
+
+
+@pytest.mark.parametrize(("kind", "repo_id"), [("eval", "me/eval_run"), ("coaching", "me/fixes")])
+def test_recorded_sessions_start_on_the_real_library(kind, repo_id, datasets_root, tmp_path, monkeypatch):
+    """The names the desktop sends, through ``lerobot.rollout`` itself: only the arms and the policy's size are fake."""
+    from lerobot.configs.types import FeatureType, PolicyFeature
+    from lerobot.policies.act.configuration_act import ACTConfig
+    from lerobot.policies.act.modeling_act import ACTPolicy
+    from lerobot.policies.act.processor_act import make_act_pre_post_processors
+
+    config = ACTConfig(
+        input_features={
+            "observation.state": PolicyFeature(FeatureType.STATE, (6,)),
+            "observation.images.front": PolicyFeature(FeatureType.VISUAL, (3, 48, 64)),
+        },
+        output_features={"action": PolicyFeature(FeatureType.ACTION, (6,))},
+        device="cpu",
+        chunk_size=2,
+        n_action_steps=2,
+        dim_model=16,
+        n_heads=2,
+        dim_feedforward=16,
+        n_encoder_layers=1,
+        n_vae_encoder_layers=1,
+        latent_dim=4,
+        pretrained_backbone_weights=None,
+    )
+    ckpt = write_checkpoint(tmp_path / "job", "000100", "me/demo")
+    ACTPolicy(config).save_pretrained(ckpt)
+    for processor in make_act_pre_post_processors(config):
+        processor.save_pretrained(ckpt)
+
+    hw = FakeHardware(follower_pos=REST)
+    leader = MagicMock(bus=FakeBus(REST), feedback_features={})
+    monkeypatch.setattr("lerobot.rollout.context.make_robot_from_config", lambda cfg: hw.camera_follower)
+    monkeypatch.setattr("lerobot.rollout.context.make_teleoperator_from_config", lambda cfg: leader)
+    params = {"checkpoint": str(ckpt), "repo_id": repo_id, "task": "t", "fps": 10, "num_episodes": 1}
+    with TestClient(create_app(tmp_path / "home", hardware=hw, datasets_root=datasets_root)) as client:
+        client.put(f"{API_PREFIX}/profiles/bench", json=PROFILE)
+        resp = client.post(
+            f"{API_PREFIX}/sessions",
+            json={"kind": kind, "profile": "bench", "params": {**params, "episode_time_s": 0.5}},
+        )
+        assert resp.status_code == 201, resp.text
+        assert wait_for(lambda: hw.camera_follower.sent)
+        stopped = client.delete(f"{API_PREFIX}/sessions/{resp.json()['id']}").json()
+        assert stopped["state"] == "stopped", stopped["error"]
+        # Listed under the name that was asked for, so eval_ still tells evaluation data from training data.
+        listed = {d["repo_id"] for d in client.get(f"{API_PREFIX}/datasets").json()}
+    assert listed == {"me/demo", repo_id}

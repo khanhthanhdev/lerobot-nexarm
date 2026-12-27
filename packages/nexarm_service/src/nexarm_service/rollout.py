@@ -47,6 +47,16 @@ def new_episodic_events() -> dict[str, bool]:
     return {"exit_early": False, "rerecord_episode": False, "stop_recording": False}
 
 
+def library_dataset_name(repo_id: str) -> str:
+    """The name ``lerobot.rollout`` is given for the dataset ``repo_id``: it refuses any that lacks ``rollout_``.
+
+    Only the library's memory and log hold it. The recording is written to ``root``, whose folder is the dataset's
+    name everywhere else, so it keeps the ``eval_`` that sets evaluation data apart from training data.
+    """
+    owner, name = repo_id.split("/", 1)
+    return f"{owner}/rollout_{name}"
+
+
 class RolloutApi:
     """Thin seam over ``lerobot.rollout`` so tests can run the worker without a policy or a robot."""
 
@@ -72,7 +82,7 @@ class RolloutApi:
             if (datasets_root / repo_id).exists():
                 raise ValueError(f"{repo_id} already exists; pick a new eval dataset name")
             dataset = DatasetRecordConfig(
-                repo_id=repo_id,
+                repo_id=library_dataset_name(repo_id),
                 single_task=task,
                 root=datasets_root / repo_id,
                 fps=int(params.get("fps", DEFAULT_FPS)),
@@ -92,7 +102,7 @@ class RolloutApi:
                 raise ValueError(f"{repo_id} already exists; pick a new dataset name")
             episodes = int(params.get("num_episodes", 10))
             dataset = DatasetRecordConfig(
-                repo_id=repo_id,
+                repo_id=library_dataset_name(repo_id),
                 single_task=task,
                 root=datasets_root / repo_id,
                 fps=int(params.get("fps", DEFAULT_FPS)),
