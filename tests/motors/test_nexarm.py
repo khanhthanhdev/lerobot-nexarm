@@ -17,6 +17,8 @@ import pytest
 
 pytest.importorskip("serial", reason="pyserial is required (install lerobot[hardware])")
 
+import serial  # noqa: E402
+
 from lerobot_robot_nexarm.motors.nexarm import (  # noqa: E402
     CMD_LEROBOT_MODE,
     CMD_READ_POS,
@@ -150,6 +152,43 @@ def test_read_positions_retries_then_times_out() -> None:
     assert send.call_count == 3
 
 
+def _bus_with_reply(positions: list[int]) -> NexArmMotorsBus:
+    """A bus whose port already holds the reply to a position read."""
+    reply = build_frame(SYSTEM_ID, CMD_READ_POS, struct.pack("<6h", *positions))
+    bus = NexArmMotorsBus("/dev/null")
+    bus._serial = MagicMock(is_open=True, in_waiting=len(reply))
+    bus._serial.read.return_value = reply
+    return bus
+
+
+def test_a_late_write_is_sent_again_and_a_blocked_port_still_fails() -> None:
+    """pyserial raises "Write timeout" for bytes that left in time if the thread got to run again late."""
+    bus = _bus_with_reply([2048] * 6)
+    late = serial.SerialTimeoutException("Write timeout")
+    bus._serial.write.side_effect = [late, None, late, None]
+    bus.write_positions([2048] * 6)
+    assert bus.read_positions() == [2048] * 6
+
+    bus._serial.write.side_effect = late
+    with pytest.raises(serial.SerialTimeoutException):
+        bus.write_positions([2048] * 6)
+
+
+def test_leaving_lerobot_mode_is_never_sent_twice() -> None:
+    """The first CMD 68/0 leaves bridge mode; in normal mode a second one restarts the follower's ESP32."""
+    bus = _bus_with_reply([2048] * 6)
+    bus._serial.write.side_effect = serial.SerialTimeoutException("Write timeout")
+    with pytest.raises(serial.SerialTimeoutException):
+        bus.exit_lerobot_mode()
+    bus._serial.write.assert_called_once()
+
+
+def test_a_reply_that_came_in_time_is_read_by_a_thread_that_wakes_up_late() -> None:
+    bus = _bus_with_reply([2000] * 6)
+    with patch("lerobot_robot_nexarm.motors.nexarm.time.monotonic", side_effect=[0.0, 1.0]):
+        assert bus.read_positions(retries=1) == [2000] * 6
+
+
 def test_write_positions_clamps_and_encodes() -> None:
     bus = NexArmMotorsBus("/dev/null")
     with patch.object(bus, "_send") as send:
@@ -181,7 +220,7 @@ def test_control_commands(method: str, value: bool | None, command: int, expecte
 
     _, cmd, args = parse_frame(send.call_args.args[0])  # type: ignore[misc]
     assert (cmd, args) == (command, expected_args)
-    assert send.call_args.kwargs == {"expect_reply": False}
+    assert send.call_args.kwargs["expect_reply"] is False
 
 
 def test_torque_release_frames_match_the_vendor_desktop_app() -> None:

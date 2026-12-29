@@ -112,6 +112,7 @@ DEFAULT_FPS = 20
 DEFAULT_BAUDRATE = 1_000_000
 DEFAULT_TIMEOUT = 0.05
 REPLY_TIMEOUT = 0.15
+WRITE_ATTEMPTS = 3
 
 
 def build_frame(device_id: int, cmd: int, args: bytes = b"") -> bytes:
@@ -220,12 +221,21 @@ class NexArmMotorsBus:
         expect_reply: bool = True,
         reply_timeout: float = REPLY_TIMEOUT,
         expected_cmd: int | None = None,
+        attempts: int = WRITE_ATTEMPTS,
     ) -> tuple[int, bytes] | None:
         with self._lock:
             if self._serial is None or not self._serial.is_open:
                 raise ConnectionError("Serial port not open")
-            self._serial.reset_input_buffer()
-            self._serial.write(frame)
+            for attempt in range(attempts):
+                self._serial.reset_input_buffer()
+                try:
+                    self._serial.write(frame)
+                    break
+                except serial.SerialTimeoutException:
+                    # pyserial also raises this when the bytes left in time but this thread got to run again late.
+                    # Send the frame again: the arm can receive it twice, except where the caller allows one attempt.
+                    if attempt == attempts - 1:
+                        raise
             if not expect_reply:
                 return None
             return self._read_reply(reply_timeout, expected_cmd=expected_cmd)
@@ -238,7 +248,9 @@ class NexArmMotorsBus:
         assert self._serial is not None
         buf = bytearray()
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        while True:
+            # Checked before the buffer: a thread that wakes up late still finds a reply that came in time.
+            expired = time.monotonic() >= deadline
             avail = self._serial.in_waiting
             if avail:
                 buf.extend(self._serial.read(avail))
@@ -249,9 +261,10 @@ class NexArmMotorsBus:
                     cmd, args = result
                     if expected_cmd is None or cmd == expected_cmd:
                         return (cmd, args)
-            else:
+            if expired:
+                return None
+            if not avail:
                 time.sleep(0.001)
-        return None
 
     def _try_parse(self, buf: bytearray) -> tuple[int, bytes] | None:
         while len(buf) >= 6:
@@ -394,7 +407,7 @@ class NexArmMotorsBus:
     def exit_lerobot_mode(self) -> None:
         """Exit LeRobot mode (CMD 68). The vendor follower firmware ignores this in bridge mode and needs a restart."""
         frame = build_frame(SYSTEM_ID, CMD_LEROBOT_MODE, bytes([0]))
-        self._send(frame, expect_reply=False)
+        self._send(frame, expect_reply=False, attempts=1)  # a second one would restart the follower's ESP32
         time.sleep(0.1)
 
     def write_motion_params(self, acc: int, speed: int = 0) -> None:
