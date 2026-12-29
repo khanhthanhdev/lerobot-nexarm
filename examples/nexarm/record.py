@@ -42,6 +42,7 @@ from pathlib import Path
 
 from lerobot_robot_nexarm.camera_config import CameraSetupError, add_camera_args, build_camera_dicts
 from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS
+from lerobot_robot_nexarm.streaming_recording import ENCODER_THREADS, max_queued_frames, take_frames
 
 
 def parse_args():
@@ -65,14 +66,14 @@ def parse_args():
 
 def main():
     args = parse_args()
-    cameras_json = json.dumps(build_camera_dicts(args))
+    cameras = build_camera_dicts(args)
 
     cmd = [
         sys.executable,
         str(Path(__file__).with_name("record_collection.py")),
         "--robot.type=nexarm_follower",
         f"--robot.port={args.follower_port}",
-        f"--robot.cameras={cameras_json}",
+        f"--robot.cameras={json.dumps(cameras)}",
         "--teleop.type=nexarm_leader",
         f"--teleop.port={args.leader_port}",
         f"--dataset.repo_id={args.repo_id}",
@@ -85,6 +86,15 @@ def main():
     ]
 
     cmd.append(f"--dataset.push_to_hub={'true' if args.push_to_hub else 'false'}")
+    # Encode while recording so there is no wait after each episode. lerobot-record saves an episode even if
+    # the encoder dropped frames, so do this only when the queue can hold the whole take and never drops.
+    frames = take_frames(args.fps, args.episode_time)
+    if frames <= max_queued_frames(sum(c["width"] * c["height"] * 3 for c in cameras.values())):
+        cmd += [
+            "--dataset.streaming_encoding=true",
+            f"--dataset.encoder_threads={ENCODER_THREADS}",
+            f"--dataset.encoder_queue_maxsize={int(frames)}",
+        ]
     if args.rerun_save_path:
         cmd.append(f"--rerun_save_path={args.rerun_save_path}")
 

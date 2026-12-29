@@ -12,6 +12,7 @@ HuggingFace Inc. team), reimplemented around a thread-safe flag set instead of k
 """
 
 import logging
+import math
 import threading
 import time
 from pathlib import Path
@@ -29,6 +30,13 @@ from lerobot.utils.constants import ACTION, OBS_STR
 from lerobot.utils.feature_utils import build_dataset_frame, combine_feature_dicts
 from lerobot.utils.robot_utils import precise_sleep
 from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS
+from lerobot_robot_nexarm.streaming_recording import (
+    ENCODER_THREADS,
+    check_no_frames_dropped,
+    max_queued_frames,
+    save_complete_episode,
+    take_frames,
+)
 from nexarm_service.arm_worker import JOINT_PUBLISH_EVERY, ArmWorker, joint_update_payload
 from nexarm_service.dataset_store import valid_repo_id
 from nexarm_service.events import EventHub
@@ -66,6 +74,8 @@ class RecordingWorker(ArmWorker):
             num_episodes=int(params.get("num_episodes", 50)),
             video=bool(params.get("video", True)),
             push_to_hub=False,
+            streaming_encoding=True,
+            encoder_threads=ENCODER_THREADS,
         )
         if not valid_repo_id(self._cfg.repo_id):
             raise ValueError(f"{self._cfg.repo_id!r} is not a valid dataset name (expected owner/name)")
@@ -136,6 +146,10 @@ class RecordingWorker(ArmWorker):
             ),
         )
         cameras = len(follower.cameras)
+        bytes_per_tick = sum(math.prod(f["shape"]) for f in features.values() if len(f["shape"]) == 3)
+        queue_size = min(
+            max_queued_frames(bytes_per_tick), take_frames(self._cfg.fps, self._cfg.episode_time_s)
+        )
         writer_kwargs: dict[str, Any] = {
             "image_writer_processes": self._cfg.num_image_writer_processes,
             "image_writer_threads": self._cfg.num_image_writer_threads_per_camera * cameras,
@@ -144,7 +158,7 @@ class RecordingWorker(ArmWorker):
             "depth_encoder": self._cfg.depth_encoder,
             "encoder_threads": self._cfg.encoder_threads,
             "streaming_encoding": self._cfg.streaming_encoding,
-            "encoder_queue_maxsize": self._cfg.encoder_queue_maxsize,
+            "encoder_queue_maxsize": int(queue_size),
         }
         if self._resume:
             self._dataset = LeRobotDataset.resume(self._cfg.repo_id, root=self._root, **writer_kwargs)
@@ -191,20 +205,21 @@ class RecordingWorker(ArmWorker):
         while self._episodes_recorded < self._cfg.num_episodes and not self._stop.is_set():
             self._phase = "recording"
             outcome = self._episode(record=True, duration=self._cfg.episode_time_s)
-            if self._stop.is_set() or outcome == "rerecord":
+            if self._stop.is_set():
+                return  # clearing can wait seconds for the encoders; _finalize() does it once the arm is released
+            if outcome == "rerecord":
                 dataset.clear_episode_buffer()
-                if outcome == "rerecord":
-                    self._flags["rerecord"] = False
-                    continue
-                return
-            if self._frames == 0:
-                # Ended before its first frame (Finish or Exit early right away): nothing to save, and
-                # save_episode() refuses an empty episode.
+                self._flags["rerecord"] = False
+                continue
+            if self._frames < 2:
+                # Ended right away (Finish or Exit early): save_episode() refuses an empty episode, and with a
+                # single frame the encoder returns no image statistics, which makes the dataset unwritable.
+                dataset.clear_episode_buffer()
                 if self._flags["finish"]:
                     break
                 continue
             self._phase = "saving"
-            dataset.save_episode()
+            save_complete_episode(dataset, self._frames)
             self._episodes_recorded += 1
             self._events.publish(
                 "session_changed",
@@ -259,6 +274,7 @@ class RecordingWorker(ArmWorker):
                     "task": self._task,
                 }
                 dataset.add_frame(frame)
+                check_no_frames_dropped(dataset)
                 self._frames += 1
             precise_sleep(max(period - (time.perf_counter() - began), 0.0))
             if not self._paused.is_set():

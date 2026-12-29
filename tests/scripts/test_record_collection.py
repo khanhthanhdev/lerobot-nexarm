@@ -68,6 +68,22 @@ def test_without_collection_flags_the_wrapper_is_plain_lerobot_record(tmp_path):
     assert dataset.root == tmp_path / "session"
 
 
+def test_a_take_of_one_frame_is_repeated_and_not_saved(monkeypatch, tmp_path):
+    record_loop = lerobot_record.record_loop
+    takes = []
+
+    def first_take_ends_at_once(*, dataset=None, control_time_s, **kwargs):
+        if dataset is not None:
+            takes.append(control_time_s)
+            control_time_s = 1e-9 if len(takes) == 1 else control_time_s
+        record_loop(dataset=dataset, control_time_s=control_time_s, **kwargs)
+
+    monkeypatch.setattr(lerobot_record, "record_loop", first_take_ends_at_once)
+    dataset = wrapper.record_collection(make_config(tmp_path))
+    assert len(takes) == 2
+    assert dataset.num_episodes == 1 and dataset.num_frames > 1
+
+
 class _StoppedListener:
     def stop(self):
         pass

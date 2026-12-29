@@ -133,6 +133,27 @@ def _rerun_saved_to(path: str | None):
         lerobot_record.init_visualization = original
 
 
+@contextmanager
+def _too_short_takes_repeated():
+    """Make ``lerobot-record`` repeat a take that ended before its second frame instead of saving it.
+
+    It fails on an empty take, and streaming encoding returns no image statistics for a single frame, which
+    makes the metadata of the episodes around it unwritable.
+    """
+    original = lerobot_record.record_loop
+
+    def record_loop_checked(*, events: dict, dataset: LeRobotDataset | None = None, **kwargs) -> None:
+        original(events=events, dataset=dataset, **kwargs)
+        if dataset is not None and dataset.writer.episode_buffer["size"] < 2:
+            events["rerecord_episode"] = True
+
+    lerobot_record.record_loop = record_loop_checked
+    try:
+        yield
+    finally:
+        lerobot_record.record_loop = original
+
+
 def _open_dataset(cfg: RecordConfig, robot: Robot, features: dict) -> LeRobotDataset:
     """Create or resume the session dataset exactly as ``lerobot-record`` does."""
     num_cameras = len(robot.cameras) if hasattr(robot, "cameras") else 0
@@ -315,7 +336,7 @@ def record_collection(cfg: CollectionRecordConfig) -> LeRobotDataset | None:
             # Fail before any arm motion when the session could not be merged afterwards.
             robot = make_robot_from_config(cfg.robot)
             _check_mergeable(cfg, robot, _dataset_features(cfg, robot, processors))
-        with _rerun_saved_to(cfg.rerun_save_path):
+        with _rerun_saved_to(cfg.rerun_save_path), _too_short_takes_repeated():
             # `record` is CLI-wrapped and only accepts an exact RecordConfig; call the function itself.
             dataset = record.__wrapped__(cfg, *processors)
 
