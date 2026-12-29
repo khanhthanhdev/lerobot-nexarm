@@ -5,8 +5,11 @@
 """Remote training: SSH commands, archive transfer, and a full job against a second (real) engine."""
 
 import contextlib
+import errno
+import hashlib
 import io
 import json
+import os
 import shutil
 import socket
 import tarfile
@@ -14,6 +17,7 @@ import time
 from pathlib import Path
 
 import httpx
+import numpy as np
 import pytest
 
 pytest.importorskip("fastapi", reason="install lerobot[service]")
@@ -22,8 +26,10 @@ pytest.importorskip("serial", reason="pyserial is required (install lerobot[hard
 from fastapi.testclient import TestClient  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
-from nexarm_service import archive, servers  # noqa: E402
+from lerobot.datasets import LeRobotDataset  # noqa: E402
+from nexarm_service import archive, dataset_delta, servers  # noqa: E402
 from nexarm_service.app import API_PREFIX, create_app  # noqa: E402
+from nexarm_service.dataset_delta import file_hashes  # noqa: E402
 from nexarm_service.jobs import JobState, TrainRequest  # noqa: E402
 from nexarm_service.models import describe_checkpoint  # noqa: E402
 from nexarm_service.remote import RemoteClient, RemoteError, RemoteRunner, ensure_engine  # noqa: E402
@@ -389,6 +395,219 @@ def test_a_failed_cancel_request_is_retried_and_the_job_still_ends_cancelled(
     assert wait_for(lambda: jobs.get(job.id).state == "cancelled", 30), jobs.get(job.id)
     assert len(attempts) == 2
     remote_engine.app.state.jobs.shutdown()
+
+
+# -- uploading only the changed files ---------------------------------------------------------
+MARKER = "meta/nexarm_transfer.json"
+
+
+@pytest.fixture
+def server_copy(tmp_path, template_root):
+    """An engine holding me/demo as an earlier transfer wrote it: (client, dataset directory)."""
+    app = create_app(tmp_path / "server", datasets_root=tmp_path / "server-datasets")
+    with TestClient(app) as client:
+        packed = archive.pack(template_root / "me" / "demo", tmp_path / "scratch")
+        up = client.put(f"{API_PREFIX}/datasets/me/demo/archive", content=packed.read_bytes())
+        assert up.status_code == 201
+        yield client, tmp_path / "server-datasets" / "me" / "demo"
+
+
+def _snapshot(root: Path) -> dict[str, bytes]:
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def _put_changes(client, tmp_path, manifest, sent=None, link=None):
+    """PUT an archive with the raw ``manifest`` text and the ``sent`` files; returns the response."""
+
+    def build(tar):
+        for name, data in {MARKER: manifest.encode(), **(sent or {})}.items():
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            tar.addfile(member, io.BytesIO(data))
+        if link:
+            member = tarfile.TarInfo(link)
+            member.type, member.linkname = tarfile.SYMTYPE, "/etc/passwd"
+            tar.addfile(member)
+
+    body = _tar_with(tmp_path, build).read_bytes()
+    return client.put(f"{API_PREFIX}/datasets/me/demo/files", content=body)
+
+
+def test_changed_files_update_the_copy_and_files_missing_from_the_manifest_go(server_copy, tmp_path):
+    client, copy = server_copy
+    before = _snapshot(copy)
+    files = client.get(f"{API_PREFIX}/datasets/me/demo/files").json()
+    assert files == {n: hashlib.sha256(d).hexdigest() for n, d in before.items() if n != MARKER}
+
+    info = json.dumps({**json.loads(before["meta/info.json"]), "description": "x"}).encode()
+    files["meta/info.json"] = hashlib.sha256(info).hexdigest()
+    files["data/new.bin"] = hashlib.sha256(b"new").hexdigest()
+    del files["meta/stats.json"]
+    sent = {"meta/info.json": info, "data/new.bin": b"new"}
+    done = _put_changes(client, tmp_path, json.dumps(files), sent)
+    assert done.status_code == 200, done.text
+    assert done.json()["transferred"] and done.json()["fingerprint"]
+    expected = {**before, **sent}
+    del expected["meta/stats.json"]
+    assert _snapshot(copy) == expected
+    assert [p.name for p in copy.parent.iterdir()] == ["demo"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "/etc/hostname",
+        "../../../outside.txt",
+        "data/../../../../outside.txt",
+        "C:/outside.txt",
+        "C:outside.txt",
+        "..\\..\\outside.txt",
+        "\\\\host\\share\\outside.txt",
+        "./meta/tasks.parquet",
+        "data//x",
+        "data/x/",
+        "",
+        ".",
+        "nul\x00byte",
+        "lone\ud800surrogate",
+        "linked.txt",
+        "linked/outside.txt",
+    ],
+)
+def test_a_manifest_path_outside_the_dataset_is_refused(server_copy, tmp_path, name):
+    client, copy = server_copy
+    outside = tmp_path / "outside.txt"  # what "../../../outside.txt" reaches from the incoming copy
+    outside.write_bytes(b"secret")
+    files = client.get(f"{API_PREFIX}/datasets/me/demo/files").json()
+    if name.startswith("linked"):  # links somebody placed in the server's copy
+        (copy / "linked.txt").symlink_to(outside)
+        (copy / "linked").symlink_to(tmp_path, target_is_directory=True)
+    before = _snapshot(copy)
+    files[name] = hashlib.sha256(b"secret").hexdigest()
+    refused = _put_changes(client, tmp_path, json.dumps(files))
+    assert refused.status_code == 422, refused.text
+    assert ("unsafe path" in refused.json()["detail"]) != name.startswith(("linked", "lone"))
+    assert _snapshot(copy) == before and outside.read_bytes() == b"secret"
+    assert [p.name for p in copy.parent.iterdir()] == ["demo"]
+
+
+@pytest.mark.parametrize(
+    "case", ["not json", "list", "bad hash", "wrong hash", "not kept", "undeclared", "link", "no info"]
+)
+def test_an_update_that_does_not_match_its_manifest_leaves_the_copy_intact(server_copy, tmp_path, case):
+    client, copy = server_copy
+    before = _snapshot(copy)
+    files = client.get(f"{API_PREFIX}/datasets/me/demo/files").json()
+    sent, manifest = {}, None
+    if case == "not json":
+        manifest = "[" * 100_000
+    elif case == "list":
+        manifest = "[]"
+    elif case == "bad hash":
+        files["meta/info.json"] = None
+    elif case == "wrong hash":  # the server's copy is not what the sender thinks it is
+        files["meta/stats.json"] = "0" * 64
+    elif case == "not kept":
+        files["data/missing.bin"] = "0" * 64
+    elif case == "undeclared":
+        sent["data/extra.bin"] = b"extra"
+    elif case == "no info":
+        del files["meta/info.json"]
+    refused = _put_changes(
+        client, tmp_path, manifest or json.dumps(files), sent, link="data/link" if case == "link" else None
+    )
+    assert refused.status_code == 422, refused.text
+    assert _snapshot(copy) == before
+    assert [p.name for p in copy.parent.iterdir()] == ["demo"]
+    assert list((tmp_path / "server" / "transfer").iterdir()) == []
+
+
+def test_an_update_with_unreadable_metadata_puts_the_old_copy_back(server_copy, tmp_path):
+    client, copy = server_copy
+    before = _snapshot(copy)
+    files = client.get(f"{API_PREFIX}/datasets/me/demo/files").json()
+    files["meta/info.json"] = hashlib.sha256(b"{}").hexdigest()
+    assert _put_changes(client, tmp_path, json.dumps(files), {"meta/info.json": b"{}"}).status_code == 422
+    assert _snapshot(copy) == before
+    assert [p.name for p in copy.parent.iterdir()] == ["demo"]
+
+
+def test_changed_files_follow_the_replace_rules(server_copy, tmp_path, monkeypatch):
+    client, copy = server_copy
+    url = f"{API_PREFIX}/datasets/me/missing/files"
+    # a missing dataset must read differently from a missing route: old servers answer "Not Found"
+    assert client.get(url).json() == {"detail": "not found: me/missing"}
+    assert client.put(url, content=b"").json() == {"detail": "not found: me/missing"}
+    manifest = json.dumps(client.get(f"{API_PREFIX}/datasets/me/demo/files").json())
+    jobs = client.app.state.jobs
+    busy = jobs.submit(TrainRequest(dataset_repo_id="me/demo", policy_type="act", steps=5))
+    jobs._jobs[busy.id].state = JobState.running
+    refused = _put_changes(client, tmp_path, manifest)
+    assert refused.status_code == 409 and "training job" in refused.json()["detail"]
+    jobs._jobs[busy.id].state = JobState.cancelled
+
+    def start_a_job(root):  # while the server verifies the files
+        jobs._jobs[busy.id].state = JobState.running
+        return file_hashes(root)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(dataset_delta, "file_hashes", start_a_job)
+        assert _put_changes(client, tmp_path, manifest).status_code == 409
+    jobs._jobs[busy.id].state = JobState.cancelled
+    (copy / MARKER).unlink()  # the server user's own dataset
+    refused = _put_changes(client, tmp_path, manifest)
+    assert refused.status_code == 409 and "not uploaded by a transfer" in refused.json()["detail"]
+
+
+@pytest.mark.parametrize("server", ["current", "no hard links", "old", "copy differs"])
+def test_training_again_after_recording_more_sends_only_the_changed_files(
+    tmp_path, template_root, remote_engine, monkeypatch, server
+):
+    app, runner = make_local(tmp_path, template_root, remote_engine.url)
+    jobs = app.state.jobs
+    first = jobs.submit(remote_request())
+    assert wait_for(lambda: jobs.get(first.id).state == "done")
+    local, remote = (tmp_path / d / "me" / "demo" for d in ("local-datasets", "remote-datasets"))
+    resumed = LeRobotDataset.resume("me/demo", root=local)
+    for i in range(5):
+        pos = np.full(6, 2100.0 + i, dtype=np.float32)
+        image = np.full((48, 64, 3), 9 * i, dtype=np.uint8)
+        frame = {"action": pos, "observation.state": pos, "observation.images.front": image, "task": "more"}
+        resumed.add_frame(frame)
+    resumed.save_episode()
+    resumed.finalize()
+
+    if server == "no hard links":
+        monkeypatch.setattr(os, "link", lambda *a: (_ for _ in ()).throw(OSError(errno.EPERM, "no links")))
+    elif server == "old":
+        engine = remote_engine.server.config.loaded_app
+
+        async def without_the_route(scope, receive, send):
+            if scope.get("path", "").endswith("/files"):
+                scope = {**scope, "path": f"{API_PREFIX}/no-such-route"}
+            await engine(scope, receive, send)
+
+        monkeypatch.setattr(remote_engine.server.config, "loaded_app", without_the_route)
+    elif server == "copy differs":  # the copy changes between the listing and the upload
+        listing = RemoteClient.dataset_files
+
+        def list_then_damage(self, repo_id):
+            files = listing(self, repo_id)
+            next((remote / "videos").rglob("*.mp4")).write_bytes(b"damaged")
+            return files
+
+        monkeypatch.setattr(RemoteClient, "dataset_files", list_then_damage)
+    whole, upload = [], RemoteClient.upload_dataset
+    monkeypatch.setattr(
+        RemoteClient, "upload_dataset", lambda self, *a, **kw: (whole.append(a), upload(self, *a, **kw))
+    )
+    second = jobs.submit(remote_request())
+    assert wait_for(lambda: jobs.get(second.id).state == "done"), jobs.get(second.id)
+    assert bool(whole) == (server in ("old", "copy differs")), jobs.logs(second.id)
+    assert any("older" in line for line in jobs.logs(second.id)) == (server == "old")
+    expected = _snapshot(local)
+    copied = _snapshot(remote)
+    assert copied.pop(MARKER) and copied == expected
 
 
 # -- engine start over ssh ------------------------------------------------------------------

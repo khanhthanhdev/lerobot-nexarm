@@ -5,7 +5,7 @@
 """The ``remote_engine`` job runner: train on a GPU server by driving the engine running there.
 
 Flow: open an SSH tunnel to the server's loopback engine, start that engine if it is not running, upload
-the dataset through the engine's archive endpoint, submit the same training request to the remote jobs
+the dataset (only its changed files when the server has an earlier copy), submit the same training request to the remote jobs
 API, mirror its log and metrics into the local job, then download the checkpoints.
 """
 
@@ -14,7 +14,7 @@ import re
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path, PurePath
 from typing import Any
@@ -22,7 +22,8 @@ from typing import Any
 import httpx
 
 from nexarm_service import API_VERSION
-from nexarm_service.archive import extract, pack
+from nexarm_service.archive import ArchiveError, extract, pack
+from nexarm_service.dataset_delta import file_hashes, pack_changes
 from nexarm_service.dataset_store import DatasetStore
 from nexarm_service.jobs import Job, JobRunner, JobSink
 from nexarm_service.local_runner import kept_episodes
@@ -37,6 +38,16 @@ _CHECKPOINT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 class RemoteError(RuntimeError):
     pass
+
+
+class ChangesRefusedError(RemoteError):
+    """The server's copy cannot be updated file by file; the whole dataset has to be sent."""
+
+
+def _chunks(path: Path) -> Iterator[bytes]:
+    with open(path, "rb") as f:
+        while chunk := f.read(1024 * 1024):
+            yield chunk
 
 
 class RemoteClient:
@@ -67,16 +78,30 @@ class RemoteClient:
         return self._ok(response)["summary"]
 
     def upload_dataset(self, repo_id: str, archive: Path, replace: bool = False) -> None:
-        def body() -> Any:
-            with open(archive, "rb") as f:
-                while chunk := f.read(1024 * 1024):
-                    yield chunk
-
         self._ok(
             self._http.put(
-                f"/datasets/{repo_id}/archive", params={"replace": str(replace).lower()}, content=body()
+                f"/datasets/{repo_id}/archive",
+                params={"replace": str(replace).lower()},
+                content=_chunks(archive),
             )
         )
+
+    def dataset_files(self, repo_id: str) -> dict[str, str]:
+        """The hash of every file in the server's copy. ``ChangesRefusedError`` when it cannot tell."""
+        response = self._http.get(f"/datasets/{repo_id}/files")
+        if response.status_code == 404 and response.text == '{"detail":"Not Found"}':
+            # The framework's answer for an unknown route; a missing dataset says "not found: <repo id>".
+            raise ChangesRefusedError("the server's engine is older and only takes whole datasets")
+        if response.status_code >= 400:
+            raise ChangesRefusedError(f"the server could not list its files: {response.text[:300]}")
+        return response.json()
+
+    def upload_changes(self, repo_id: str, archive: Path) -> dict[str, Any]:
+        response = self._http.put(f"/datasets/{repo_id}/files", content=_chunks(archive))
+        # In use, too large, disk full: a whole upload would fail the same way after sending far more.
+        if response.status_code >= 400 and response.status_code not in (409, 413, 507):
+            raise ChangesRefusedError(f"the server did not take the changes: {response.text[:300]}")
+        return self._ok(response)
 
     def submit(self, request: dict[str, Any]) -> dict[str, Any]:
         return self._ok(self._http.post("/jobs", json=request))
@@ -244,12 +269,39 @@ class RemoteRunner(JobRunner):
                 f"[remote] the copy of {repo_id} on the server is out of date; replacing it", parse=False
             )
         sink.line(f"[remote] uploading {repo_id} ({local.total_episodes} episodes) …", parse=False)
+        if replace:
+            try:
+                self._send_changes(client, repo_id, local.fingerprint, sink)
+                sink.line(f"[remote] uploaded {repo_id}", parse=False)
+                return
+            except ChangesRefusedError as exc:
+                sink.line(f"[remote] sending the whole dataset: {exc}", parse=False)
         archive = pack(self._store.path(repo_id), self._scratch)
         try:
             client.upload_dataset(repo_id, archive, replace=replace)
         finally:
             archive.unlink(missing_ok=True)
         sink.line(f"[remote] uploaded {repo_id}", parse=False)
+
+    def _send_changes(self, client: RemoteClient, repo_id: str, fingerprint: str, sink: JobSink) -> None:
+        """Bring the server's copy up to date by sending only the files that differ from it."""
+        theirs = client.dataset_files(repo_id)
+        root = self._store.path(repo_id)
+        try:
+            ours = file_hashes(root)
+            changed = [name for name, digest in ours.items() if theirs.get(name) != digest]
+            if len(changed) == len(ours):
+                raise ChangesRefusedError("every file changed")
+            sink.line(f"[remote] {len(changed)} of {len(ours)} files changed; sending those", parse=False)
+            archive = pack_changes(root, ours, changed, self._scratch)
+        except (ArchiveError, OSError) as exc:  # a link, or a file that changed while it was read
+            raise ChangesRefusedError(f"could not pack the changes: {exc}") from exc
+        try:
+            summary = client.upload_changes(repo_id, archive)
+        finally:
+            archive.unlink(missing_ok=True)
+        if summary["fingerprint"] != fingerprint:
+            raise ChangesRefusedError("the dataset changed during the upload")
 
     def _follow(
         self, client: RemoteClient, remote_id: str, sink: JobSink, output_dir: Path, cancel: threading.Event

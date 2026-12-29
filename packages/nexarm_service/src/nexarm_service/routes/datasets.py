@@ -4,9 +4,12 @@
 
 """datasets and operations routes: view, curate, edit, merge, Hub transfer."""
 
+import errno
 import json
 import shutil
 import uuid
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -248,36 +251,38 @@ def get_operation(op_id: str, request: Request) -> Operation:
 
 
 # -- archives (remote training moves datasets between engines) ---------------------------------
-@router.put("/datasets/{owner}/{name}/archive", status_code=201, tags=["datasets"])
-async def upload_archive(owner: str, name: str, request: Request, replace: bool = False) -> DatasetSummary:
-    """Receive a dataset as a tar.gz body.
+def _check_replace_allowed(state: Any, repo: str, replace: bool) -> None:
+    from nexarm_service.dataset_store import TRANSFER_MARKER
+    from nexarm_service.jobs import ACTIVE_STATES
 
-    A name that already exists is refused, except with ``replace=true`` for a copy an earlier transfer
-    wrote (``transferred`` in its summary): that is the engine's own cache of someone else's data, never
-    a dataset recorded here. The new copy is fully received and checked before the old one is swapped out.
+    target = state.dataset_store.root / repo
+    if target.exists():
+        if not replace:
+            raise HTTPException(409, f"{repo} already exists on this engine")
+        if not (target / "meta" / TRANSFER_MARKER).is_file():
+            raise HTTPException(409, f"{repo} was not uploaded by a transfer, so it is not replaced")
+        if any(j.state in ACTIVE_STATES and j.request.dataset_repo_id == repo for j in state.jobs.list()):
+            raise HTTPException(409, f"a training job is using {repo}; replace it after the job ends")
+
+
+async def _receive_dataset(
+    request: Request, repo: str, replace: bool, complete: Callable[[Path, Path], None] | None = None
+) -> DatasetSummary:
+    """Stream a tar.gz body to disk, extract it beside the dataset and swap it in.
+
+    ``complete(target, incoming)`` may add to the extracted files before the swap; it runs under the
+    dataset's lock, so no other transfer changes ``target`` meanwhile.
     """
     from starlette.concurrency import run_in_threadpool
 
     from nexarm_service.archive import DEFAULT_MAX_BYTES, ArchiveError, extract
     from nexarm_service.dataset_store import TRANSFER_MARKER
-    from nexarm_service.jobs import ACTIVE_STATES
 
     state = request.app.state
-    repo = f"{owner}/{name}"
     if not valid_repo_id(repo):
         raise HTTPException(422, f"{repo!r} is not a valid repo id")
     target = state.dataset_store.root / repo
-
-    def _check_replace_allowed() -> None:
-        if target.exists():
-            if not replace:
-                raise HTTPException(409, f"{repo} already exists on this engine")
-            if not (target / "meta" / TRANSFER_MARKER).is_file():
-                raise HTTPException(409, f"{repo} was not uploaded by a transfer, so it is not replaced")
-            if any(j.state in ACTIVE_STATES and j.request.dataset_repo_id == repo for j in state.jobs.list()):
-                raise HTTPException(409, f"a training job is using {repo}; replace it after the job ends")
-
-    _check_replace_allowed()
+    _check_replace_allowed(state, repo, replace)
     state.scratch.mkdir(parents=True, exist_ok=True)
     received = state.scratch / f"upload-{uuid.uuid4().hex}.tar.gz"
     incoming = target.parent / f".incoming-{uuid.uuid4().hex[:8]}"
@@ -285,19 +290,29 @@ async def upload_archive(owner: str, name: str, request: Request, replace: bool 
     def install() -> DatasetSummary:
         # Blocking file work (extract, swap, delete the old copy, hash the summary): off the event loop.
         extract(received, incoming)
-        if not (incoming / "meta" / "info.json").is_file():
-            raise ArchiveError("the archive is not a LeRobot dataset (no meta/info.json)")
-        (incoming / "meta" / TRANSFER_MARKER).write_text(json.dumps({"transferred": True}), encoding="utf-8")
         with state.archive_lock(repo):
-            _check_replace_allowed()
-            if target.exists():
-                old = target.with_name(f".old-{uuid.uuid4().hex[:8]}")
-                target.rename(old)
+            if complete is not None:
+                complete(target, incoming)
+            _check_replace_allowed(state, repo, replace)  # last: a job may have started meanwhile
+            if not (incoming / "meta" / "info.json").is_file():
+                raise ArchiveError("the archive is not a LeRobot dataset (no meta/info.json)")
+            (incoming / "meta" / TRANSFER_MARKER).write_text(
+                json.dumps({"transferred": True}), encoding="utf-8"
+            )
+            if not target.exists():
                 incoming.rename(target)
-                shutil.rmtree(old, ignore_errors=True)
-            else:
+                return state.dataset_store.summary(repo)
+            old = target.with_name(f".old-{uuid.uuid4().hex[:8]}")
+            target.rename(old)
+            try:
                 incoming.rename(target)
-            return state.dataset_store.summary(repo)
+                summary = state.dataset_store.summary(repo)
+            except BaseException:  # unreadable metadata, or a failed rename: the old copy goes back
+                shutil.rmtree(target, ignore_errors=True)
+                old.rename(target)
+                raise
+            shutil.rmtree(old, ignore_errors=True)
+            return summary
 
     def clean_up() -> None:
         received.unlink(missing_ok=True)
@@ -312,13 +327,64 @@ async def upload_archive(owner: str, name: str, request: Request, replace: bool 
                 if total_received > DEFAULT_MAX_BYTES:
                     raise HTTPException(413, "dataset archive exceeds maximum allowed size")
                 await run_in_threadpool(f.write, chunk)
-        try:
-            summary = await run_in_threadpool(install)
-        except (ArchiveError, DatasetNotFoundError, KeyError) as exc:
-            raise HTTPException(422, f"rejected the dataset archive: {exc}") from exc
+        return await run_in_threadpool(install)
     finally:
         await run_in_threadpool(clean_up)
-    return summary
+
+
+@router.put("/datasets/{owner}/{name}/archive", status_code=201, tags=["datasets"])
+async def upload_archive(owner: str, name: str, request: Request, replace: bool = False) -> DatasetSummary:
+    """Receive a dataset as a tar.gz body.
+
+    A name that already exists is refused, except with ``replace=true`` for a copy an earlier transfer
+    wrote (``transferred`` in its summary): that is the engine's own cache of someone else's data, never
+    a dataset recorded here. The new copy is fully received and checked before the old one is swapped out.
+    """
+    from nexarm_service.archive import ArchiveError
+
+    try:
+        return await _receive_dataset(request, f"{owner}/{name}", replace)
+    except (ArchiveError, DatasetNotFoundError, KeyError) as exc:
+        raise HTTPException(422, f"rejected the dataset archive: {exc}") from exc
+
+
+@router.get("/datasets/{owner}/{name}/files", tags=["datasets"])
+def dataset_files(owner: str, name: str, request: Request) -> dict[str, str]:
+    """The SHA-256 of every file of a dataset, by path: what a sender compares to upload only changes."""
+    from nexarm_service.archive import ArchiveError
+    from nexarm_service.dataset_delta import file_hashes
+
+    state = request.app.state
+    try:
+        path = state.dataset_store.path(f"{owner}/{name}")
+        with state.archive_lock(f"{owner}/{name}"):
+            return file_hashes(path)
+    except DatasetNotFoundError as exc:
+        raise _not_found(exc) from exc
+    except ArchiveError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.put("/datasets/{owner}/{name}/files", tags=["datasets"])
+async def upload_changed_files(owner: str, name: str, request: Request) -> DatasetSummary:
+    """Update a copy an earlier transfer wrote from a tar.gz of its changed files.
+
+    ``meta/nexarm_transfer.json`` in the archive maps every path of the finished dataset to its SHA-256.
+    Files the archive lacks are taken from the current copy; files the map lacks are dropped. The same
+    rules as a replacing archive upload apply, and the current copy stays unless every hash matches (422:
+    upload the whole archive instead). 507 means the disk is full.
+    """
+    from nexarm_service.dataset_delta import add_unchanged
+
+    repo = f"{owner}/{name}"
+    if valid_repo_id(repo) and not (request.app.state.dataset_store.root / repo).exists():
+        raise HTTPException(404, f"not found: {repo}")
+    try:
+        return await _receive_dataset(request, repo, replace=True, complete=add_unchanged)
+    except (ValueError, KeyError, OSError) as exc:  # includes ArchiveError and DatasetNotFoundError
+        cause = exc.__cause__ or exc
+        disk_full = isinstance(cause, OSError) and cause.errno == errno.ENOSPC
+        raise HTTPException(507 if disk_full else 422, f"rejected the changed files: {exc}") from exc
 
 
 @router.get("/datasets/{owner}/{name}/archive", tags=["datasets"], response_class=FileResponse)

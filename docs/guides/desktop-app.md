@@ -54,6 +54,8 @@ scripts/nexarm-gpu-bootstrap.sh --repo URL # or clone it
 
 Add the server in the app (Lab: Train, GPU servers). SSH keys stay with your SSH agent. `ssh` uses `BatchMode=yes`, so a missing key fails fast instead of hanging.
 
+The server keeps the uploaded dataset. Training again on unchanged data uploads nothing; after recording more episodes, only the new and rewritten files are sent, and the server checks the SHA-256 of every file before it replaces its copy. The whole dataset is sent instead when the server's engine is too old for this, when every file changed, or when a check fails; the job log says which. The server's copy is never replaced while a training job there uses it, and a dataset that was not uploaded by the app is never replaced.
+
 ## Remote teleoperation
 
 The operator's engine streams its leader over a WebSocket to a station engine that hosts the follower. An engine that listens beyond `127.0.0.1` refuses to start without a token:

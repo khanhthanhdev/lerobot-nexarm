@@ -2083,6 +2083,112 @@
         ]
       }
     },
+    "/api/v1/datasets/{owner}/{name}/files": {
+      "get": {
+        "description": "The SHA-256 of every file of a dataset, by path: what a sender compares to upload only changes.",
+        "operationId": "dataset_files_api_v1_datasets__owner___name__files_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "title": "Owner",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Dataset Files Api V1 Datasets  Owner   Name  Files Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dataset Files",
+        "tags": [
+          "datasets"
+        ]
+      },
+      "put": {
+        "description": "Update a copy an earlier transfer wrote from a tar.gz of its changed files.\n\n``meta/nexarm_transfer.json`` in the archive maps every path of the finished dataset to its SHA-256.\nFiles the archive lacks are taken from the current copy; files the map lacks are dropped. The same\nrules as a replacing archive upload apply, and the current copy stays unless every hash matches (422:\nupload the whole archive instead). 507 means the disk is full.",
+        "operationId": "upload_changed_files_api_v1_datasets__owner___name__files_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "title": "Owner",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Changed Files",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/api/v1/datasets/{owner}/{name}/modify-features": {
       "post": {
         "operationId": "modify_features_api_v1_datasets__owner___name__modify_features_post",
