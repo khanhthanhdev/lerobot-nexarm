@@ -14,6 +14,8 @@
 
 """system: health, robot profiles, ports, cameras, events WebSocket."""
 
+import asyncio
+import contextlib
 import os
 from typing import Any
 
@@ -122,16 +124,32 @@ def shutdown(request: Request) -> dict[str, str]:
     return {"status": "shutting_down"}
 
 
+async def _send_events(ws: WebSocket, queue: asyncio.Queue[dict[str, Any]]) -> None:
+    with contextlib.suppress(WebSocketDisconnect):
+        await ws.send_json({"type": "hello", "data": {"api_version": API_VERSION}})
+        while True:
+            await ws.send_json(await queue.get())
+
+
+async def _until_closed(ws: WebSocket) -> None:
+    # Clients have nothing to say here, but only receive() reports that one left or the engine is quitting.
+    while (await ws.receive())["type"] != "websocket.disconnect":
+        pass
+
+
 @router.websocket("/ws/events")
 async def events(ws: WebSocket) -> None:
     await ws.accept()
     hub = ws.app.state.events
     queue = hub.subscribe()
+    # uvicorn waits for this handler before the lifespan hook releases the arm, so it must end with the socket.
+    tasks = [asyncio.create_task(_send_events(ws, queue)), asyncio.create_task(_until_closed(ws))]
     try:
-        await ws.send_json({"type": "hello", "data": {"api_version": API_VERSION}})
-        while True:
-            await ws.send_json(await queue.get())
-    except WebSocketDisconnect:
-        pass
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
         hub.unsubscribe(queue)
+        for task in tasks:
+            task.cancel()
+        await asyncio.wait(tasks)  # not gather(), which hides from anyio that a cancellation was its own
+    for task in done:
+        task.result()  # an event that could not be sent is an error, not a disconnect
