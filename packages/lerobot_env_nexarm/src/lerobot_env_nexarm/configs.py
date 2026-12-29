@@ -101,11 +101,13 @@ class NexArmEnv(EnvConfig):
 
     @property
     def package_name(self) -> str:
-        return "lerobot_env_nexarm.nexarm"
+        return "lerobot_env_nexarm"
 
     @property
     def gym_id(self) -> str:
-        return self.task or "NexArmPickPlace-v0"
+        # LeRobot's async env workers register the env by importing the package named before the slash.
+        task = (self.task or "NexArmPickPlace-v0").removeprefix("gym_nexarm/")
+        return task if "/" in task else f"{self.package_name}/{task}"
 
     @property
     def gym_kwargs(self) -> dict:

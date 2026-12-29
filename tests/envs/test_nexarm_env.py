@@ -537,6 +537,14 @@ def test_nexarm_env_runs_at_the_rig_fps_and_renders_at_the_configured_fps():
     env.close()
 
 
+def test_nexarm_env_config_makes_ids_that_async_env_workers_can_import():
+    """An async env worker imports the part of the id before the slash to register the env."""
+    for task in ("NexArmStackBowls-v0", "gym_nexarm/NexArmStackBowls-v0"):
+        gym_id = NexArmEnv(task=task).gym_id
+        assert gym_id == "lerobot_env_nexarm/NexArmStackBowls-v0"
+        assert gym_id in gym.registry and task in gym.registry
+
+
 class _ScriptedEnvRobot:
     """Lets the stack-bowls dataset generator's scripted expert drive the gym env, one env step per action.
 
@@ -555,6 +563,7 @@ class _ScriptedEnvRobot:
         self.freeze_at_top_release = freeze_at_top_release
         self.frozen: np.ndarray | None = None
         self._last_raw_gripper: float | None = None
+        self.commands: list[np.ndarray] = []
         self.rewards: list[float] = []
         self.infos: list[dict] = []
         self.done = False
@@ -586,6 +595,7 @@ class _ScriptedEnvRobot:
         self._last_command = command
         if not self.done:
             _, reward, terminated, truncated, info = self.env.step(command)
+            self.commands.append(command)
             self.rewards.append(reward)
             self.infos.append(info)
             self.done = terminated or truncated
@@ -704,23 +714,14 @@ def test_nexarm_env_config_forwards_assist_thresholds_to_stack_bowls_only():
         NexArmEnv(grasp_mode="physical")
 
 
-def test_stage_log_keeps_only_seeded_episodes(tmp_path):
-    import json
+class _Identity:
+    """A pass-through processor; eval resets processors before each batch of episodes."""
 
-    env = gym.make("NexArmStackBowls-v0", obs_type="state", max_episode_steps=2)
-    env.unwrapped.log_stages_to(str(tmp_path / "stages"))
-    env.reset(seed=7)
-    hold = env.unwrapped._get_agent_pos()
-    env.step(hold)
-    env.step(hold)  # truncated: the seeded episode is written
-    env.reset()  # an autoreset-style episode without a seed is not logged
-    env.step(hold)
-    env.close()
+    def __call__(self, x):
+        return x
 
-    (log,) = tmp_path.glob("stages.*.jsonl")
-    records = [json.loads(line) for line in log.read_text().splitlines()]
-    assert [record["seed"] for record in records] == [7]
-    assert records[0]["success"] is False and not any(records[0]["stages"].values())
+    def reset(self):
+        pass
 
 
 def test_lerobot_eval_reports_stack_bowls_success_and_stage_rates():
@@ -759,17 +760,7 @@ def test_lerobot_eval_reports_stack_bowls_success_and_stage_rates():
             self.stacked = True
             return observation["observation.state"].clone()
 
-    class Identity:
-        """A pass-through processor; eval resets processors before each batch of episodes."""
-
-        def __call__(self, x):
-            return x
-
-        def reset(self):
-            pass
-
-    identity = Identity()
-
+    identity = _Identity()
     info = eval_policy_all_with_stages(
         eval_policy_all,
         envs=envs,
@@ -787,6 +778,60 @@ def test_lerobot_eval_reports_stack_bowls_success_and_stage_rates():
     assert overall["pc_nested_middle"] == 100.0 and overall["pc_released_top"] == 100.0
     stages = info["per_task"][0]["metrics"]["stages"]
     assert stages == [{**dict.fromkeys(stages[0], True), "picked_middle": False, "picked_top": False}]
+
+
+def test_lerobot_eval_reports_stages_of_async_envs_by_episode():
+    """Two async envs over two batches: each episode keeps its own stages, and the surplus one is dropped."""
+    import torch
+    from torch import nn
+
+    from lerobot.configs.policies import PreTrainedConfig
+    from lerobot.policies import PreTrainedPolicy
+    from lerobot.scripts.lerobot_eval import eval_policy_all
+    from lerobot_env_nexarm.stage_eval import eval_policy_all_with_stages
+
+    commands = _scripted_stack_bowls(_SOLVED_SEED, min_open_while_held=1990).commands
+
+    class ReplaySolvedSeed(PreTrainedPolicy):
+        """Replays the expert in the second env of the first batch, and holds every other arm still."""
+
+        config_class = PreTrainedConfig
+        name = "replay_solved_seed"
+
+        def __init__(self):
+            nn.Module.__init__(self)  # no config: this stub has no weights
+            self.batch = -1
+
+        def reset(self):
+            self.batch += 1
+            self.step = 0
+
+        forward = get_optim_params = predict_action_chunk = None
+
+        def select_action(self, observation):
+            action = observation["observation.state"].clone()
+            if self.batch == 0:
+                action[1] = torch.from_numpy(commands[min(self.step, len(commands) - 1)])
+            self.step += 1
+            return action
+
+    identity = _Identity()
+    cfg = NexArmEnv(task="NexArmStackBowls-v0", obs_type="state", episode_length=len(commands) + 20)
+    info = eval_policy_all_with_stages(
+        eval_policy_all,
+        envs=make_env(cfg, n_envs=2, use_async_envs=True),
+        policy=ReplaySolvedSeed(),
+        env_preprocessor=identity,
+        env_postprocessor=identity,
+        preprocessor=identity,
+        postprocessor=identity,
+        n_episodes=3,
+        start_seed=_SOLVED_SEED - 1,
+    )
+    metrics = info["per_task"][0]["metrics"]
+    assert metrics["successes"] == [False, True, False]
+    assert [set(episode.values()) for episode in metrics["stages"]] == [{False}, {True}, {False}]
+    assert info["overall"]["pc_released_top"] == pytest.approx(100 / 3)
 
 
 def test_nexarm_env_features_and_features_map_agree():

@@ -1,19 +1,17 @@
 """``lerobot-nexarm-eval``: ``lerobot-eval`` that also reports how far NexArm episodes got.
 
-NexArm envs latch ``info["stage/<name>"]`` flags (the stack-bowls task reports one per stage). Under this
-wrapper each env logs the final flags of every seeded episode, and the results gain ``pc_<stage>``, the
-percentage of episodes that reached each stage, next to ``pc_success`` in ``overall``, ``per_group`` and
-each ``per_task`` entry; ``per_task`` also lists each episode's ``stages``. ``lerobot-eval`` seeds the
-episodes it counts (``--seed``, 1000 by default), so ``--seed=null`` gives no stage rates.
+The stack-bowls env latches a flag per stage and reports the flags as LeRobot episode metrics
+(``info["metrics"]["stage/<name>"]``), which reach this process from async env workers too. Under this wrapper
+the results gain ``pc_<stage>``, the percentage of episodes that reached each stage, next to ``pc_success`` in
+``overall``, ``per_group`` and each ``per_task`` entry; ``per_task`` also lists each episode's ``stages``.
 """
 
-import json
-import tempfile
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from lerobot_robot_nexarm.nexarm_sim.stack_bowls_task import STAGES
 
 
 def stage_rates(episodes: list[dict[str, bool]]) -> dict[str, float]:
@@ -22,45 +20,35 @@ def stage_rates(episodes: list[dict[str, bool]]) -> dict[str, float]:
     return {f"pc_{name}": float(np.mean([ep.get(name, False) for ep in episodes]) * 100) for name in names}
 
 
-def read_stage_log(prefix: Path, n_episodes: int) -> list[dict[str, bool]]:
-    """The stage flags of the first ``n_episodes`` seeded episodes logged under ``prefix``, by seed."""
-    records = [
-        json.loads(line)
-        for path in sorted(prefix.parent.glob(f"{prefix.name}.*.jsonl"))
-        for line in path.read_text(encoding="utf-8").splitlines()
-    ]
-    records.sort(key=lambda record: record["seed"])
-    return [record["stages"] for record in records[:n_episodes]]
-
-
-def _attach_stage_log(vec_env: Any, prefix: Path) -> None:
-    """Attach stage logging to every sub-env of a LeRobot LocalVectorEnv or Gymnasium VectorEnv."""
-    if hasattr(vec_env, "_envs") and not getattr(vec_env, "use_async_envs", False):
-        if hasattr(vec_env, "_build"):
-            vec_env._build()
-        for sub_env in vec_env._envs:
-            sub_env.unwrapped.log_stages_to(str(prefix))
-        return
-    # Fallback for plain Gymnasium SyncVectorEnv / AsyncVectorEnv.
-    vec_env.call("log_stages_to", str(prefix))
+def episode_stages(episode: dict[str, Any]) -> dict[str, bool]:
+    """The stage flags at the end of one ``per_episode`` entry of LeRobot's ``eval_policy``, in task order."""
+    metrics = episode.get("metrics", {})
+    return {name: bool(metrics[f"stage/{name}"]) for name in STAGES if f"stage/{name}" in metrics}
 
 
 def eval_policy_all_with_stages(eval_policy_all: Callable[..., dict], envs: dict, **kwargs: Any) -> dict:
     """Run LeRobot's ``eval_policy_all`` and add the stage rates of every task, group and the overall run."""
-    with tempfile.TemporaryDirectory(prefix="nexarm-stages-") as log_dir:
-        prefixes = {}
-        for group, tasks in envs.items():
-            for task_id, vec_env in tasks.items():
-                prefixes[group, task_id] = Path(log_dir) / f"{group}-{task_id}"
-                _attach_stage_log(vec_env, prefixes[group, task_id])
-        # eval_policy_all closes each env after its task, which writes any unfinished episode.
+    from lerobot.scripts import lerobot_eval
+
+    eval_policy = lerobot_eval.eval_policy
+    stages: dict[int, list[dict[str, bool]]] = {}  # by id of the task's vector env
+
+    def eval_policy_keeping_stages(env: Any, *args: Any, **eval_kwargs: Any) -> dict:
+        result = eval_policy(env, *args, **eval_kwargs)
+        stages[id(env)] = [episode_stages(episode) for episode in result["per_episode"]]
+        return result
+
+    # eval_policy reports each episode's metrics, but eval_policy_all drops them from its result.
+    setattr(lerobot_eval, "eval_policy", eval_policy_keeping_stages)  # noqa: B010
+    try:
         info = eval_policy_all(envs=envs, **kwargs)
-        stages = {key: read_stage_log(prefix, kwargs["n_episodes"]) for key, prefix in prefixes.items()}
+    finally:
+        setattr(lerobot_eval, "eval_policy", eval_policy)  # noqa: B010
 
     by_group: dict[str, list[dict[str, bool]]] = {}
     for task in info["per_task"]:
-        episodes = stages.get((task["task_group"], task["task_id"]), [])
-        if episodes:
+        episodes = stages[id(envs[task["task_group"]][task["task_id"]])]
+        if any(episodes):
             task["metrics"]["stages"] = episodes
             task["metrics"].update(stage_rates(episodes))
             by_group.setdefault(task["task_group"], []).extend(episodes)
