@@ -162,6 +162,13 @@ def test_extract_refuses_traversal_links_and_oversize_and_leaves_nothing_behind(
         archive.extract(packed, tmp_path / "big-out", max_bytes=10)
 
 
+def test_a_failed_pack_leaves_no_partial_archive(tmp_path):
+    scratch = tmp_path / "scratch"
+    with pytest.raises(FileNotFoundError):
+        archive.pack(tmp_path / "missing", scratch)
+    assert list(scratch.iterdir()) == []
+
+
 def test_dataset_archive_endpoints_round_trip_and_refuse_overwrite(tmp_path, template_root):
     app = create_app(tmp_path / "home", datasets_root=template_root)
     other = create_app(tmp_path / "other", datasets_root=tmp_path / "other-datasets")
