@@ -1,0 +1,40 @@
+# Shared SWEEP-80 training config for Phase 3 attribution arms (v2_uniform_mse, e0_mse, v2_obs_mse).
+# Sized for 1 GPU / 4 CPU / 24 GB RAM so one training job and one eval job run concurrently within 2 GPU / 8 CPU / 48 GB.
+dataset:
+  repo_id: local/sweep80
+  root: /mnt/users/u25thanhtk/data/sweep80
+  video_backend: pyav
+  image_transforms:
+    enable: true
+    backend: gpu
+    gpu_chunk_size: 16
+    gpu_compile: false
+
+policy:
+  type: dem
+  push_to_hub: false
+  device: cuda
+  camera_keys: [observation.images.exterior, observation.images.wrist]
+  image_size: 224
+  head_size: new100m
+  env_state_as_proprio: true
+  scheduler_warmup_steps: 2000
+  scheduler_decay_steps: 200000
+
+ema:
+  type: constant
+  decay: 0.999
+
+seed: 1000
+batch_size: 32
+num_workers: 2
+prefetch_factor: 4
+persistent_workers: true
+steps: 200000
+save_freq: 50000
+log_freq: 200
+env_eval_freq: 0
+
+trackio:
+  enable: false
+  project: lerobot-nexarm

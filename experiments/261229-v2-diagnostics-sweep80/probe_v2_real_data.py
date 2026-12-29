@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-train offline real-data diagnostics on Clock-DEM v2 and baseline DEM e0.
+r"""Zero-train offline real-data diagnostics on Clock-DEM v2 and baseline DEM e0.
 
 Directly tests the open scientific questions on real SWEEP-80 demonstrations:
   1. Real-data clock & horizon alpha audit (v2):
@@ -33,6 +33,7 @@ from typing import Any
 
 import numpy as np
 import torch
+
 from lerobot.configs.policies import PreTrainedConfig
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 from lerobot.policies.factory import get_policy_class, make_pre_post_processors
@@ -133,6 +134,7 @@ def _unnorm_actions(post: Any, x_norm: torch.Tensor) -> torch.Tensor:
 
 @torch.no_grad()
 def main() -> None:
+    """Run real-data clock, counterfactual speed, and noise-sensitivity probes on v2 and e0."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--v2-ckpt",
@@ -247,14 +249,23 @@ def main() -> None:
 
             ctrl_diff = (cf_outs[0.40]["ctrl"] - cf_outs[0.10]["ctrl"]).abs().mean(dim=(1, 2)).cpu().numpy()
             x_diff = (
-                (_unnorm_actions(v2_post, cf_outs[0.40]["x_unnorm"]) - _unnorm_actions(v2_post, cf_outs[0.10]["x_unnorm"]))
+                (
+                    _unnorm_actions(v2_post, cf_outs[0.40]["x_unnorm"])
+                    - _unnorm_actions(v2_post, cf_outs[0.10]["x_unnorm"])
+                )
                 .abs()
                 .mean(dim=(1, 2))
                 .numpy()
             )
             # Also decode ctrl(0.40) and ctrl(0.10) through UNIFORM clock to isolate pure spatial-curve change!
-            batch_cf_010 = {**batch_raw, OBS_ENV_STATE: torch.full((b, 1), (0.10 - 0.25) / 0.15, dtype=torch.float32)}
-            batch_cf_040 = {**batch_raw, OBS_ENV_STATE: torch.full((b, 1), (0.40 - 0.25) / 0.15, dtype=torch.float32)}
+            batch_cf_010 = {
+                **batch_raw,
+                OBS_ENV_STATE: torch.full((b, 1), (0.10 - 0.25) / 0.15, dtype=torch.float32),
+            }
+            batch_cf_040 = {
+                **batch_raw,
+                OBS_ENV_STATE: torch.full((b, 1), (0.40 - 0.25) / 0.15, dtype=torch.float32),
+            }
             u010 = _build_cond_and_decode_v2(v2_pol, v2_pre(batch_cf_010), z_zero, clock_override="uniform")
             u040 = _build_cond_and_decode_v2(v2_pol, v2_pre(batch_cf_040), z_zero, clock_override="uniform")
             x_diff_unif = (

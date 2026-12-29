@@ -106,7 +106,10 @@ def panda_fk_and_jacobian(q: Tensor) -> tuple[Tensor, Tensor, Tensor]:
     )
     tcp_rot = torch.matmul(rot, rz_hand)
 
-    j_lin_cols = [torch.linalg.cross(z_i, tcp_pos - p_i, dim=-1) for z_i, p_i in zip(joint_axes, joint_positions, strict=True)]
+    j_lin_cols = [
+        torch.linalg.cross(z_i, tcp_pos - p_i, dim=-1)
+        for z_i, p_i in zip(joint_axes, joint_positions, strict=True)
+    ]
     j_lin = torch.stack(j_lin_cols, dim=-1)  # [N, 3, 7]
     j_ang = torch.stack(joint_axes, dim=-1)  # [N, 3, 7]
     jac = torch.cat([j_lin, j_ang], dim=-2)  # [N, 6, 7]

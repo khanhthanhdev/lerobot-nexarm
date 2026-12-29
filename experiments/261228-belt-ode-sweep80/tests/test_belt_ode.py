@@ -8,15 +8,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 import torch
+from lerobot_policy_belt_ode.configuration_belt_ode import BeltODEConfig
+from lerobot_policy_belt_ode.head_belt_ode import BeltODEHead, BeltODEPlan, BeltODERuntime
+from lerobot_policy_belt_ode.modeling_belt_ode import BeltODEPolicy
+from lerobot_policy_belt_ode.panda_kinematics import panda_belt_pinv_column, panda_fk_and_jacobian
+
 from lerobot.configs.policies import PreTrainedConfig
 from lerobot.configs.types import FeatureType, PolicyFeature
 from lerobot.policies.factory import get_policy_class, make_pre_post_processors
 from lerobot.utils.constants import ACTION, OBS_ENV_STATE, OBS_STATE
 from lerobot.utils.import_utils import register_third_party_plugins
-from lerobot_policy_belt_ode.configuration_belt_ode import BeltODEConfig
-from lerobot_policy_belt_ode.head_belt_ode import BeltODEHead, BeltODEPlan, BeltODERuntime
-from lerobot_policy_belt_ode.modeling_belt_ode import BeltODEPolicy
-from lerobot_policy_belt_ode.panda_kinematics import panda_belt_pinv_column, panda_fk_and_jacobian
 
 
 def _panda_rest_q() -> torch.Tensor:
@@ -183,9 +184,9 @@ def test_live_runtime_matches_batched_rollout_under_accel_and_phase_replan() -> 
 
     # 1. Exact parity under accelerating belt speed v_k = 0.20 + 0.02 * k over 8 steps (before replan).
     v_seq = torch.tensor([[0.20 + 0.02 * k for k in range(8)]])
-    batched = head.rollout_plan(
-        plan, v_seq, action_mean_arm=mean_arm, action_std_arm=std_arm, horizon=8
-    )["actions"]
+    batched = head.rollout_plan(plan, v_seq, action_mean_arm=mean_arm, action_std_arm=std_arm, horizon=8)[
+        "actions"
+    ]
 
     rt = BeltODERuntime(
         head,
@@ -299,16 +300,25 @@ def test_plugin_discovery_processor_and_save_load_roundtrip(tmp_path: Path) -> N
             self.config = mcfg
             self.device = torch.device("cpu")
             self.compute_dtype = torch.float32
-            self.action_norm = type("N", (), {"normalize": staticmethod(lambda x: x), "unnormalize": staticmethod(lambda x: x)})()
+            self.action_norm = type(
+                "N", (), {"normalize": staticmethod(lambda x: x), "unnormalize": staticmethod(lambda x: x)}
+            )()
             self.language = type("L", (), {"tokenizer": None})()
             self.head = type(
-                "H", (), {"vis_dim": 32, "lang_dim": 32, "proprio_dim": mcfg.proprio_dim, "action_dim": mcfg.action_dim, "chunk": mcfg.chunk}
+                "H",
+                (),
+                {
+                    "vis_dim": 32,
+                    "lang_dim": 32,
+                    "proprio_dim": mcfg.proprio_dim,
+                    "action_dim": mcfg.action_dim,
+                    "chunk": mcfg.chunk,
+                },
             )()
             self.vis_proj = torch.nn.Linear(3, 32)
 
         def encode_vision(self, images: torch.Tensor) -> torch.Tensor:
             # images: [B, K, 3, H, W] -> pool to [B, 4, 32]
-            b = images.shape[0]
             pooled = images.mean(dim=(-1, -2))  # [B, K, 3]
             return self.vis_proj(pooled).repeat(1, 2, 1)
 
@@ -316,7 +326,9 @@ def test_plugin_discovery_processor_and_save_load_roundtrip(tmp_path: Path) -> N
             b = len(instructions)
             return torch.ones(b, 4, 32), torch.ones(b, 4, dtype=torch.bool)
 
-        def build_cond(self, vis: torch.Tensor, lang: torch.Tensor, mask: torch.Tensor, state: torch.Tensor) -> dict:
+        def build_cond(
+            self, vis: torch.Tensor, lang: torch.Tensor, mask: torch.Tensor, state: torch.Tensor
+        ) -> dict:
             return {"vis_tokens": vis, "lang_tokens": lang, "lang_mask": mask, "proprio": state}
 
         def parameter_groups(self, lr_head: float, lr_vision: float) -> list[dict]:

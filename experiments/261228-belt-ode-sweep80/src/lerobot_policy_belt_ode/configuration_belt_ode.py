@@ -183,6 +183,7 @@ class BeltODEConfig(PreTrainedConfig):
 
     @property
     def reward_delta_indices(self) -> None:
+        """Belt-ODE does not consume rewards."""
         return None
 
     def validate_features(self) -> None:
@@ -209,6 +210,7 @@ class BeltODEConfig(PreTrainedConfig):
                 raise ValueError(f"Expected 1D `{OBS_ENV_STATE}` feature, got shape {env_shape}.")
 
     def get_optimizer_preset(self) -> AdamWConfig:
+        """Return default AdamW optimizer config."""
         return AdamWConfig(
             lr=self.optimizer_lr,
             betas=self.optimizer_betas,
@@ -217,6 +219,7 @@ class BeltODEConfig(PreTrainedConfig):
         )
 
     def get_scheduler_preset(self) -> CosineDecayWithWarmupSchedulerConfig:
+        """Return default cosine decay with warmup scheduler config."""
         return CosineDecayWithWarmupSchedulerConfig(
             num_warmup_steps=self.scheduler_warmup_steps,
             num_decay_steps=self.scheduler_decay_steps,

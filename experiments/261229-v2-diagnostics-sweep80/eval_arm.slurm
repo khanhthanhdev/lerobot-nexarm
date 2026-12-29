@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Zero-retrain diagnostic eval arm for Clock-DEM v2 / DEM e0 on SWEEP-Bench (subset=20).
-# Sized at 1 GPU / 4 CPU / 24 GB RAM (2 workers) so TWO arms can run in parallel within 2 GPU / 8 CPU / 48 GB.
+# Sized at 1 GPU / 4 CPU / 24 GB RAM (2 workers) so a training job and an eval job run concurrently.
 #
 #SBATCH --job-name=v2-diag
 #SBATCH --partition=rtx5090
@@ -18,17 +18,22 @@ cd "$REPO_ROOT"
 
 EXP_DIR="$REPO_ROOT/experiments/261229-v2-diagnostics-sweep80"
 SWEEP="${SWEEP:-$HOME/liteva-sweep-bench/third_party/SWEEP-Bench}"
-EVAL_WORKER="$REPO_ROOT/experiments/261216-dem-mot-sweep80/outputs/wt_clock/experiments/261202-dem-clock-sweep80/eval_worker.py"
+EVAL_WORKER="$EXP_DIR/eval_worker.py"
 
 ARM="${ARM:?Set ARM name}"
 CKPT="${CKPT:-$REPO_ROOT/experiments/261216-dem-mot-sweep80/outputs/ckpt/v2_unclamped_mse_200000}"
-MODE="${MODE:-speeds}"                # speeds | accel | static
-SUBSET="${SUBSET:-20}"                # 20 | 40
-LIVE="${LIVE:-0}"                     # 1 = --live-belt-speed
-N_ACTIONS="${N_ACTIONS:-8}"           # 8 (2.5 Hz) | 4 (5 Hz) | 2 (10 Hz) | 1 (20 Hz)
+MODE="${MODE:-speeds}"                  # speeds | accel | static
+SUBSET="${SUBSET:-20}"                  # 20 | 40
+LIVE="${LIVE:-0}"                       # 1 = --live-belt-speed
+EXEC_MODE="${EXEC_MODE:-sync}"          # sync | concurrent-laas
+INFER_LATENCY="${INFER_LATENCY:-}"      # e.g. 0.10 (L=2) | 0.20 (L=4)
+N_ACTIONS="${N_ACTIONS:-8}"             # 8 | 16 | 2
 CLOCK_OVERRIDE="${CLOCK_OVERRIDE:-none}"
+CLOCK_SCALE="${CLOCK_SCALE:-1.0}"
 INFERENCE_NOISE="${INFERENCE_NOISE:-random}"
 SPEED_OVERRIDE="${SPEED_OVERRIDE:-}"
+SPEED_OFFSET="${SPEED_OFFSET:-0.0}"
+SPEEDS_OVERRIDE="${SPEEDS_OVERRIDE:-}"  # e.g. "0.20 0.30" for half-run speed error sweeps
 NUM_EPISODES="${NUM_EPISODES:-20}"
 SEED="${SEED:-1000}"
 WORKERS="${WORKERS:-2}"
@@ -42,11 +47,14 @@ export SWEEP="$SWEEP"
 export SWEEP_ALLOW_PARTIAL_OBJECT_CACHE=1 PYTHONUNBUFFERED=1
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
 
-echo "Job ${SLURM_JOB_ID:-local} arm=$ARM mode=$MODE subset=$SUBSET live=$LIVE n_act=$N_ACTIONS clk=$CLOCK_OVERRIDE noise=$INFERENCE_NOISE spd_ov=${SPEED_OVERRIDE:-none} on $(hostname) at $(date -Iseconds)"
+echo "Job ${SLURM_JOB_ID:-local} arm=$ARM mode=$MODE exec=$EXEC_MODE lat=${INFER_LATENCY:-0} live=$LIVE n_act=$N_ACTIONS clk=$CLOCK_OVERRIDE(x$CLOCK_SCALE) noise=$INFERENCE_NOISE spd_off=$SPEED_OFFSET on $(hostname) at $(date -Iseconds)"
 echo "CKPT=$CKPT"
 nvidia-smi --query-gpu=index,name,memory.used,memory.total --format=csv
 
-if [ "$MODE" = "accel" ]; then
+if [ -n "$SPEEDS_OVERRIDE" ]; then
+  read -r -a SPEEDS <<< "$SPEEDS_OVERRIDE"
+  SPECS=("${SPEEDS[@]}")
+elif [ "$MODE" = "accel" ]; then
   SPECS=("0.25:+0.04" "0.25:-0.04" "0.30:+0.07" "0.30:-0.07")
 elif [ "$MODE" = "static" ]; then
   SPECS=("static")
@@ -91,7 +99,8 @@ PIDS=()
 cleanup() { for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; }
 trap cleanup EXIT
 
-CLOCK_OVERRIDE="$CLOCK_OVERRIDE" INFERENCE_NOISE="$INFERENCE_NOISE" SPEED_OVERRIDE="$SPEED_OVERRIDE" \
+CLOCK_OVERRIDE="$CLOCK_OVERRIDE" CLOCK_SCALE="$CLOCK_SCALE" INFERENCE_NOISE="$INFERENCE_NOISE" \
+  SPEED_OVERRIDE="$SPEED_OVERRIDE" SPEED_OFFSET="$SPEED_OFFSET" \
   "$REPO_ROOT/.venv/bin/python" "$EXP_DIR/serve_v2_diag.py" "$CKPT" "$PORT" "$N_ACTIONS" \
   > "$OUT_DIR/server.log" 2>&1 &
 SERVER=$!
@@ -106,12 +115,13 @@ echo "Server ready on :$PORT"
 
 EXTRA=()
 [ "$LIVE" = "1" ] && EXTRA+=(--live-belt-speed)
+[ -n "$INFER_LATENCY" ] && EXTRA+=(--inference-latency "$INFER_LATENCY")
 
 cd "$SWEEP"
 WPIDS=()
 for w in $(seq 0 $((WORKERS - 1))); do
   .venv/bin/python "$EVAL_WORKER" --manifest "$OUT_DIR/manifest.json" --port "$PORT" \
-    --exec-mode sync "${EXTRA[@]}" --num-episodes "$NUM_EPISODES" --seed "$SEED" \
+    --exec-mode "$EXEC_MODE" "${EXTRA[@]}" --num-episodes "$NUM_EPISODES" --seed "$SEED" \
     --background-pool outputs/sweep/bg_rc_rcasa.json --status-file "$STATUS" \
     --arm-name "$ARM" --worker-id "$w" > "$OUT_DIR/worker_$w.log" 2>&1 &
   WPIDS+=("$!")

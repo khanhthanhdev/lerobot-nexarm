@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Filter SWEEP-80 episodes by belt speed range (e.g. 0.15-0.30 m/s for OOD speed extrapolation).
+r"""Filter SWEEP-80 episodes by belt speed range (e.g. 0.15-0.30 m/s for OOD speed extrapolation).
 
 Usage:
     .venv/bin/python experiments/261228-belt-ode-sweep80/make_ood_episodes.py \\
@@ -19,6 +19,7 @@ import pyarrow.parquet as pq
 
 
 def main() -> None:
+    """Filter SWEEP-80 episodes by belt speed range and write the episode index JSON."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-root", type=Path, default=Path("/mnt/users/u25thanhtk/data/sweep80"))
     parser.add_argument("--min-speed", type=float, default=0.15)

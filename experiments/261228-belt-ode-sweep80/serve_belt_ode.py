@@ -1,4 +1,4 @@
-"""Multi-worker websocket policy server for Belt-ODE on SWEEP-Bench.
+r"""Multi-worker websocket policy server for Belt-ODE on SWEEP-Bench.
 
 Supports both:
 - `LIVE_ODE=1` (default): 20 Hz step-by-step parameter-free ODE execution (`BeltODERuntime`) that reads
@@ -24,7 +24,10 @@ from typing import Any
 try:
     import msgpack
 except ModuleNotFoundError:
-    _sweep_site = Path(os.environ.get("SWEEP", str(Path.home() / "liteva-sweep-bench/third_party/SWEEP-Bench"))) / ".venv/lib"
+    _sweep_site = (
+        Path(os.environ.get("SWEEP", str(Path.home() / "liteva-sweep-bench/third_party/SWEEP-Bench")))
+        / ".venv/lib"
+    )
     for _sp in sorted(_sweep_site.glob("python*/site-packages")):
         if (_sp / "msgpack").is_dir():
             sys.path.append(str(_sp))
@@ -160,8 +163,7 @@ def infer(req: dict[str, Any], conn_state: dict[str, Any]) -> dict[str, np.ndarr
             new_episode = episode_id != ep_state["episode_id"]
         else:
             new_episode = (
-                prompt != ep_state["prompt"]
-                or float(np.max(np.abs(joint - ep_state["joint"]))) > 0.35
+                prompt != ep_state["prompt"] or float(np.max(np.abs(joint - ep_state["joint"]))) > 0.35
             )
         if new_episode:
             _reset_conn_state(conn_state)
@@ -185,7 +187,9 @@ def infer(req: dict[str, Any], conn_state: dict[str, Any]) -> dict[str, np.ndarr
     start = time.perf_counter()
     with torch.inference_mode():
         if LIVE_ODE:
-            action = post(policy.select_action(pre(obs), belt_speed_mps=v_tensor, runtime=conn_state["runtime"]))
+            action = post(
+                policy.select_action(pre(obs), belt_speed_mps=v_tensor, runtime=conn_state["runtime"])
+            )
             out = action.reshape(1, -1).float().cpu().numpy()
         else:
             actions = post(policy.predict_action_chunk(pre(obs), belt_speed_mps=v_tensor)[:, :n_actions])
@@ -202,6 +206,7 @@ def infer(req: dict[str, Any], conn_state: dict[str, Any]) -> dict[str, np.ndarr
 
 
 async def handler(conn: Any) -> None:
+    """Serve inference requests for one websocket connection with isolated runtime state."""
     conn_state = _make_conn_state()
     await conn.send(packb(METADATA))
     try:
@@ -217,6 +222,7 @@ async def handler(conn: Any) -> None:
 
 
 async def main() -> None:
+    """Start the websocket server on the configured port."""
     async with ws_server.serve(handler, "0.0.0.0", port, compression=None, max_size=None):  # nosec B104
         print(f"serving {ckpt} on :{port}", flush=True)
         await asyncio.Future()

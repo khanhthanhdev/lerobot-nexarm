@@ -12,6 +12,7 @@ ROOT = Path("experiments/261229-v2-diagnostics-sweep80/outputs")
 
 
 def main() -> None:
+    """Print the offline real-data probe summary and per-arm simulator success table."""
     probe_path = ROOT / "real_data_probe.json"
     if probe_path.is_file():
         p = json.loads(probe_path.read_text())

@@ -1,14 +1,15 @@
-"""Multi-worker websocket policy server for Clock-DEM v2 / DEM e0 diagnostic ablations.
+r"""Multi-worker websocket policy server for Clock-DEM v2 / DEM e0 diagnostic ablations.
 
 Zero-retrain inference overrides via environment variables:
   CLOCK_OVERRIDE   = none | uniform | demo_mean   (disables learned clock & alpha when 'uniform')
+  CLOCK_SCALE      = 1.0                          (scales uniform clock when CLOCK_OVERRIDE=uniform, e.g. 0.9183)
   INFERENCE_NOISE  = random | zero | fixed        (tests generative stochasticity vs deterministic regression)
-  N_ACTIONS        = 8                            (open-loop actions per chunk; e.g. 2 for 10 Hz accel replan)
-  SPEED_OVERRIDE   = <float m/s>                  (optional constant speed override to test speed-token reliance)
+  N_ACTIONS        = 8                            (open-loop actions per chunk; e.g. 16 for LAAS or stale N=16)
+  SPEED_OVERRIDE   = <float m/s>                  (optional constant speed override)
+  SPEED_OFFSET     = 0.0                          (additive speed error epsilon in m/s: token uses max(0, |v| + eps))
 
 Usage:
-    PYTHONPATH=experiments/261216-dem-mot-sweep80/outputs/wt_clock/policies/lerobot_policy_dem/src \\
-        .venv/bin/python experiments/261229-v2-diagnostics-sweep80/serve_v2_diag.py CHECKPOINT PORT [N_ACTIONS]
+    .venv/bin/python experiments/261229-v2-diagnostics-sweep80/serve_v2_diag.py CHECKPOINT PORT [N_ACTIONS]
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ torch.set_num_threads(1)
 
 
 def pack_array(obj: Any) -> Any:
+    """Encode numpy arrays and scalars for msgpack."""
     if isinstance(obj, np.ndarray):
         return {b"__ndarray__": True, b"data": obj.tobytes(), b"dtype": obj.dtype.str, b"shape": obj.shape}
     if isinstance(obj, np.generic):
@@ -54,6 +56,7 @@ def pack_array(obj: Any) -> Any:
 
 
 def unpack_array(obj: Any) -> Any:
+    """Decode numpy arrays and scalars from msgpack."""
     if b"__ndarray__" in obj:
         return np.ndarray(buffer=obj[b"data"], dtype=np.dtype(obj[b"dtype"]), shape=obj[b"shape"])
     if b"__npgeneric__" in obj:
@@ -68,9 +71,11 @@ register_third_party_plugins()
 ckpt, port = sys.argv[1], int(sys.argv[2])
 n_actions = int(sys.argv[3]) if len(sys.argv) > 3 else int(os.environ.get("N_ACTIONS", "8"))
 clock_override = os.environ.get("CLOCK_OVERRIDE", "none")
+clock_scale = float(os.environ.get("CLOCK_SCALE", "1.0"))
 inference_noise = os.environ.get("INFERENCE_NOISE", "random")
 speed_override_env = os.environ.get("SPEED_OVERRIDE", "")
 speed_override = float(speed_override_env) if speed_override_env else None
+speed_offset = float(os.environ.get("SPEED_OFFSET", "0.0"))
 device = os.environ.get("DEVICE", "cuda")
 
 config = PreTrainedConfig.from_pretrained(ckpt)
@@ -79,8 +84,20 @@ policy = get_policy_class(config.type).from_pretrained(ckpt).to(device).eval()
 # Apply zero-retrain inference overrides cleanly on BOTH config and head.
 if hasattr(policy.config, "clock_override"):
     policy.config.clock_override = clock_override
-if hasattr(policy, "model") and hasattr(policy.model, "head") and hasattr(policy.model.head, "clock_override"):
-    policy.model.head.clock_override = clock_override
+if (
+    hasattr(policy, "model")
+    and hasattr(policy.model, "head")
+    and hasattr(policy.model.head, "clock_override")
+):
+    head = policy.model.head
+    head.clock_override = clock_override
+    if clock_override == "uniform" and abs(clock_scale - 1.0) > 1e-6:
+        _orig_predict_clock = head.predict_clock
+
+        def _scaled_uniform_clock(cond: dict[str, Any]) -> torch.Tensor:
+            return _orig_predict_clock(cond) * clock_scale
+
+        head.predict_clock = _scaled_uniform_clock  # type: ignore[method-assign]
 if hasattr(policy.config, "inference_noise"):
     policy.config.inference_noise = inference_noise
 
@@ -116,17 +133,19 @@ TIMING = os.environ.get("TIMING")
 
 print(
     f"v2_diag type={config.type} speed={USES_SPEED} n_actions={n_actions} "
-    f"clock_override={clock_override} inference_noise={inference_noise} "
-    f"speed_override={speed_override}",
+    f"clock_override={clock_override} clock_scale={clock_scale} "
+    f"inference_noise={inference_noise} speed_override={speed_override} speed_offset={speed_offset}",
     flush=True,
 )
 
 
 def image(a: np.ndarray) -> torch.Tensor:
+    """Convert an HWC uint8 image array to a 1xCxHxW float tensor in [0, 1]."""
     return torch.from_numpy(np.ascontiguousarray(a)).permute(2, 0, 1).float().div(255.0).unsqueeze(0)
 
 
 def infer(req: dict[str, Any]) -> dict[str, np.ndarray]:
+    """Run one inference request with configured zero-retrain diagnostic overrides."""
     joint = np.asarray(req["observation/joint_position"], dtype=np.float32).reshape(-1)
     grip = np.asarray(req["observation/gripper_position"], dtype=np.float32).reshape(-1)
     state = np.concatenate([joint, grip]).astype(np.float32)
@@ -141,7 +160,8 @@ def infer(req: dict[str, Any]) -> dict[str, np.ndarray]:
         "task": [prompt],
     }
     if USES_SPEED:
-        v = (abs(speed) - 0.25) / 0.15
+        v_mps = max(0.0, abs(speed) + speed_offset)
+        v = (v_mps - 0.25) / 0.15
         obs["observation.environment_state"] = torch.tensor([[v]], dtype=torch.float32)
 
     start = time.perf_counter()
@@ -158,6 +178,7 @@ def infer(req: dict[str, Any]) -> dict[str, np.ndarray]:
 
 
 async def handler(conn: Any) -> None:
+    """Send server metadata and serve inference requests for one client connection."""
     await conn.send(packb(METADATA))
     async for message in conn:
         try:
@@ -168,6 +189,7 @@ async def handler(conn: Any) -> None:
 
 
 async def main() -> None:
+    """Serve the policy over websockets on all interfaces."""
     async with ws_server.serve(handler, "0.0.0.0", port, compression=None, max_size=None):  # nosec B104
         print(f"serving {ckpt} on :{port}", flush=True)
         await asyncio.Future()

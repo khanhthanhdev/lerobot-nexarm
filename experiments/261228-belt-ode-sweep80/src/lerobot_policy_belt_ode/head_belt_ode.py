@@ -56,6 +56,7 @@ class BeltODEHead(GlobalCondMeanFlowHead):
         sigma_max: float = 2.5,
         **kwargs: Any,
     ) -> None:
+        """Initialize the deterministic speed-blind curve, rate, and coupling head."""
         super().__init__(*args, **kwargs)
         self.arm_dims = list(arm_dims)
         self.direct_dims = list(direct_dims)
@@ -203,7 +204,9 @@ class BeltODEHead(GlobalCondMeanFlowHead):
         elif v.ndim == 2 and v.shape[1] == 1:
             v = v.expand(batch, h_steps)
         elif v.ndim != 2 or v.shape[1] < h_steps:
-            raise ValueError(f"Expected `belt_speed_mps` broadcastable to [{batch}, {h_steps}], got {tuple(v.shape)}.")
+            raise ValueError(
+                f"Expected `belt_speed_mps` broadcastable to [{batch}, {h_steps}], got {tuple(v.shape)}."
+            )
 
         v_abs = v.abs()
         v_track = v if signed_belt_speed else v_abs
@@ -297,6 +300,7 @@ class BeltODERuntime:
         jacobian_update_stride: int = 1,
         signed_belt_speed: bool = False,
     ) -> None:
+        """Initialize the stateful 20 Hz parameter-free ODE runtime."""
         self.head = head
         self.action_mean_arm = action_mean_arm
         self.action_std_arm = action_std_arm
@@ -312,15 +316,22 @@ class BeltODERuntime:
         self.reset()
 
     def reset(self) -> None:
+        """Clear cached plan, phase, Jacobian offset, and episode telemetry."""
         self.plan: BeltODEPlan | None = None
         self.phi: Tensor | None = None
         self.offset_raw: Tensor | None = None
         self.last_action_norm: Tensor | None = None
         self.dq_ds: Tensor | None = None
         self.step_in_chunk: int = 0
-        self.stats: dict[str, int] = {"fast_steps": 0, "slow_replans": 0, "phase_replans": 0, "cap_replans": 0}
+        self.stats: dict[str, int] = {
+            "fast_steps": 0,
+            "slow_replans": 0,
+            "phase_replans": 0,
+            "cap_replans": 0,
+        }
 
     def needs_replan(self) -> bool:
+        """Return whether step cap or phase threshold requires a fresh network plan."""
         if self.plan is None or self.phi is None:
             return True
         if self.step_in_chunk >= self.n_action_steps:

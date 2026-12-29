@@ -63,6 +63,7 @@ class BeltODEPolicy(PreTrainedPolicy):
         dataset_stats: dict[str, dict[str, Any]] | None = None,
         **kwargs: Any,
     ) -> None:
+        """Build the Belt-ODE model and register persistent arm action normalization buffers."""
         super().__init__(config)
         config.validate_features()
         self.config: BeltODEConfig = config

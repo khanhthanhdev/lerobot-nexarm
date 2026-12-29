@@ -55,12 +55,12 @@ sbatch --export=ALL,CKPT=experiments/261228-belt-ode-sweep80/outputs/train_belt_
 
 ## Results
 
-| Arm | Eval Mode | Cells | Success Rate | Notes |
-| --- | --- | ---: | ---: | --- |
-| `e0` (DEM baseline, ref) | `g13` (80 tasks) | `1,040 / 1,040` | `61.82%` | Open-loop velocity DEM |
-| `v2_unclamped_mse` (ref) | `g13` (80 tasks) | `1,040 / 1,040` | `70.64%` | Clock-DEM v2 (speed-token) |
-| `v2_unclamped_mse` (ref) | `--accel` (`sub20`, no live $v$) | `80 / 80` | `27.75%` | Drops from `~65.9%` |
-| `v31_stage2 + predisp` (ref) | `--accel` (`sub20`, live $v$, `L=4`) | `80 / 80` | `50.81%` | On top of frozen `v2` (`36.62%` w/o predisp) |
-| `belt_ode_all_s1000` (`200k`) | `g13` (80 tasks, live 20 Hz ODE) | `1,040 / 1,040` | **`51.58%`** | Peak `64.94%` @ `0.175 m/s`, `33.62%` @ `0.40 m/s` (complete) |
-| `belt_ode_all_s1000` (`200k`) | `sub20` const speeds (`0.10..0.40`) | `80 / 80` | **`44.94%`** | `0.10: 49.0%`, `0.20: 55.5%`, `0.30: 43.3%`, `0.40: 32.0%` |
-| `belt_ode_all_s1000` (`200k`) | `sub20` `--accel` (live 20 Hz ODE) | `80 / 80` | **`48.88%`** | Zero acceleration drop vs const speeds (`+3.94 pp`) |
+| Arm                           | Eval Mode                            | Cells           | Success Rate | Notes                                                         |
+| ----------------------------- | ------------------------------------ | --------------: | -----------: | ------------------------------------------------------------- |
+| `e0` (DEM baseline, ref)      | `g13` (80 tasks)                     | `1,040 / 1,040` | `61.82%`     | Open-loop velocity DEM                                        |
+| `v2_unclamped_mse` (ref)      | `g13` (80 tasks)                     | `1,040 / 1,040` | `70.64%`     | Clock-DEM v2 (speed-token)                                    |
+| `v2_unclamped_mse` (ref)      | `--accel` (`sub20`, no live $v$)     | `80 / 80`       | `27.75%`     | Drops from `~65.9%`                                           |
+| `v31_stage2 + predisp` (ref)  | `--accel` (`sub20`, live $v$, `L=4`) | `80 / 80`       | `50.81%`     | On top of frozen `v2` (`36.62%` w/o predisp)                  |
+| `belt_ode_all_s1000` (`200k`) | `g13` (80 tasks, live 20 Hz ODE)     | `1,040 / 1,040` | **`51.58%`** | Peak `64.94%` @ `0.175 m/s`, `33.62%` @ `0.40 m/s` (complete) |
+| `belt_ode_all_s1000` (`200k`) | `sub20` const speeds (`0.10..0.40`)  | `80 / 80`       | **`44.94%`** | `0.10: 49.0%`, `0.20: 55.5%`, `0.30: 43.3%`, `0.40: 32.0%`    |
+| `belt_ode_all_s1000` (`200k`) | `sub20` `--accel` (live 20 Hz ODE)   | `80 / 80`       | **`48.88%`** | Zero acceleration drop vs const speeds (`+3.94 pp`)           |
