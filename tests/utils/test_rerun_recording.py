@@ -15,12 +15,39 @@
 # limitations under the License.
 
 import socket
+import subprocess
+import sys
 
 import pytest
 
 rr = pytest.importorskip("rerun", reason="rerun-sdk is required (install lerobot[viz])")
 
+from lerobot_robot_nexarm import rerun_recording  # noqa: E402
 from lerobot_robot_nexarm.rerun_recording import init_rerun  # noqa: E402
+
+# Logs 100 camera frames, far more than Rerun buffers for a viewer that never connects.
+SESSION_WITHOUT_VIEWER = """
+import sys
+import numpy as np
+from lerobot.utils.visualization_utils import log_rerun_data, shutdown_rerun
+from lerobot_robot_nexarm import rerun_recording
+
+rerun_recording.REMOTE_VIEWER_WAIT_S = 0.5
+rerun_recording.init_rerun("no_viewer", ip="127.0.0.1", port=int(sys.argv[1]), save_path=sys.argv[2] or None)
+frame = np.random.default_rng(0).integers(0, 255, (480, 640, 3), np.uint8)  # noise, which the file cannot compress
+for i in range(100):
+    log_rerun_data({"joint.pos": float(i), "front": frame}, {"joint.pos": float(i)})
+shutdown_rerun()
+"""
+# Opens its port late and replies with an empty HTTP/2 SETTINGS frame.
+SLOW_VIEWER = """
+import socket, sys, time
+time.sleep(1)
+server = socket.create_server(("127.0.0.1", int(sys.argv[1])))
+connection, _ = server.accept()
+connection.recv(64)
+connection.sendall(bytes([0, 0, 0, 4, 0, 0, 0, 0, 0]))
+"""
 
 
 def _free_port() -> int:
@@ -39,7 +66,7 @@ def _logged_file_size(path, n_scalars: int) -> int:
 
 def test_save_path_keeps_data_while_streaming_to_a_viewer(tmp_path):
     """The .rrd must receive the logged data, not only a header, when a viewer connection is also open."""
-    # Stands in for the viewer. With nothing listening, each disconnect waits for a connection timeout.
+    # Stands in for the viewer. With nothing listening, only the file would be written.
     port = _free_port()
     viewer = rr.RecordingStream("rerun_save_test_viewer")
     viewer.serve_grpc(grpc_port=port)
@@ -54,6 +81,33 @@ def test_save_path_keeps_data_while_streaming_to_a_viewer(tmp_path):
     viewer.disconnect()
 
     assert recorded_size > header_size + 2000
+
+
+@pytest.mark.parametrize("save", [True, False])
+def test_session_without_a_viewer_runs_to_the_end(tmp_path, save):
+    recording = tmp_path / "session.rrd"
+    # A blocked log call holds the GIL, so only another process can end it.
+    subprocess.run(
+        [sys.executable, "-c", SESSION_WITHOUT_VIEWER, str(_free_port()), str(recording) if save else ""],
+        check=True,
+        timeout=60,
+    )
+
+    assert recording.exists() == save
+    if save:
+        assert recording.stat().st_size > 100 * 480 * 640 * 3
+
+
+@pytest.mark.parametrize(("viewer", "answers"), [(SLOW_VIEWER, True), ("", False)], ids=["slow", "dies"])
+def test_launched_viewer_is_awaited_while_it_runs(monkeypatch, viewer, answers):
+    port = _free_port()
+    launched = []
+    monkeypatch.setattr(
+        rr, "spawn", lambda **_: launched.append(subprocess.Popen([sys.executable, "-c", viewer, str(port)]))
+    )
+
+    assert rerun_recording._launch_viewer(f"rerun+http://127.0.0.1:{port}/proxy") is answers
+    launched[0].wait(timeout=10)
 
 
 def test_rollout_flag_is_removed_before_lerobot_rollout_parses_it():

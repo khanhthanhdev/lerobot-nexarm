@@ -52,6 +52,10 @@ uv run python examples/nexarm/rollout.py --follower-port /dev/ttyUSB1 --front-ca
 | `--inference-noise`                                              | checkpoint's        | DEM only: `fixed` (one noise per episode) or `zero` instead of fresh noise per chunk, so consecutive chunks agree and the arm does not jump where one chunk hands over to the next                               |
 | `--temporal-ensemble`                                            | off                 | DEM only: predict a chunk every step and execute the weighted mean of the overlapping chunks (ACT's 0.01 is a start); sets `n_action_steps=1`, so inference runs every step. Sync engine only                    |
 
+### Without a Rerun window
+
+When no Rerun viewer answers (no screen, or nothing at `--display_ip`), `rollout.py`, `lerobot-nexarm-rollout`, `teleoperate.py` and `record.py` log one warning and run without the live view; `--rerun-save-path` still saves the whole session. A viewer that was just launched gets up to about 35 s to start. Set `NEXARM_RERUN_FILE_ONLY=1` together with `--rerun-save-path` to skip the viewer and only write the file. Plain `lerobot-rollout`, `lerobot-teleoperate` and `lerobot-record` have no such check: without a viewer they freeze after a few seconds, so give them `--display_data=false`. A viewer whose network connection drops during a session still freezes the control loop; closing its window does not.
+
 ### Safety guards
 
 A bad checkpoint can command large, sudden moves. The follower's position writes (CMD 97) ignore `motion_speed` and `motion_acc`, so without a guard the servos go to any target at full speed. `rollout.py` turns on these guards in the follower (`nexarm_follower`); teleoperation and recording leave them off. All values are raw servo ticks (4096 per turn, about 0.09° each).
