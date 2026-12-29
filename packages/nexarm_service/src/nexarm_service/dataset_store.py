@@ -20,6 +20,7 @@ from typing import Any
 
 import av
 import cv2
+import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.dataset as pds
 import pyarrow.parquet as pq
@@ -80,6 +81,7 @@ class DatasetStore:
         self._decode_lock = threading.Lock()
         self._fingerprints: dict[str, tuple[tuple, str]] = {}
         self._episode_tables: dict[str, tuple[tuple, list[dict[str, Any]]]] = {}
+        self._episode_locks: dict[str, threading.Lock] = {}  # one per dataset, held while loading its table
 
     # -- locating ------------------------------------------------------------------------------
     def path(self, repo_id: str) -> Path:
@@ -138,22 +140,33 @@ class DatasetStore:
         return self._info(repo_id)
 
     # -- episodes ------------------------------------------------------------------------------
+    def _episode_files(self, repo_id: str) -> tuple[list[Path], tuple]:
+        files = sorted((self.path(repo_id) / "meta" / "episodes").glob("chunk-*/file-*.parquet"))
+        return files, _stat_key(files)
+
     def _episode_table(self, repo_id: str) -> list[dict[str, Any]]:
         """The episode metadata rows, re-read only when an episodes file changed (scrubbing asks per frame)."""
-        files = sorted((self.path(repo_id) / "meta" / "episodes").glob("chunk-*/file-*.parquet"))
-        key = _stat_key(files)
+        _, key = self._episode_files(repo_id)
         cached = self._episode_tables.get(repo_id)
         if cached is not None and cached[0] == key:
             return cached[1]
-        rows: list[dict[str, Any]] = []
-        for f in files:
-            table = pq.read_table(f)
-            rows.extend(
-                table.select([c for c in table.column_names if not c.startswith("stats/")]).to_pylist()
-            )
-        rows.sort(key=lambda r: r["episode_index"])
-        self._episode_tables[repo_id] = (key, rows)
-        return rows
+        # Every camera asks for its first frame at once: one request loads the table, the others wait for it.
+        with self._episode_locks.setdefault(repo_id, threading.Lock()):
+            files, key = self._episode_files(repo_id)  # may have changed while waiting
+            cached = self._episode_tables.get(repo_id)
+            if cached is not None and cached[0] == key:
+                return cached[1]
+            rows: list[dict[str, Any]] = []
+            for f in files:
+                # Decoding the ~100 per-episode stats columns would take most of the time. No memory map: a file
+                # truncated while it is read must raise, not crash the engine. Opened here because ParquetFile(path)
+                # leaves a corrupt file open, and Windows then refuses to delete the dataset.
+                with pa.OSFile(str(f)) as source, pq.ParquetFile(source) as parquet:
+                    columns = [c for c in parquet.schema_arrow.names if not c.startswith("stats/")]
+                    rows.extend(parquet.read(columns=columns).to_pylist())
+            rows.sort(key=lambda r: r["episode_index"])
+            self._episode_tables[repo_id] = (key, rows)
+            return rows
 
     def episodes(self, repo_id: str) -> list[EpisodeSummary]:
         excluded = set(self.excluded(repo_id))
