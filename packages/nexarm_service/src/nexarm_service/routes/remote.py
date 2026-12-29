@@ -6,34 +6,33 @@
 
 import asyncio
 import contextlib
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS
 from nexarm_service import API_VERSION
-from nexarm_service.remote_teleop import (
-    JOINT_KEYS,
-    HostingWorker,
-    ProtocolError,
-    parse_action,
-)
 from nexarm_service.session import SessionKind, SessionState
+
+if TYPE_CHECKING:
+    from nexarm_service.remote_teleop import HostingWorker
 
 router = APIRouter()
 
 STATE_PERIOD_S = 1 / 15
 
 
-def _hosting_worker(ws: WebSocket) -> HostingWorker | None:
+def _hosting_worker(ws: WebSocket) -> "HostingWorker | None":
     sessions = ws.app.state.sessions
     info = sessions.current()
     if info is None or info.kind != SessionKind.hosting or info.state != SessionState.running:
         return None
+    from nexarm_service.remote_teleop import HostingWorker  # loaded: a hosting session is running
+
     worker = sessions.current_worker()
     return worker if isinstance(worker, HostingWorker) else None
 
 
-async def _send_states(ws: WebSocket, host: HostingWorker) -> None:
+async def _send_states(ws: WebSocket, host: "HostingWorker") -> None:
     while True:
         await asyncio.sleep(STATE_PERIOD_S)
         await ws.send_json({"type": "state", **host.snapshot()})
@@ -47,6 +46,9 @@ async def remote_operator(ws: WebSocket) -> None:
         await ws.send_json({"type": "refused", "reason": "this engine is not hosting a station"})
         await ws.close(code=4409)
         return
+    from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS
+    from nexarm_service.remote_teleop import JOINT_KEYS, ProtocolError, parse_action
+
     try:
         hello = await asyncio.wait_for(ws.receive_json(), timeout=10)
         if (

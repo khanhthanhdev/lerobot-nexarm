@@ -12,8 +12,6 @@ the leader and follower are from each other at the vendor Home pose (every joint
 from dataclasses import asdict
 from pathlib import Path
 
-from pydantic import BaseModel
-
 from lerobot_robot_nexarm.calibration import (
     DEFAULT_TOLERANCE_TICKS,
     build_report as _build_report,
@@ -22,6 +20,7 @@ from lerobot_robot_nexarm.calibration import (
     nexarm_calibration_files,
     reset_non_identity_files,
 )
+from nexarm_service.calibration_report import CalibrationReport, JointDelta
 
 __all__ = [
     "CalibrationReport",
@@ -33,23 +32,6 @@ __all__ = [
     "nexarm_calibration_files",
     "reset_non_identity_files",
 ]
-
-
-class JointDelta(BaseModel):
-    joint: str
-    leader_raw: int
-    leader_mapped: int
-    follower: int
-    delta: int
-    ok: bool
-
-
-class CalibrationReport(BaseModel):
-    tolerance_ticks: int
-    joints: list[JointDelta]
-    ok: bool
-    reset_files: list[str]
-    hint: str
 
 
 def build_report(

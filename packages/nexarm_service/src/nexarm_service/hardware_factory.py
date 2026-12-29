@@ -5,19 +5,24 @@
 """Builds the real NexArm leader, follower and raw buses from a robot profile.
 
 Sessions and the calibration check get this object injected, so tests substitute fakes without
-touching serial ports.
+touching serial ports. The robot classes are imported on use because ``app`` imports this module; every
+caller has been through ``loader.load_stack()`` by then.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from lerobot.cameras.opencv import OpenCVCameraConfig
-from lerobot_robot_nexarm.motors import NexArmMotorsBus
-from lerobot_robot_nexarm.nexarm_follower import NexArmFollower, NexArmFollowerConfig
-from lerobot_teleoperator_nexarm import NexArmLeader, NexArmLeaderConfig
 from nexarm_service.profiles import CameraProfile, RobotProfile
 
+if TYPE_CHECKING:
+    from lerobot.cameras.opencv import OpenCVCameraConfig
+    from lerobot_robot_nexarm.motors import NexArmMotorsBus
+    from lerobot_robot_nexarm.nexarm_follower import NexArmFollowerConfig
+    from lerobot_teleoperator_nexarm import NexArmLeaderConfig
 
-def opencv_camera_config(cam: CameraProfile) -> OpenCVCameraConfig:
+
+def opencv_camera_config(cam: CameraProfile) -> "OpenCVCameraConfig":
+    from lerobot.cameras.opencv import OpenCVCameraConfig
+
     source: int | str = int(cam.source) if cam.source.isdigit() else cam.source
     # A str source stays a str: Path() would collapse the "//" of a stream URL.
     return OpenCVCameraConfig(
@@ -28,7 +33,9 @@ def opencv_camera_config(cam: CameraProfile) -> OpenCVCameraConfig:
     )
 
 
-def follower_config(profile: RobotProfile, with_cameras: bool = False) -> NexArmFollowerConfig:
+def follower_config(profile: RobotProfile, with_cameras: bool = False) -> "NexArmFollowerConfig":
+    from lerobot_robot_nexarm.nexarm_follower import NexArmFollowerConfig
+
     return NexArmFollowerConfig(
         id=profile.name,
         port=profile.follower_port,
@@ -41,7 +48,9 @@ def follower_config(profile: RobotProfile, with_cameras: bool = False) -> NexArm
     )
 
 
-def leader_config(profile: RobotProfile) -> NexArmLeaderConfig:
+def leader_config(profile: RobotProfile) -> "NexArmLeaderConfig":
+    from lerobot_teleoperator_nexarm import NexArmLeaderConfig
+
     if profile.leader_port is None:
         raise ValueError(f"profile {profile.name!r} has no leader_port")
     return NexArmLeaderConfig(id=profile.name, port=profile.leader_port, baudrate=profile.baudrate)
@@ -49,10 +58,16 @@ def leader_config(profile: RobotProfile) -> NexArmLeaderConfig:
 
 class Hardware:
     def make_follower(self, profile: RobotProfile, with_cameras: bool = False) -> Any:
+        from lerobot_robot_nexarm.nexarm_follower import NexArmFollower
+
         return NexArmFollower(follower_config(profile, with_cameras))
 
     def make_leader(self, profile: RobotProfile) -> Any:
+        from lerobot_teleoperator_nexarm import NexArmLeader
+
         return NexArmLeader(leader_config(profile))
 
-    def make_bus(self, port: str, baudrate: int) -> NexArmMotorsBus:
+    def make_bus(self, port: str, baudrate: int) -> "NexArmMotorsBus":
+        from lerobot_robot_nexarm.motors import NexArmMotorsBus
+
         return NexArmMotorsBus(port=port, baudrate=baudrate)

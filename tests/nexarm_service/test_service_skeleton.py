@@ -9,7 +9,10 @@
 """Hardware-free tests for the NexArm engine skeleton (health, profiles, ports, events, contract)."""
 
 import json
+import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,7 +21,7 @@ pytest.importorskip("serial", reason="pyserial is required (install lerobot[hard
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from nexarm_service import API_VERSION  # noqa: E402
+from nexarm_service import API_VERSION, loader  # noqa: E402
 from nexarm_service.app import API_PREFIX, create_app, openapi_schema  # noqa: E402
 
 OPENAPI_SNAPSHOT = Path(__file__).parents[2] / "docs" / "service" / "openapi.json"
@@ -158,3 +161,39 @@ def test_every_event_the_engine_publishes_is_in_the_committed_schema():
         published |= set(re.findall(r'\.publish\(\s*"([a-z_]+)"', path.read_text(encoding="utf-8")))
     assert published, "no publish calls found; the scan pattern is stale"
     assert published <= set(schema), sorted(published - set(schema))
+
+
+# -- start-up ---------------------------------------------------------------------------------
+def test_the_app_imports_no_pytorch_and_the_loader_registers_the_plugins():
+    code = """
+import sys
+import nexarm_service.app
+heavy = {"torch", "scipy", "lerobot.datasets", "lerobot_robot_nexarm", "nexarm_service.stack"} & set(sys.modules)
+assert not heavy, f"imported before /health can answer: {heavy}"
+
+from nexarm_service.loader import load_stack
+load_stack()
+from lerobot.envs.configs import EnvConfig
+assert "nexarm" in EnvConfig.get_known_choices(), "plugins are not registered"  # nothing else imports this one
+"""
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_a_broken_installation_is_reported_by_every_request_that_needs_the_workers(tmp_path, monkeypatch):
+    def broken(name):
+        raise ImportError("libtorch.so: cannot open shared object file")
+
+    monkeypatch.setattr(loader, "importlib", SimpleNamespace(import_module=broken))
+    monkeypatch.setattr(loader, "_error", None)
+    with TestClient(create_app(tmp_path)) as client:
+        assert client.put(f"{API_PREFIX}/profiles/bench", json=PROFILE).status_code == 200
+        body = {"kind": "teleoperation", "profile": "bench"}
+        replies = [
+            client.post(f"{API_PREFIX}/sessions", json=body),
+            client.post(f"{API_PREFIX}/calibration/check", json=body),
+            client.get(f"{API_PREFIX}/cameras"),
+        ]
+        assert [r.status_code for r in replies] == [502, 503, 503]
+        assert all("libtorch.so" in r.json()["detail"] for r in replies)
+        assert client.get(f"{API_PREFIX}/sessions/current").json() is None

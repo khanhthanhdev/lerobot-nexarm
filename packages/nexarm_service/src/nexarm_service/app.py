@@ -9,30 +9,25 @@ import logging
 import threading
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from lerobot.utils.constants import HF_LEROBOT_HOME
-from lerobot_robot_nexarm.motors.nexarm import DEFAULT_FPS
 from nexarm_service import API_VERSION
 from nexarm_service.auth import TokenAuthMiddleware
-from nexarm_service.calibration import reset_non_identity_files
-from nexarm_service.coaching import CoachingWorker
 from nexarm_service.dataset_ops import DatasetOps
 from nexarm_service.dataset_store import DatasetStore
 from nexarm_service.events import EventHub
 from nexarm_service.hardware_factory import Hardware
 from nexarm_service.jobs import JobManager
+from nexarm_service.loader import StackLoadError, load_stack, warm_up
 from nexarm_service.local_runner import LocalRunner
 from nexarm_service.models import ModelStore
 from nexarm_service.operations import OperationRunner
 from nexarm_service.profiles import ProfileStore, default_home
-from nexarm_service.record import RecordingWorker
 from nexarm_service.remote import RemoteRunner
-from nexarm_service.remote_teleop import HostingWorker, RemoteOperatorWorker
-from nexarm_service.replay import ReplayWorker
-from nexarm_service.rollout import RolloutApi, RolloutWorker
 from nexarm_service.routes import datasets, jobs, remote, sessions, system
 from nexarm_service.session import (
     LEASE_TIMEOUT_S,
@@ -41,12 +36,16 @@ from nexarm_service.session import (
     Worker,
     WorkerFactory,
 )
-from nexarm_service.teleop import TeleopWorker
+
+if TYPE_CHECKING:
+    from nexarm_service.rollout import RolloutApi
 
 logger = logging.getLogger(__name__)
 
 API_PREFIX = "/api/v1"
 WATCHDOG_PERIOD_S = 2.0
+# Imports hold the GIL, so the warm-up first lets the server start listening and answer the desktop.
+WARM_UP_DELAY_S = 0.25
 
 
 def create_app(
@@ -55,28 +54,33 @@ def create_app(
     calibration_root: Path | None = None,
     datasets_root: Path | None = None,
     lease_timeout_s: float = LEASE_TIMEOUT_S,
-    rollout_api: RolloutApi | None = None,
+    rollout_api: "RolloutApi | None" = None,
     token: str | None = None,
 ) -> FastAPI:
     state = _State(home, hardware, calibration_root, datasets_root, lease_timeout_s, rollout_api)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        state.reset_calibration()
-        stop_watchdog = threading.Event()
+        stopping = threading.Event()
+        warm_up_thread = threading.Thread(
+            target=_warm_up, args=(state, stopping), name="nexarm-warm-up", daemon=True
+        )
+        warm_up_thread.start()
         watchdog = threading.Thread(
-            target=_watchdog, args=(state.sessions, stop_watchdog), name="nexarm-watchdog", daemon=True
+            target=_watchdog, args=(state.sessions, stopping), name="nexarm-watchdog", daemon=True
         )
         watchdog.start()
         try:
             yield
         finally:
-            stop_watchdog.set()
+            stopping.set()
             watchdog.join(timeout=WATCHDOG_PERIOD_S + 1)
             # Engine shutdown must never leave the arm energised and unattended.
             state.sessions.stop_current("engine_shutdown")
             state.jobs.shutdown()
             state.dataset_store.close()
+            # Ending the interpreter under a thread that is importing PyTorch can crash the process.
+            warm_up_thread.join()
 
     app = FastAPI(
         title="NexArm engine",
@@ -97,6 +101,11 @@ def create_app(
         "scratch",
     ):
         setattr(app.state, name, getattr(state, name))
+
+    @app.exception_handler(StackLoadError)
+    def stack_unavailable(request: Request, exc: StackLoadError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=503)
+
     app.state.reset_calibration = state.reset_calibration
     app.state.archive_lock = state.archive_lock
     app.state.request_shutdown = lambda: None  # the CLI replaces this with a uvicorn exit hook
@@ -116,7 +125,7 @@ class _State:
         calibration_root: Path | None,
         datasets_root: Path | None,
         lease_timeout_s: float,
-        rollout_api: RolloutApi | None,
+        rollout_api: "RolloutApi | None",
     ) -> None:
         home = home or default_home()
         self._rollout_api = rollout_api
@@ -124,6 +133,7 @@ class _State:
         self.profiles = ProfileStore(home)
         self.hardware = hardware or Hardware()
         self._calibration_root = calibration_root
+        self._calibration_lock = threading.Lock()
         self.datasets_root = datasets_root or HF_LEROBOT_HOME
         self.dataset_store = DatasetStore(self.datasets_root, home / "curation")
         self.operations = OperationRunner(self.events)
@@ -159,9 +169,9 @@ class _State:
 
     def reset_calibration(self) -> list[Path]:
         """Keep engine calibration files identity; zero offsets belong in the servos."""
-        if self._calibration_root is None:
-            return reset_non_identity_files()
-        return reset_non_identity_files(self._calibration_root)
+        reset = load_stack().reset_non_identity_files
+        with self._calibration_lock:  # the warm-up and a session start may both be here
+            return reset() if self._calibration_root is None else reset(self._calibration_root)
 
     def _recording_into(self, repo_id: str) -> bool:
         current = self.sessions.current()
@@ -178,12 +188,12 @@ class _State:
         return profile
 
     def _teleop(self, profile_name: str, params: dict[str, Any], session_id: str) -> Worker:
-        return TeleopWorker(
-            self._profile(profile_name), self.hardware, self.events, fps=int(params.get("fps", DEFAULT_FPS))
-        )
+        stack = load_stack()
+        fps = int(params.get("fps", stack.DEFAULT_FPS))
+        return stack.TeleopWorker(self._profile(profile_name), self.hardware, self.events, fps=fps)
 
     def _recording(self, profile_name: str, params: dict[str, Any], session_id: str) -> Worker:
-        return RecordingWorker(
+        return load_stack().RecordingWorker(
             self._profile(profile_name), self.hardware, self.events, self.datasets_root, params, session_id
         )
 
@@ -196,18 +206,38 @@ class _State:
             params,
             self._rollout_api,
         )
-        return CoachingWorker(*args) if kind == "coaching" else RolloutWorker(kind, *args)
+        stack = load_stack()
+        return stack.CoachingWorker(*args) if kind == "coaching" else stack.RolloutWorker(kind, *args)
 
     def _hosting(self, profile_name: str, params: dict[str, Any], session_id: str) -> Worker:
-        return HostingWorker(self._profile(profile_name), self.hardware, self.events, params)
+        return load_stack().HostingWorker(self._profile(profile_name), self.hardware, self.events, params)
 
     def _operator(self, profile_name: str, params: dict[str, Any], session_id: str) -> Worker:
-        return RemoteOperatorWorker(self._profile(profile_name), self.hardware, self.events, params)
+        return load_stack().RemoteOperatorWorker(
+            self._profile(profile_name), self.hardware, self.events, params
+        )
 
     def _replay(self, profile_name: str, params: dict[str, Any], session_id: str) -> Worker:
-        return ReplayWorker(
+        return load_stack().ReplayWorker(
             self._profile(profile_name), self.hardware, self.events, self.dataset_store, params
         )
+
+
+def _warm_up(state: _State, stopping: threading.Event) -> None:
+    """Load the session workers and reset the calibration files, so the first session does not wait for it.
+
+    A session or calibration check that comes first does both itself, before it touches the arm.
+    """
+    if stopping.wait(WARM_UP_DELAY_S):
+        return
+    try:
+        warm_up(stopping)
+        if not stopping.is_set():
+            state.reset_calibration()
+    except StackLoadError:
+        pass  # logged by the loader; every session request reports it
+    except Exception:
+        logger.exception("could not reset the calibration files; the next session start tries again")
 
 
 def _watchdog(sessions: SessionManager, stop: threading.Event) -> None:
