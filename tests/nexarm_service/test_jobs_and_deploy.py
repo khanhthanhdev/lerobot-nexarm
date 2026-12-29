@@ -305,6 +305,34 @@ def test_jobs_api_submit_list_and_not_found(datasets_root, tmp_path, monkeypatch
         assert client.post(f"{API_PREFIX}/jobs", json={**body, "runner": "x"}).status_code == 422
 
 
+def test_a_non_finite_metric_is_left_out_and_the_job_stays_readable(datasets_root, tmp_path, monkeypatch):
+    app = create_app(tmp_path / "home", datasets_root=datasets_root)
+    runner = ScriptedRunner()
+    app.state.jobs._runners["local"] = runner
+    progress = []
+    monkeypatch.setattr(
+        app.state.events,
+        "publish",
+        lambda kind, data: progress.append(data) if kind == "job_progress" else None,
+    )
+    job_id = app.state.jobs.submit(request()).id
+    sink = runner.sinks[job_id]
+    sink.metric({"loss": 0.5, "lr": 1e-5}, 200)
+    sink.metric({"loss": float("nan"), "grdn": float("inf"), "lr": 1e-5}, 400)
+    # what an engine without this fix left on disk
+    with open(tmp_path / "home" / "jobs" / job_id / "metrics.jsonl", "a", encoding="utf-8") as f:
+        f.write('{"step":600,"values":{"loss":null,"lr":1e-05}}\n')
+    with TestClient(app) as client:
+        assert client.get(f"{API_PREFIX}/jobs/{job_id}/metrics").json() == [
+            {"step": 200, "values": {"loss": 0.5, "lr": 1e-5}},
+            {"step": 400, "values": {"lr": 1e-5}},
+            {"step": 600, "values": {"lr": 1e-5}},
+        ]
+        job = client.get(f"{API_PREFIX}/jobs/{job_id}").json()
+        assert (job["step"], job["loss"]) == (400, None)  # not the last finite loss
+    assert progress[-1] == {"id": job_id, "step": 400, "total_steps": 1000, "lr": 1e-5}
+
+
 def test_job_checkpoints_and_models_listing(datasets_root, tmp_path):
     app = create_app(tmp_path / "home", datasets_root=datasets_root)
     app.state.jobs._runners["local"] = ScriptedRunner()

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import builtins
 import logging
+import math
 import re
 import threading
 import time
@@ -23,7 +24,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from nexarm_service.events import EventHub
 from nexarm_service.servers import RemoteServer
@@ -78,6 +79,12 @@ class TrainRequest(BaseModel):
 class MetricPoint(BaseModel):
     step: int
     values: dict[str, float]
+
+    @field_validator("values", mode="before")
+    @classmethod
+    def _drop_non_finite(cls, values: dict[str, float | None]) -> dict[str, float]:
+        # JSON has no NaN or infinity: they were written as null, which is not a number when read back.
+        return {k: v for k, v in values.items() if v is not None and math.isfinite(v)}
 
 
 class Job(BaseModel):
@@ -327,15 +334,15 @@ class JobManager:
             if step is None:
                 self._steps_logged[job_id] = self._steps_logged.get(job_id, 0) + 1
                 step = min(self._steps_logged[job_id] * job.request.log_freq, job.total_steps)
-            job.step = step
-            job.loss = values.get("loss", job.loss)
-            job.lr = values.get("lr", job.lr)
-            self._save(job)
             point = MetricPoint(step=step, values=values)
+            job.step = step
+            job.loss = point.values.get("loss")  # every point logs a loss: without one it was not finite
+            job.lr = point.values.get("lr", job.lr)
+            self._save(job)
         with open(self._job_dir(job_id) / "metrics.jsonl", "a", encoding="utf-8") as f:
             f.write(point.model_dump_json() + "\n")
         self._events.publish(
-            "job_progress", {"id": job_id, "step": step, "total_steps": job.total_steps, **values}
+            "job_progress", {"id": job_id, "step": step, "total_steps": job.total_steps, **point.values}
         )
 
     def _on_exit(self, job_id: str, error: str | None) -> None:
