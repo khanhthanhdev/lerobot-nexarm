@@ -1,0 +1,63 @@
+# Speed-blind Belt-ODE (two-variable time + belt displacement + analytical Panda RK2 Jacobian)
+# Trained with pure 1-step deterministic MSE (no MeanFlow, no JVP) on SWEEP-Bench 80 tasks.
+dataset:
+  repo_id: local/sweep80
+  root: /mnt/users/u25thanhtk/data/sweep80
+  video_backend: pyav
+  image_transforms:
+    enable: true
+    backend: gpu
+    gpu_chunk_size: 16
+    gpu_compile: false
+
+policy:
+  type: belt_ode
+  push_to_hub: false
+  device: cuda
+  camera_keys: [observation.images.exterior, observation.images.wrist]
+  image_size: 224
+  head_size: new100m
+  context_fusion: cross_attention
+  chunk_size: 16
+  n_action_steps: 8
+  curve_ctrl_points: 12
+  rate_knots: 8
+  arm_dims: [0, 1, 2, 3, 4, 5, 6]
+  direct_dims: [7]
+  dt: 0.05
+  init_rho_r: 0.45
+  init_rho_b: 1.0
+  sigma_max: 2.5
+  use_jacobian: true
+  belt_axis: 1
+  jacobian_damping: 0.05
+  jacobian_max_norm: 15.0
+  jacobian_update_stride: 1
+  speed_offset: 0.25
+  speed_scale: 0.15
+  signed_belt_speed: false
+  phi_max_target: 0.90
+  phi_overflow_weight: 1.0
+  replan_phase: 0.85
+  optimizer_lr: 5.0e-5
+  optimizer_vision_lr: 2.5e-5
+  scheduler_warmup_steps: 2000
+  scheduler_decay_steps: 200000
+
+ema:
+  type: constant
+  decay: 0.999
+
+seed: 1000
+batch_size: 32
+num_workers: 6
+prefetch_factor: 4
+persistent_workers: true
+steps: 200000
+save_freq: 50000
+log_freq: 200
+env_eval_freq: 0
+
+trackio:
+  enable: false
+  project: lerobot-nexarm

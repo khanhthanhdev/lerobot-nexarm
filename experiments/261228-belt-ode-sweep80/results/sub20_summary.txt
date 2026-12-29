@@ -1,0 +1,11 @@
+=== Eval Summary (160/160 cells, missing=0) ===
+  spec=0.10        n= 20  mean= 49.00%
+  spec=0.20        n= 20  mean= 55.50%
+  spec=0.30        n= 20  mean= 43.25%
+  spec=0.40        n= 20  mean= 32.00%
+  spec=0.25:+0.04  n= 20  mean= 57.25%
+  spec=0.25:-0.04  n= 20  mean= 46.50%
+  spec=0.30:+0.07  n= 20  mean= 49.00%
+  spec=0.30:-0.07  n= 20  mean= 42.75%
+  CONST SPEEDS    n= 80  mean= 44.94%
+  ACCEL           n= 80  mean= 48.88%
