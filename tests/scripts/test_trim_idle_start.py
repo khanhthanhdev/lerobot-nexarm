@@ -7,7 +7,7 @@ pytest.importorskip("datasets", reason="datasets is required (install lerobot[da
 
 from lerobot.datasets.lerobot_dataset import LeRobotDataset  # noqa: E402
 from lerobot_robot_nexarm.local_dataset import load_local_dataset  # noqa: E402
-from tools.nexarm.trim_idle_start import trim_dataset  # noqa: E402
+from tools.nexarm.trim_idle_start import cut_on_keyframe, trim_dataset  # noqa: E402
 
 FEATURES = {
     "action": {"dtype": "float32", "shape": (2,), "names": ["a", "b"]},
@@ -48,7 +48,7 @@ def make_dataset(root):
 def test_trim_cuts_the_still_start_and_keeps_frames_aligned(tmp_path):
     make_dataset(tmp_path / "src")
     cut = trim_dataset(tmp_path / "src", tmp_path / "dst", "local/dst", threshold=10, margin=1)
-    assert cut == {0: 5, 1: 0, 2: 2}
+    assert cut == {0: 4, 1: 0, 2: 2}  # 5 idle frames in the first, and a keyframe every 2
 
     src = load_local_dataset("local/src", tmp_path / "src")
     dst = load_local_dataset("local/dst", tmp_path / "dst")
@@ -71,3 +71,12 @@ def test_trim_cuts_the_still_start_and_keeps_frames_aligned(tmp_path):
             for key in ("action", "observation.state", "observation.images.front"):
                 assert np.array_equal(new[key].numpy(), old[key].numpy()), (episode, frame, key)
             index += 1
+
+
+def test_the_cut_starts_every_camera_on_a_keyframe():
+    every_2, every_3 = frozenset(range(0, 100, 2)), frozenset(range(0, 100, 3))
+    assert cut_on_keyframe(10, [(every_2, 0), (every_3, 0)]) == 6
+    assert cut_on_keyframe(10, [(every_2, 20), (every_3, 31)]) == 8  # each camera has its own first frame
+    assert cut_on_keyframe(10, [(every_2, 0), (every_2, 1)]) == 10  # never both: keep the exact cut
+    assert cut_on_keyframe(40, [(frozenset({0, 250}), 0)]) == 40  # not 40 idle frames for a keyframe
+    assert cut_on_keyframe(7, []) == 7

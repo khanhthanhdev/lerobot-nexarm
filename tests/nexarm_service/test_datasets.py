@@ -10,6 +10,7 @@ import shutil
 import time
 
 import numpy as np
+import pandas as pd
 import pytest
 
 pytest.importorskip("fastapi", reason="install lerobot[service]")
@@ -18,10 +19,12 @@ pytest.importorskip("serial", reason="pyserial is required (install lerobot[hard
 import cv2  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
+from lerobot.datasets import LeRobotDataset  # noqa: E402
 from nexarm_service import dataset_store, record  # noqa: E402
 from nexarm_service.app import API_PREFIX, create_app  # noqa: E402
 from tests.nexarm_service.dataset_factory import make_dataset  # noqa: E402
 from tests.nexarm_service.fakes import FakeHardware  # noqa: E402
+from tools.nexarm import trim_idle_start  # noqa: E402
 
 REPO = "me/demo"
 PROFILE = {
@@ -173,6 +176,43 @@ def test_edit_refuses_an_existing_output_name(env):
         ),
     )
     assert op.state == "failed" and "already exists" in op.error
+
+
+def test_deleting_from_a_dataset_trimmed_between_keyframes_keeps_every_frame(env, monkeypatch):
+    app, client, hw, root = env
+    make_dataset(root, "me/noisy", noisy=True)
+    # Copies from before the trim rounded to keyframes: each episode starts at frame 5, with a keyframe every 2.
+    monkeypatch.setattr(trim_idle_start, "cut_on_keyframe", lambda idle, cameras: idle)
+    cut = trim_idle_start.trim_dataset(
+        root / "me/noisy", root / "me/trimmed", "me/trimmed", threshold=5.5, margin=1
+    )
+    assert cut == {0: 5, 1: 5, 2: 5}
+
+    ops = app.state.dataset_ops
+    ops.delete_episodes("me/trimmed", [0], "me/once")
+    ops.delete_episodes("me/once", [0], "me/twice")  # the frames skipped by the first edit do not add up
+
+    source = LeRobotDataset("me/trimmed", root=root / "me/trimmed")
+    for name, kept in (("me/once", [1, 2]), ("me/twice", [2])):
+        edited = LeRobotDataset(name, root=root / name)
+        rows = [7 * episode + frame for episode in kept for frame in range(7)]
+        assert len(edited) == len(rows)
+        for new, old in enumerate(rows):
+            for key in ("action", "timestamp", "observation.images.front"):  # a re-encoded image would differ
+                assert np.array_equal(edited[new][key], source[old][key]), (name, new, key)
+
+
+def test_an_edit_reads_the_episodes_file_once_not_per_episode(env, monkeypatch):
+    app, client, hw, root = env
+    reads = []
+    read_parquet = pd.read_parquet
+    monkeypatch.setattr(
+        pd, "read_parquet", lambda f, *a, **k: reads.append(str(f)) or read_parquet(f, *a, **k)
+    )
+    for output in ("me/a", "me/b"):  # read again by the next edit: the file may have changed
+        reads.clear()
+        app.state.dataset_ops.delete_episodes(REPO, [0], output)
+        assert len([f for f in reads if f"{REPO}/meta/episodes" in f]) == 1
 
 
 def test_split_by_fraction_merge_and_rename(env):

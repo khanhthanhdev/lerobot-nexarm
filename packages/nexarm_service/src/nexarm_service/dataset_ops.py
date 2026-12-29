@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 
+from nexarm_service import lerobot_edit_patches
 from nexarm_service.dataset_store import DatasetNotFoundError, DatasetStore, valid_repo_id
 
 
@@ -50,6 +51,7 @@ class DatasetOps:
 
         self._require_source(repo_id)
         target = self._require_new(output_repo_id)
+        lerobot_edit_patches.install()
         out = delete_episodes(self._open(repo_id), episodes, output_dir=target, repo_id=output_repo_id)
         return {"repo_id": output_repo_id, "total_episodes": out.meta.total_episodes}
 
@@ -66,6 +68,7 @@ class DatasetOps:
         self._require_source(repo_id)
         targets = {name: self._require_new(f"{repo_id}_{name}") for name in splits}
         staging = self._store.root / ".nexarm_staging" / uuid.uuid4().hex[:8]
+        lerobot_edit_patches.install()
         try:
             split_dataset(self._open(repo_id), splits, output_dir=staging)
             made = {}

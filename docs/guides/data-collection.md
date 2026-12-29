@@ -189,7 +189,7 @@ uv run python tools/nexarm/trim_idle_start.py \
     --new-repo-id <repo_id>_trimmed
 ```
 
-The end of each episode is kept (holding still once the task is done is the behaviour to learn). Nothing is re-encoded: the videos are hard links to the source's, and the source is left unchanged.
+The end of each episode is kept (holding still once the task is done is the behaviour to learn). Nothing is re-encoded: the videos are hard links to the source's, and the source is left unchanged. An episode may keep up to 5 more still frames (1 in recordings made here) so that it starts on a video keyframe, which lets later deletes and splits copy the video too.
 
 ---
 
