@@ -6,8 +6,10 @@
 
 import json
 import sys
+import threading
 import time
 import types
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -340,6 +342,138 @@ def test_checkpoint_guard_refuses_other_robot_types_and_unknown_provenance(datas
     assert models.check_robot_type(str(unknown), allow_unverified=True) == "unverified"
     with pytest.raises(ValueError):
         models.check_robot_type(str(other), allow_unverified=True)
+
+
+def cache_hub_dataset(cache: Path, repo_id: str, robot_type: str) -> None:
+    """The files that an earlier ``hf_hub_download`` of the dataset's info.json left in the Hub cache."""
+    repo = cache / f"datasets--{repo_id.replace('/', '--')}"
+    info = repo / "snapshots" / ("a" * 40) / "meta" / "info.json"
+    info.parent.mkdir(parents=True)
+    info.write_text(json.dumps({"robot_type": robot_type}))
+    (repo / "refs").mkdir()
+    (repo / "refs" / "main").write_text("a" * 40)
+
+
+@pytest.mark.parametrize(
+    ("cached", "hub", "verdict", "waits_for_hub"),
+    [
+        ("nexarm_follower", "nexarm_follower", "nexarm_follower", False),
+        ("nexarm_follower", None, "nexarm_follower", False),
+        ("so100_follower", None, "so100_follower", True),  # offline, a known foreign type still refuses
+        ("so100_follower", "nexarm_follower", "nexarm_follower", True),  # corrected on the Hub
+        (None, "nexarm_follower", "nexarm_follower", True),
+        (None, "so100_follower", "so100_follower", True),
+        (None, None, None, True),
+    ],
+)
+def test_checkpoint_guard_verdicts_for_hub_datasets(
+    datasets_root, tmp_path, monkeypatch, cached, hub, verdict, waits_for_hub
+):
+    import huggingface_hub
+
+    monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_CACHE", str(tmp_path / "hub"))
+    if cached:
+        cache_hub_dataset(tmp_path / "hub", "them/remote", cached)
+    waited = []
+
+    def head(url, **kwargs):
+        if threading.current_thread() is threading.main_thread():  # not the background refresh
+            waited.append(url)
+        if hub is None:
+            raise TimeoutError("the network hangs")
+        return types.SimpleNamespace(commit_hash="b" * 40)
+
+    def download(repo_id, filename, repo_type, revision=None):
+        path = tmp_path / "downloaded.json"
+        path.write_text(json.dumps({"robot_type": hub}))
+        return str(path)
+
+    monkeypatch.setattr(huggingface_hub, "get_hf_file_metadata", head)
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
+    models = create_app(tmp_path / "home", datasets_root=datasets_root).state.models
+    checkpoint = str(write_checkpoint(tmp_path / "a", "000100", "them/remote"))
+
+    if verdict == "nexarm_follower":
+        assert models.check_robot_type(checkpoint) == verdict
+    elif verdict is None:
+        with pytest.raises(ValueError, match="cannot verify"):
+            models.check_robot_type(checkpoint)
+        assert models.check_robot_type(checkpoint, allow_unverified=True) == "unverified"
+    else:
+        for allow_unverified in (False, True):
+            with pytest.raises(ValueError, match=verdict):
+                models.check_robot_type(checkpoint, allow_unverified)
+    assert bool(waited) == waits_for_hub
+    if models._refresh is not None:
+        models._refresh.join(10)
+
+
+@pytest.fixture
+def fake_hub(tmp_path, monkeypatch):
+    """The real huggingface_hub against a local server whose main commit says so100_follower; holds until ``go``."""
+    import huggingface_hub
+
+    hub = types.SimpleNamespace(go=threading.Event(), heads=0, serves_file=True)
+    body = json.dumps({"robot_type": "so100_follower"}).encode()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_HEAD(self):  # noqa: N802
+            hub.heads += 1
+            hub.go.wait(20)
+            self.reply(200)
+
+        def do_GET(self):  # noqa: N802
+            self.reply(200 if hub.serves_file else 404)
+            self.wfile.write(body)
+
+        def reply(self, status):
+            self.send_response(status)
+            for name, value in {
+                "ETag": '"new"',
+                "X-Repo-Commit": "b" * 40,
+                "Content-Length": len(body),
+            }.items():
+                self.send_header(name, str(value))
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/{{repo_id}}/resolve/{{revision}}/{{filename}}"
+    monkeypatch.setattr(huggingface_hub.constants, "HUGGINGFACE_CO_URL_TEMPLATE", url)
+    monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_CACHE", str(tmp_path / "hub"))
+    cache_hub_dataset(tmp_path / "hub", "them/remote", "nexarm_follower")
+    yield hub
+    hub.go.set()
+    server.shutdown()
+    server.server_close()
+
+
+def test_a_robot_type_corrected_on_the_hub_counts_from_the_next_start(fake_hub, datasets_root, tmp_path):
+    models = create_app(tmp_path / "home", datasets_root=datasets_root).state.models
+    checkpoint = str(write_checkpoint(tmp_path / "a", "000100", "them/remote"))
+
+    for _ in range(3):  # accepted while the Hub is silent, with one refresh for all three
+        assert models.check_robot_type(checkpoint) == "nexarm_follower"
+    assert wait_for(lambda: fake_hub.heads)
+    assert fake_hub.heads == 1
+    fake_hub.go.set()
+    models._refresh.join(10)
+    with pytest.raises(ValueError, match="so100_follower"):
+        models.check_robot_type(checkpoint)
+
+
+def test_an_interrupted_refresh_keeps_the_cached_robot_type(fake_hub, datasets_root, tmp_path):
+    models = create_app(tmp_path / "home", datasets_root=datasets_root).state.models
+    checkpoint = str(write_checkpoint(tmp_path / "a", "000100", "them/remote"))
+
+    fake_hub.serves_file = False  # the Hub names the new commit, then its file does not arrive
+    fake_hub.go.set()
+    for _ in range(2):
+        assert models.check_robot_type(checkpoint) == "nexarm_follower"
+        models._refresh.join(10)
 
 
 # -- rollout and eval sessions --------------------------------------------------------------
