@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import select
 import sys
 import time
@@ -37,6 +38,16 @@ from lerobot_robot_nexarm.motors.nexarm import (
     GRIPPER_OPEN_POS,
 )
 from lerobot_robot_nexarm.nexarm_sim import NexArmSim, NexArmSimConfig
+
+OPPOSITE_KEYS = dict(zip("wsadrfikjluo", "swdafrkiljou", strict=True))
+
+# Arrow and function keys send several bytes; their letters and digits are not key presses.
+ESCAPE_SEQUENCE = re.compile(rb"\x1b(?:\[\[?+[0-?]*[ -/]*[@-~]|O[ -~])")
+PARTIAL_ESCAPE = re.compile(rb"\x1b(?:O|\[\[?[0-?]*[ -/]*)?\Z")
+
+# A slow link delivers key repeats in clumps, and a terminal does not report a release. Bridging the gap to the
+# next clump keeps a held key moving, but the arm also moves on for up to this long after a release.
+BRIDGE_S = 0.2
 
 
 def parse_args() -> argparse.Namespace:
@@ -69,6 +80,12 @@ class RawTerminal:
     def __init__(self) -> None:
         self.fd = sys.stdin.fileno() if os.name == "posix" and sys.stdin.isatty() else None
         self.old_settings: list | None = None
+        self.pending: list[str] = []
+        self.partial_escape = b""
+        self.reads_since_gap = 0
+        self.bridge_key = ""
+        self.bridge_steps = 0
+        self.bridge_until = 0.0
 
     def __enter__(self) -> RawTerminal:
         if self.fd is not None:
@@ -92,10 +109,51 @@ class RawTerminal:
             raise RuntimeError("Interactive keyboard teleoperation requires POSIX termios; pass --dry-run.")
         if self.fd is None:
             return None
-        rlist, _, _ = select.select([self.fd], [], [], timeout_s)
+        bridging = self.bridge_steps > 0 and time.monotonic() < self.bridge_until
+        rlist, _, _ = select.select([self.fd], [], [], 0 if self.pending or bridging else timeout_s)
         if rlist:
-            return sys.stdin.read(1)
+            # Not sys.stdin.read: it buffers keys where select cannot see them.
+            # NUL marks where an escape sequence was, so that it still counts as another key.
+            data = ESCAPE_SEQUENCE.sub(b"\0", self.partial_escape + os.read(self.fd, 4096))
+            tail = PARTIAL_ESCAPE.search(data)
+            self.partial_escape = tail.group() if tail else b""
+            keys = data.removesuffix(self.partial_escape).replace(b"\0", b"")
+            self._queue_keys(keys.decode("ascii", errors="ignore").lower())
+            self.reads_since_gap += 1
+            self._set_bridge(data.lower())
+        else:
+            self.partial_escape = b""  # A lone Esc press, not the start of an arrow key.
+            self.reads_since_gap = 0
+        if self.pending:
+            return self.pending.pop(0)
+        if bridging and not rlist:
+            self.bridge_steps -= 1
+            return self.bridge_key
         return None
+
+    def _set_bridge(self, data: bytes) -> None:
+        """Let the motion key that ends a clump act again, at most once per repeat; any other input cancels that.
+
+        Only a clump that follows a tick without keys counts: a smooth terminal has no gaps to bridge. The first
+        read may catch only the start of a clump, so the second read after a gap counts too.
+        """
+        self.bridge_key = data[-1:].decode("ascii", errors="ignore")
+        self.bridge_steps = 0
+        if self.bridge_key in OPPOSITE_KEYS and self.reads_since_gap <= 2 and b"q" not in data:
+            self.bridge_steps = len(data) - len(data.rstrip(data[-1:])) - 1
+            self.bridge_until = time.monotonic() + BRIDGE_S
+
+    def _queue_keys(self, keys: str) -> None:
+        """Queue distinct keys in order, without the repeats that autorepeat sends faster than the loop acts."""
+        for key in keys:
+            if key == "q":
+                self.pending = ["q"]
+                return
+            # The newest direction wins, so a reversal does not first take another step the old way.
+            opposite = OPPOSITE_KEYS.get(key)
+            self.pending = [k for k in self.pending if k != opposite]
+            if self.pending[-1:] != [key]:
+                self.pending.append(key)
 
 
 def gripper_is_closed(gripper_raw: float) -> bool:
